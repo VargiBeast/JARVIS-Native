@@ -5,7 +5,6 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Navigation items
             VStack(spacing: 3) {
                 ForEach(NavigationDestination.allCases) { destination in
                     SidebarItem(
@@ -23,13 +22,24 @@ struct SidebarView: View {
 
             Spacer()
 
-            // Version footer
             HStack(spacing: JARVISTheme.Spacing.xs) {
-                Circle()
-                    .fill(JARVISTheme.Colors.cyan.opacity(0.7))
-                    .frame(width: 8, height: 8)
+                ZStack {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [JARVISTheme.Colors.cyan, JARVISTheme.Colors.blue.opacity(0.3)],
+                                center: .center,
+                                startRadius: 0,
+                                endRadius: 10
+                            )
+                        )
+                        .frame(width: 18, height: 18)
+                    Circle()
+                        .strokeBorder(JARVISTheme.Colors.cyan.opacity(0.6), lineWidth: 1)
+                        .frame(width: 18, height: 18)
+                }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("J.A.R.V.I.S. v0.3")
+                    Text("J.A.R.V.I.S. v5.0")
                         .font(JARVISTheme.Typography.caption)
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                     Text("Smarter. Faster. Closer.")
