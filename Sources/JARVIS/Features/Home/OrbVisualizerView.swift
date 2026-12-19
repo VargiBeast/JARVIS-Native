@@ -27,8 +27,17 @@ struct OrbVisualizerView: View {
                 .scaleEffect(1.15)
 
             // SceneKit Earth + rings + pedestal
-            EarthSceneView(accent: accent)
-                .frame(width: 420, height: 420)
+            GeometryReader { proxy in
+                EarthSceneView(accent: accent)
+                    .frame(
+                        width: proxy.size.width * 1.4,
+                        height: proxy.size.height * 1.4
+                    )
+                    .position(
+                        x: proxy.size.width / 2,
+                        y: proxy.size.height / 2
+                    )
+            }
 
             // Title treatment overlaid on lower portion of globe (reference style)
             VStack(spacing: 4) {
@@ -55,7 +64,7 @@ struct OrbVisualizerView: View {
             .padding(.bottom, 36)
             .allowsHitTesting(false)
         }
-        .frame(width: 440, height: 440)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var accent: Color {
@@ -77,6 +86,9 @@ struct EarthSceneView: NSViewRepresentable {
         let view = SCNView()
         view.scene = buildScene()
         view.backgroundColor = .clear
+        view.wantsLayer = true
+        view.layer?.isOpaque = false
+        view.layer?.backgroundColor = NSColor.clear.cgColor
         view.isPlaying = true
         view.allowsCameraControl = false
         view.autoenablesDefaultLighting = false
@@ -90,12 +102,13 @@ struct EarthSceneView: NSViewRepresentable {
 
     private func buildScene() -> SCNScene {
         let scene = SCNScene()
+        scene.background.contents = NSColor.clear
 
         // Camera
         let cameraNode = SCNNode()
         cameraNode.camera = SCNCamera()
-        cameraNode.camera?.fieldOfView = 35
-        cameraNode.position = SCNVector3(0, 0.05, 3.4)
+        cameraNode.camera?.fieldOfView = 49
+        cameraNode.position = SCNVector3(0, 0.05, 4.4)
         scene.rootNode.addChildNode(cameraNode)
 
         // Key light (cyan holographic)
@@ -103,7 +116,7 @@ struct EarthSceneView: NSViewRepresentable {
         key.light = SCNLight()
         key.light?.type = .directional
         key.light?.color = NSColor(red: 0.55, green: 0.9, blue: 1.0, alpha: 1)
-        key.light?.intensity = 900
+        key.light?.intensity = 650
         key.eulerAngles = SCNVector3(-0.6, 0.8, 0)
         scene.rootNode.addChildNode(key)
 
@@ -112,7 +125,7 @@ struct EarthSceneView: NSViewRepresentable {
         fill.light = SCNLight()
         fill.light?.type = .omni
         fill.light?.color = NSColor(red: 0.2, green: 0.5, blue: 1.0, alpha: 1)
-        fill.light?.intensity = 400
+        fill.light?.intensity = 120
         fill.position = SCNVector3(-2, 1, 2)
         scene.rootNode.addChildNode(fill)
 
@@ -121,7 +134,7 @@ struct EarthSceneView: NSViewRepresentable {
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
         ambient.light?.color = NSColor(red: 0.05, green: 0.1, blue: 0.2, alpha: 1)
-        ambient.light?.intensity = 200
+        ambient.light?.intensity = 80
         scene.rootNode.addChildNode(ambient)
 
         // Earth group (rotates)
@@ -129,15 +142,25 @@ struct EarthSceneView: NSViewRepresentable {
         scene.rootNode.addChildNode(earthGroup)
 
         // Earth sphere
-        let earth = SCNSphere(radius: 1.0)
-        earth.segmentCount = 96
+        let earth = SCNSphere(radius: 0.86)
+        earth.segmentCount = 192
         let earthMat = SCNMaterial()
 
         // Prefer bundled texture if present; otherwise procedural holographic look
-        if let img = NSImage(named: "earth_day") ?? NSImage(named: "Earth") {
+        let bundledEarthURL = Bundle.module.url(
+            forResource: "earth-day",
+            withExtension: "jpg"
+        )
+        let bundledEarthImage = bundledEarthURL.flatMap {
+            NSImage(contentsOf: $0)
+        }
+
+        if let img = bundledEarthImage
+            ?? NSImage(named: "earth_day")
+            ?? NSImage(named: "Earth") {
             earthMat.diffuse.contents = img
-            earthMat.emission.contents = img
-            earthMat.emission.intensity = 0.25
+            earthMat.metalness.contents = 0.0
+            earthMat.roughness.contents = 0.88
         } else {
             // Procedural holographic Earth (blue oceans + brighter land suggestion)
             earthMat.diffuse.contents = NSColor(red: 0.05, green: 0.22, blue: 0.48, alpha: 1)
@@ -154,7 +177,7 @@ struct EarthSceneView: NSViewRepresentable {
         earthGroup.addChildNode(earthNode)
 
         // Atmosphere shell
-        let atmo = SCNSphere(radius: 1.045)
+        let atmo = SCNSphere(radius: 0.90)
         atmo.segmentCount = 64
         let atmoMat = SCNMaterial()
         atmoMat.diffuse.contents = NSColor(red: 0.2, green: 0.7, blue: 1.0, alpha: 0.12)
@@ -166,7 +189,7 @@ struct EarthSceneView: NSViewRepresentable {
         earthGroup.addChildNode(atmoNode)
 
         // Outer glow shell
-        let glow = SCNSphere(radius: 1.12)
+        let glow = SCNSphere(radius: 0.96)
         glow.segmentCount = 48
         let glowMat = SCNMaterial()
         glowMat.diffuse.contents = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 0.08)
@@ -180,9 +203,9 @@ struct EarthSceneView: NSViewRepresentable {
         // Orbital rings (tilted)
         for i in 0..<4 {
             let ring = makeRing(
-                radius: 1.35 + CGFloat(i) * 0.18,
-                thickness: 0.012 + CGFloat(i) * 0.004,
-                opacity: 0.75 - Double(i) * 0.12
+                radius: 1.12 + CGFloat(i) * 0.15,
+                thickness: 0.006 + CGFloat(i) * 0.002,
+                opacity: 0.48 - Double(i) * 0.10
             )
             ring.eulerAngles = SCNVector3(
                 Float.pi / 2.4,

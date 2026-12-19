@@ -106,10 +106,15 @@ struct HomeView: View {
     // MARK: - Center
 
     private var centerColumn: some View {
-        VStack {
-            Spacer(minLength: 0)
-            OrbVisualizerView(state: appState.assistantState)
-            Spacer(minLength: 0)
+        GeometryReader { geometry in
+            let available = min(geometry.size.width, geometry.size.height)
+            let globeSize = min(max(available * 0.88, 380), 760)
+
+            ZStack {
+                OrbVisualizerView(state: appState.assistantState)
+                    .frame(width: globeSize, height: globeSize)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

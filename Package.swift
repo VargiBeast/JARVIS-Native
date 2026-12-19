@@ -13,7 +13,7 @@ let package = Package(
         .executableTarget(
             name: "JARVIS",
             path: "Sources/JARVIS",
-            resources: []
+            resources: [.process("Resources")]
         )
     ]
 )
