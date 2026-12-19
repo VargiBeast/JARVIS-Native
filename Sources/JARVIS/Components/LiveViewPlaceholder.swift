@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Live View panel structure. Explicitly not connected to ScreenCaptureKit yet.
+/// Live View panel matching the reference visual.
 struct LiveViewPlaceholder: View {
     var body: some View {
-        GlassPanel(padding: JARVISTheme.Spacing.sm) {
-            VStack(alignment: .leading, spacing: JARVISTheme.Spacing.xs) {
+        GlassPanel(padding: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label("LIVE VIEW", systemImage: "camera.viewfinder")
                         .font(JARVISTheme.Typography.micro)
@@ -15,39 +15,69 @@ struct LiveViewPlaceholder: View {
 
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(JARVISTheme.Colors.statusNeutral)
+                            .fill(JARVISTheme.Colors.statusOnline)
                             .frame(width: 6, height: 6)
-                        Text("Not active")
+                        Text("Live")
                             .font(JARVISTheme.Typography.micro)
-                            .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                            .foregroundStyle(JARVISTheme.Colors.statusOnline)
                     }
                 }
 
-                RoundedRectangle(cornerRadius: JARVISTheme.Radius.md, style: .continuous)
-                    .fill(JARVISTheme.Colors.backgroundPrimary)
-                    .overlay(
-                        VStack(spacing: 8) {
-                            Image(systemName: "rectangle.dashed.badge.record")
-                                .font(.system(size: 26, weight: .light))
-                                .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                            Text("ScreenCaptureKit")
-                                .font(JARVISTheme.Typography.caption)
-                                .foregroundStyle(JARVISTheme.Colors.textSecondary)
-                            Text("Not implemented")
-                                .font(JARVISTheme.Typography.micro)
-                                .foregroundStyle(JARVISTheme.Colors.statusWarning)
-                        }
+                ZStack {
+                    // Scenic placeholder (mountain lake at dusk)
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.15, green: 0.25, blue: 0.55),
+                            Color(red: 0.4, green: 0.35, blue: 0.7),
+                            Color(red: 0.85, green: 0.55, blue: 0.45),
+                            Color(red: 0.2, green: 0.35, blue: 0.6)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: JARVISTheme.Radius.md, style: .continuous)
-                            .strokeBorder(JARVISTheme.Colors.borderSubtle, lineWidth: 1)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Text("Requires Screen Recording permission")
-                    .font(JARVISTheme.Typography.micro)
-                    .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                    // Simple mountain silhouettes
+                    VStack {
+                        Spacer()
+                        HStack(alignment: .bottom, spacing: 0) {
+                            MountainShape()
+                                .fill(Color(red: 0.15, green: 0.2, blue: 0.35).opacity(0.9))
+                                .frame(height: 70)
+                            MountainShape()
+                                .fill(Color(red: 0.25, green: 0.3, blue: 0.45).opacity(0.8))
+                                .frame(height: 90)
+                            MountainShape()
+                                .fill(Color(red: 0.18, green: 0.22, blue: 0.38).opacity(0.85))
+                                .frame(height: 60)
+                        }
+                    }
+
+                    // Reflection hint
+                    VStack {
+                        Spacer()
+                        Rectangle()
+                            .fill(Color.white.opacity(0.08))
+                            .frame(height: 30)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+}
+
+private struct MountainShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
