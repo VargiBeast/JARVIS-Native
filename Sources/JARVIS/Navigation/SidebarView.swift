@@ -5,7 +5,8 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 3) {
+            // Navigation destinations
+            VStack(spacing: 5) {
                 ForEach(NavigationDestination.allCases) { destination in
                     SidebarItem(
                         destination: destination,
@@ -17,62 +18,59 @@ struct SidebarView: View {
                     }
                 }
             }
-            .padding(.horizontal, JARVISTheme.Spacing.sm)
-            .padding(.top, JARVISTheme.Spacing.sm)
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            HStack(spacing: JARVISTheme.Spacing.xs) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [JARVISTheme.Colors.cyan, JARVISTheme.Colors.blue.opacity(0.3)],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: 10
-                            )
-                        )
-                        .frame(width: 18, height: 18)
-                    Circle()
-                        .strokeBorder(JARVISTheme.Colors.cyan.opacity(0.6), lineWidth: 1)
-                        .frame(width: 18, height: 18)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("J.A.R.V.I.S. v5.0")
-                        .font(JARVISTheme.Typography.caption)
-                        .foregroundStyle(JARVISTheme.Colors.textSecondary)
-                    Text("Smarter. Faster. Closer.")
-                        .font(JARVISTheme.Typography.micro)
-                        .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                }
-            }
-            .padding(.horizontal, JARVISTheme.Spacing.md)
-            .padding(.vertical, JARVISTheme.Spacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .jarvisGlass(cornerRadius: JARVISTheme.Radius.md)
-            .padding(.horizontal, JARVISTheme.Spacing.sm)
-            .padding(.bottom, JARVISTheme.Spacing.md)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            JARVISTheme.Colors.backgroundSecondary.opacity(0.65)
-        )
-        .overlay(alignment: .trailing) {
+            // Bottom separator inside floating glass sidebar
             Rectangle()
                 .fill(
                     LinearGradient(
                         colors: [
-                            JARVISTheme.Colors.cyan.opacity(0.15),
-                            JARVISTheme.Colors.borderSubtle,
+                            Color.clear,
+                            JARVISTheme.Colors.borderMedium.opacity(0.7),
                             Color.clear
                         ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        startPoint: .leading,
+                        endPoint: .trailing
                     )
                 )
-                .frame(width: 1)
+                .frame(height: 1)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+
+            // Footer version emblem
+            ZStack(alignment: .topTrailing) {
+                HStack(spacing: 11) {
+                    MiniOrbEmblem(size: 34)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("J.A.R.V.I.S. v5.0")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                        Text("Smarter. Faster. Closer.")
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundStyle(JARVISTheme.Colors.textSecondary.opacity(0.78))
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                Image(systemName: "info.circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(JARVISTheme.Colors.cyan.opacity(0.65))
+                    .padding(.top, 2)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .jarvisGlass(
+            cornerRadius: JARVISTheme.Radius.lg,
+            tint: JARVISTheme.Colors.blue.opacity(0.55),
+            glowIntensity: 0.9
+        )
     }
 }
 
@@ -85,44 +83,93 @@ private struct SidebarItem: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: JARVISTheme.Spacing.sm) {
-                Image(systemName: destination.systemImage)
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(width: 22)
-                    .foregroundStyle(isSelected ? JARVISTheme.Colors.cyan : JARVISTheme.Colors.textSecondary)
+            HStack(spacing: 12) {
+                Image(systemName: iconName)
+                    .font(.system(size: isSelected ? 19 : 17, weight: isSelected ? .semibold : .regular))
+                    .frame(width: 26, height: 26)
+                    .foregroundStyle(
+                        isSelected
+                            ? Color(red: 0.72, green: 0.95, blue: 1.0)
+                            : Color(red: 0.80, green: 0.88, blue: 0.98).opacity(0.84)
+                    )
+                    .shadow(color: isSelected ? JARVISTheme.Colors.cyan.opacity(0.75) : .clear, radius: 6)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(destination.title)
-                        .font(JARVISTheme.Typography.callout)
-                        .foregroundStyle(isSelected ? JARVISTheme.Colors.textPrimary : JARVISTheme.Colors.textSecondary)
+                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : JARVISTheme.Colors.textPrimary.opacity(0.86))
                     Text(destination.subtitle)
-                        .font(JARVISTheme.Typography.micro)
-                        .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                        .font(.system(size: 10.2, weight: .regular))
+                        .foregroundStyle(
+                            isSelected
+                                ? Color(red: 0.82, green: 0.93, blue: 1.0).opacity(0.88)
+                                : JARVISTheme.Colors.textTertiary
+                        )
                         .lineLimit(1)
+                        .minimumScaleFactor(0.92)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, JARVISTheme.Spacing.sm)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
             .background(background)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
     }
 
+    private var iconName: String {
+        switch destination {
+        case .home: return isSelected ? "house.fill" : "house"
+        case .conversations: return isSelected ? "ellipsis.bubble.fill" : "ellipsis.bubble"
+        case .computer: return "desktopcomputer"
+        case .memory: return isSelected ? "cylinder.split.1x2.fill" : "cylinder.split.1x2"
+        case .activity: return "waveform.path.ecg"
+        case .skills: return isSelected ? "star.fill" : "star"
+        case .intelligence: return "brain"
+        case .settings: return isSelected ? "gearshape.fill" : "gearshape"
+        }
+    }
+
     @ViewBuilder
     private var background: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         if isSelected {
-            RoundedRectangle(cornerRadius: JARVISTheme.Radius.sm, style: .continuous)
-                .fill(JARVISTheme.Colors.cyan.opacity(0.14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: JARVISTheme.Radius.sm, style: .continuous)
-                        .strokeBorder(JARVISTheme.Colors.cyan.opacity(0.35), lineWidth: 1)
+            shape
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.14, green: 0.54, blue: 0.96).opacity(0.82),
+                            Color(red: 0.08, green: 0.38, blue: 0.84).opacity(0.68),
+                            Color(red: 0.06, green: 0.28, blue: 0.68).opacity(0.55)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
                 )
+                .overlay(
+                    shape
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    JARVISTheme.Colors.cyanBright.opacity(0.95),
+                                    JARVISTheme.Colors.blueElectric.opacity(0.65),
+                                    JARVISTheme.Colors.cyan.opacity(0.80)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.25
+                        )
+                )
+                .shadow(color: JARVISTheme.Colors.cyan.opacity(0.42), radius: 12, x: 0, y: 2)
         } else if isHovered {
-            RoundedRectangle(cornerRadius: JARVISTheme.Radius.sm, style: .continuous)
-                .fill(Color.white.opacity(0.04))
+            shape
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    shape.strokeBorder(JARVISTheme.Colors.borderSubtle, lineWidth: 0.8)
+                )
         }
     }
 }

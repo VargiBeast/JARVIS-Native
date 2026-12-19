@@ -6,39 +6,45 @@ enum JARVISTheme {
     // MARK: - Colors
 
     enum Colors {
-        // Deep space backgrounds
-        static let backgroundPrimary = Color(red: 0.01, green: 0.02, blue: 0.05)
-        static let backgroundSecondary = Color(red: 0.03, green: 0.05, blue: 0.10)
-        static let backgroundElevated = Color(red: 0.05, green: 0.08, blue: 0.14)
-        static let backgroundPanel = Color(red: 0.04, green: 0.07, blue: 0.13).opacity(0.85)
+        // Deep space midnight navy / obsidian backgrounds
+        static let backgroundPrimary = Color(red: 0.008, green: 0.022, blue: 0.055)
+        static let backgroundSecondary = Color(red: 0.020, green: 0.048, blue: 0.115)
+        static let backgroundElevated = Color(red: 0.040, green: 0.082, blue: 0.175)
+        static let backgroundPanel = Color(red: 0.028, green: 0.068, blue: 0.150).opacity(0.62)
+        static let backgroundPanelDeep = Color(red: 0.015, green: 0.040, blue: 0.095).opacity(0.72)
 
-        // Accents — electric cyan / blue
-        static let cyan = Color(red: 0.0, green: 0.88, blue: 1.0)
-        static let cyanDim = Color(red: 0.0, green: 0.65, blue: 0.85)
-        static let blue = Color(red: 0.15, green: 0.50, blue: 1.0)
-        static let blueSoft = Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.75)
-        static let purpleSubtle = Color(red: 0.40, green: 0.25, blue: 0.70).opacity(0.40)
+        // Accents — vivid electric cyan / sapphire blue
+        static let cyan = Color(red: 0.12, green: 0.85, blue: 1.0)
+        static let cyanBright = Color(red: 0.45, green: 0.94, blue: 1.0)
+        static let cyanDim = Color(red: 0.04, green: 0.58, blue: 0.88)
+        static let blue = Color(red: 0.10, green: 0.48, blue: 1.0)
+        static let blueElectric = Color(red: 0.16, green: 0.56, blue: 1.0)
+        static let blueDeep = Color(red: 0.03, green: 0.22, blue: 0.58)
+        static let blueSoft = Color(red: 0.35, green: 0.68, blue: 1.0).opacity(0.82)
+        static let purpleSubtle = Color(red: 0.48, green: 0.32, blue: 0.95)
 
         // Text
-        static let textPrimary = Color.white.opacity(0.95)
-        static let textSecondary = Color.white.opacity(0.60)
-        static let textTertiary = Color.white.opacity(0.38)
-        static let textAccent = cyan
+        static let textPrimary = Color.white.opacity(0.96)
+        static let textSecondary = Color(red: 0.72, green: 0.82, blue: 0.96).opacity(0.78)
+        static let textTertiary = Color(red: 0.56, green: 0.69, blue: 0.88).opacity(0.58)
+        static let textAccent = cyanBright
 
-        // Borders & glass
-        static let borderSubtle = Color.white.opacity(0.08)
-        static let borderMedium = Color.white.opacity(0.14)
-        static let borderAccent = cyan.opacity(0.40)
-        static let glassFill = Color.white.opacity(0.04)
-        static let glassStroke = Color.white.opacity(0.12)
+        // Borders & Liquid Glass highlights
+        static let borderSubtle = Color(red: 0.38, green: 0.68, blue: 1.0).opacity(0.18)
+        static let borderMedium = Color(red: 0.38, green: 0.76, blue: 1.0).opacity(0.30)
+        static let borderBright = Color(red: 0.52, green: 0.88, blue: 1.0).opacity(0.58)
+        static let borderAccent = cyan.opacity(0.55)
+        static let glassFill = Color(red: 0.10, green: 0.26, blue: 0.55).opacity(0.16)
+        static let glassStroke = Color(red: 0.46, green: 0.80, blue: 1.0).opacity(0.28)
+        static let windowStroke = Color(red: 0.24, green: 0.64, blue: 1.0).opacity(0.42)
 
         // Status
-        static let statusOnline = Color(red: 0.2, green: 0.95, blue: 0.5)
-        static let statusIdle = cyan.opacity(0.7)
-        static let statusActive = cyan
-        static let statusError = Color(red: 1.0, green: 0.32, blue: 0.32)
-        static let statusWarning = Color(red: 1.0, green: 0.72, blue: 0.18)
-        static let statusNeutral = Color.white.opacity(0.35)
+        static let statusOnline = Color(red: 0.18, green: 0.95, blue: 0.46)
+        static let statusIdle = cyan.opacity(0.85)
+        static let statusActive = cyanBright
+        static let statusError = Color(red: 1.0, green: 0.34, blue: 0.36)
+        static let statusWarning = Color(red: 1.0, green: 0.74, blue: 0.20)
+        static let statusNeutral = Color.white.opacity(0.40)
     }
 
     // MARK: - Typography
@@ -46,12 +52,12 @@ enum JARVISTheme {
     enum Typography {
         static let largeTitle = Font.system(size: 26, weight: .semibold, design: .rounded)
         static let title = Font.system(size: 18, weight: .semibold, design: .rounded)
-        static let headline = Font.system(size: 14, weight: .semibold, design: .default)
+        static let headline = Font.system(size: 13.5, weight: .semibold, design: .default)
         static let body = Font.system(size: 13, weight: .regular, design: .default)
         static let callout = Font.system(size: 12.5, weight: .medium, design: .default)
-        static let caption = Font.system(size: 11, weight: .medium, design: .default)
-        static let micro = Font.system(size: 10, weight: .medium, design: .default)
-        static let mono = Font.system(size: 11, weight: .regular, design: .monospaced)
+        static let caption = Font.system(size: 11.5, weight: .medium, design: .default)
+        static let micro = Font.system(size: 10.5, weight: .semibold, design: .default)
+        static let mono = Font.system(size: 12, weight: .medium, design: .monospaced)
     }
 
     // MARK: - Spacing
@@ -70,10 +76,10 @@ enum JARVISTheme {
     // MARK: - Radii
 
     enum Radius {
-        static let sm: CGFloat = 8
-        static let md: CGFloat = 12
-        static let lg: CGFloat = 16
-        static let xl: CGFloat = 22
+        static let sm: CGFloat = 10
+        static let md: CGFloat = 14
+        static let lg: CGFloat = 18
+        static let xl: CGFloat = 26
         static let pill: CGFloat = 999
     }
 
