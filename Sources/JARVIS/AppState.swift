@@ -9,13 +9,27 @@ final class AppState: ObservableObject {
 
     @Published var selectedDestination: NavigationDestination = .home
 
-    // MARK: - Assistant (foundation only — not yet connected to real AI / audio)
+    // MARK: - Assistant
 
     @Published var assistantState: AssistantState = .idle
 
-    // MARK: - Connection status (honest — no backend yet)
+    // MARK: - Connection status
 
     @Published var isBackendConnected: Bool = false
+
+    // MARK: - Chat (Phase 4)
+
+    struct ChatMessage: Identifiable, Sendable {
+        let id = UUID()
+        let role: String   // "user" | "assistant"
+        var content: String
+        let timestamp = Date()
+    }
+
+    @Published var messages: [ChatMessage] = []
+    @Published var currentModel: String = "llama3.2"   // changeable later
+
+    private let ollama = OllamaClient()
 
     // MARK: - Window / UI
 
@@ -31,9 +45,61 @@ final class AppState: ObservableObject {
 
     var statusLabel: String {
         if isBackendConnected {
-            return "Online · Ready to assist"
+            return "Online · \(currentModel)"
         }
-        return "Foundation · No backend"
+        return "Ollama offline · start with `ollama serve`"
+    }
+
+    // MARK: - Lifecycle
+
+    init() {
+        Task { await refreshBackendStatus() }
+    }
+
+    func refreshBackendStatus() async {
+        isBackendConnected = await ollama.isAvailable()
+    }
+
+    // MARK: - Chat
+
+    func sendMessage(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        // Add user message immediately
+        messages.append(ChatMessage(role: "user", content: trimmed))
+
+        // Placeholder assistant message we will stream into
+        let assistantIndex = messages.count
+        messages.append(ChatMessage(role: "assistant", content: ""))
+
+        assistantState = .thinking
+        lastError = nil
+
+        Task {
+            do {
+                let history = messages.dropLast().map {
+                    OllamaClient.ChatMessage(role: $0.role, content: $0.content)
+                }
+
+                let stream = await ollama.streamChat(model: currentModel, messages: history)
+
+                for try await delta in stream {
+                    if assistantIndex < messages.count {
+                        messages[assistantIndex].content += delta
+                    }
+                    assistantState = .speaking
+                }
+
+                assistantState = .idle
+            } catch {
+                lastError = error.localizedDescription
+                assistantState = .error
+                if assistantIndex < messages.count && messages[assistantIndex].content.isEmpty {
+                    messages[assistantIndex].content = "Error: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 }
 
