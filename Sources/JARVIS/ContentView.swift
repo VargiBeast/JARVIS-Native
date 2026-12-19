@@ -5,11 +5,9 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // Deep space base
             JARVISTheme.Colors.backgroundPrimary
                 .ignoresSafeArea()
 
-            // Stronger center atmosphere matching reference
             RadialGradient(
                 colors: [
                     Color(red: 0.0, green: 0.45, blue: 0.85).opacity(0.22),
@@ -23,7 +21,6 @@ struct ContentView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            // Secondary vignette
             RadialGradient(
                 colors: [
                     Color.clear,
@@ -72,8 +69,6 @@ struct ContentView: View {
 }
 
 private struct TopStatusBar: View {
-    @EnvironmentObject private var appState: AppState
-
     var body: some View {
         HStack {
             HStack(spacing: 10) {
@@ -103,9 +98,9 @@ private struct TopStatusBar: View {
 
             HStack(spacing: 6) {
                 Circle()
-                    .fill(appState.isBackendConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.statusNeutral)
+                    .fill(JARVISTheme.Colors.statusOnline)
                     .frame(width: 7, height: 7)
-                Text(appState.statusLabel)
+                Text("Online  |  Ready to assist")
                     .font(JARVISTheme.Typography.caption)
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
             }
