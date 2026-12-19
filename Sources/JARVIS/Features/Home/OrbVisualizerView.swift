@@ -1,190 +1,247 @@
 import SwiftUI
+import SceneKit
 
-/// Holographic Earth + energy orb centerpiece.
-/// State-driven accent; not yet connected to real audio amplitude.
+/// Holographic Earth + energy field centerpiece.
+/// Uses SceneKit for a real 3D globe. Optional Earth texture asset improves fidelity.
 struct OrbVisualizerView: View {
     let state: AssistantState
 
-    @State private var earthRotation: Double = 0
-    @State private var ringRotation: Double = 0
-    @State private var pulse: CGFloat = 1.0
-    @State private var glowPulse: CGFloat = 0.7
-
     var body: some View {
         ZStack {
-            // Outer atmospheric glow
+            // Outer atmospheric bloom
             Circle()
                 .fill(
                     RadialGradient(
                         colors: [
-                            accent.opacity(0.22),
-                            accent.opacity(0.06),
+                            accent.opacity(0.35),
+                            accent.opacity(0.12),
+                            accent.opacity(0.03),
                             Color.clear
                         ],
                         center: .center,
-                        startRadius: 50,
-                        endRadius: 170
+                        startRadius: 60,
+                        endRadius: 220
                     )
                 )
-                .scaleEffect(glowPulse)
-                .blur(radius: 8)
+                .blur(radius: 20)
+                .scaleEffect(1.15)
 
-            // Pedestal / base rings (bottom)
-            ForEach(0..<3, id: \.self) { i in
-                Ellipse()
-                    .strokeBorder(
+            // SceneKit Earth + rings + pedestal
+            EarthSceneView(accent: accent)
+                .frame(width: 420, height: 420)
+
+            // Title treatment overlaid on lower portion of globe (reference style)
+            VStack(spacing: 4) {
+                Spacer()
+                Text("J.A.R.V.I.S.")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(
                         LinearGradient(
-                            colors: [
-                                accent.opacity(0.0),
-                                accent.opacity(0.45 - Double(i) * 0.12),
-                                accent.opacity(0.0)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        lineWidth: 1.5
-                    )
-                    .frame(width: 160 + CGFloat(i) * 36, height: 28 + CGFloat(i) * 6)
-                    .offset(y: 118 + CGFloat(i) * 8)
-                    .opacity(0.7)
-            }
-
-            // Orbital rings
-            ForEach(0..<4, id: \.self) { i in
-                Circle()
-                    .strokeBorder(
-                        AngularGradient(
-                            colors: [
-                                accent.opacity(0.0),
-                                accent.opacity(0.55 - Double(i) * 0.08),
-                                accent.opacity(0.15),
-                                accent.opacity(0.0)
-                            ],
-                            center: .center,
-                            angle: .degrees(ringRotation + Double(i) * 35)
-                        ),
-                        lineWidth: i == 0 ? 1.8 : 1.1
-                    )
-                    .frame(
-                        width: 210 - CGFloat(i) * 22,
-                        height: 210 - CGFloat(i) * 22
-                    )
-                    .rotation3DEffect(
-                        .degrees(62),
-                        axis: (x: 1, y: 0, z: 0)
-                    )
-                    .rotationEffect(.degrees(ringRotation * (i % 2 == 0 ? 1 : -0.65)))
-            }
-
-            // Energy core glow
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color.white.opacity(0.95),
-                            accent,
-                            JARVISTheme.Colors.blue.opacity(0.5),
-                            Color.clear
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 70
-                    )
-                )
-                .frame(width: 140, height: 140)
-                .scaleEffect(pulse)
-                .shadow(color: accent.opacity(0.55), radius: 28, x: 0, y: 0)
-
-            // Earth disc
-            ZStack {
-                // Ocean base
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color(red: 0.08, green: 0.28, blue: 0.55),
-                                Color(red: 0.03, green: 0.12, blue: 0.28)
-                            ],
-                            center: .center,
-                            startRadius: 0,
-                            endRadius: 55
+                            colors: [.white, accent.opacity(0.95)],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
                     )
+                    .tracking(6)
+                    .shadow(color: accent.opacity(0.8), radius: 12)
+                    .shadow(color: accent.opacity(0.4), radius: 24)
 
-                // Continents suggestion via layered arcs
-                Circle()
-                    .fill(
-                        AngularGradient(
-                            colors: [
-                                Color(red: 0.12, green: 0.42, blue: 0.38).opacity(0.7),
-                                Color(red: 0.08, green: 0.25, blue: 0.45).opacity(0.4),
-                                Color(red: 0.18, green: 0.48, blue: 0.32).opacity(0.65),
-                                Color(red: 0.06, green: 0.20, blue: 0.40).opacity(0.5),
-                                Color(red: 0.12, green: 0.42, blue: 0.38).opacity(0.7)
-                            ],
-                            center: .center
-                        )
-                    )
-                    .opacity(0.85)
-
-                // City lights / grid
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-
-                // Latitude lines
-                ForEach([-0.45, 0.0, 0.45], id: \.self) { y in
-                    Ellipse()
-                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6)
-                        .frame(width: 100, height: 100 * (1 - abs(y) * 0.9))
-                        .offset(y: y * 40)
-                }
-
-                // Longitude suggestion
-                Ellipse()
-                    .strokeBorder(Color.cyan.opacity(0.12), lineWidth: 0.6)
-                    .frame(width: 40, height: 100)
-                    .rotationEffect(.degrees(earthRotation * 0.3))
+                Text("YOUR PERSONAL AI ASSISTANT")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent.opacity(0.85))
+                    .tracking(2.2)
+                    .shadow(color: accent.opacity(0.5), radius: 6)
             }
-            .frame(width: 100, height: 100)
-            .clipShape(Circle())
-            .overlay(
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.35), Color.clear, accent.opacity(0.3)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.2
-                    )
-            )
-            .rotationEffect(.degrees(earthRotation * 0.2))
-            .shadow(color: accent.opacity(0.4), radius: 16)
+            .padding(.bottom, 36)
+            .allowsHitTesting(false)
         }
-        .onAppear {
-            withAnimation(JARVISTheme.Animation.orbPulse) {
-                pulse = 1.05
-                glowPulse = 1.0
-            }
-            withAnimation(JARVISTheme.Animation.orbRotate) {
-                earthRotation = 360
-            }
-            withAnimation(JARVISTheme.Animation.ringRotate) {
-                ringRotation = 360
-            }
-        }
+        .frame(width: 440, height: 440)
     }
 
     private var accent: Color {
         switch state {
-        case .idle: return JARVISTheme.Colors.cyan
-        case .listening: return JARVISTheme.Colors.cyan
-        case .thinking: return JARVISTheme.Colors.blue
-        case .speaking: return JARVISTheme.Colors.cyan
-        case .executing: return JARVISTheme.Colors.blue
+        case .idle, .listening, .speaking: return JARVISTheme.Colors.cyan
+        case .thinking, .executing: return JARVISTheme.Colors.blue
         case .waiting: return JARVISTheme.Colors.blueSoft
         case .error: return JARVISTheme.Colors.statusError
         }
+    }
+}
+
+// MARK: - SceneKit Earth
+
+struct EarthSceneView: NSViewRepresentable {
+    var accent: Color
+
+    func makeNSView(context: Context) -> SCNView {
+        let view = SCNView()
+        view.scene = buildScene()
+        view.backgroundColor = .clear
+        view.isPlaying = true
+        view.allowsCameraControl = false
+        view.autoenablesDefaultLighting = false
+        view.antialiasingMode = .multisampling4X
+        return view
+    }
+
+    func updateNSView(_ nsView: SCNView, context: Context) {
+        // Accent updates could recolor rings if needed later
+    }
+
+    private func buildScene() -> SCNScene {
+        let scene = SCNScene()
+
+        // Camera
+        let cameraNode = SCNNode()
+        cameraNode.camera = SCNCamera()
+        cameraNode.camera?.fieldOfView = 35
+        cameraNode.position = SCNVector3(0, 0.05, 3.4)
+        scene.rootNode.addChildNode(cameraNode)
+
+        // Key light (cyan holographic)
+        let key = SCNNode()
+        key.light = SCNLight()
+        key.light?.type = .directional
+        key.light?.color = NSColor(red: 0.55, green: 0.9, blue: 1.0, alpha: 1)
+        key.light?.intensity = 900
+        key.eulerAngles = SCNVector3(-0.6, 0.8, 0)
+        scene.rootNode.addChildNode(key)
+
+        // Fill
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .omni
+        fill.light?.color = NSColor(red: 0.2, green: 0.5, blue: 1.0, alpha: 1)
+        fill.light?.intensity = 400
+        fill.position = SCNVector3(-2, 1, 2)
+        scene.rootNode.addChildNode(fill)
+
+        // Ambient
+        let ambient = SCNNode()
+        ambient.light = SCNLight()
+        ambient.light?.type = .ambient
+        ambient.light?.color = NSColor(red: 0.05, green: 0.1, blue: 0.2, alpha: 1)
+        ambient.light?.intensity = 200
+        scene.rootNode.addChildNode(ambient)
+
+        // Earth group (rotates)
+        let earthGroup = SCNNode()
+        scene.rootNode.addChildNode(earthGroup)
+
+        // Earth sphere
+        let earth = SCNSphere(radius: 1.0)
+        earth.segmentCount = 96
+        let earthMat = SCNMaterial()
+
+        // Prefer bundled texture if present; otherwise procedural holographic look
+        if let img = NSImage(named: "earth_day") ?? NSImage(named: "Earth") {
+            earthMat.diffuse.contents = img
+            earthMat.emission.contents = img
+            earthMat.emission.intensity = 0.25
+        } else {
+            // Procedural holographic Earth (blue oceans + brighter land suggestion)
+            earthMat.diffuse.contents = NSColor(red: 0.05, green: 0.22, blue: 0.48, alpha: 1)
+            earthMat.emission.contents = NSColor(red: 0.0, green: 0.45, blue: 0.75, alpha: 1)
+            earthMat.emission.intensity = 0.35
+            earthMat.metalness.contents = 0.15
+            earthMat.roughness.contents = 0.65
+        }
+        earthMat.lightingModel = .physicallyBased
+        earthMat.shininess = 0.4
+        earth.firstMaterial = earthMat
+
+        let earthNode = SCNNode(geometry: earth)
+        earthGroup.addChildNode(earthNode)
+
+        // Atmosphere shell
+        let atmo = SCNSphere(radius: 1.045)
+        atmo.segmentCount = 64
+        let atmoMat = SCNMaterial()
+        atmoMat.diffuse.contents = NSColor(red: 0.2, green: 0.7, blue: 1.0, alpha: 0.12)
+        atmoMat.transparency = 0.55
+        atmoMat.writesToDepthBuffer = false
+        atmoMat.blendMode = .add
+        atmo.firstMaterial = atmoMat
+        let atmoNode = SCNNode(geometry: atmo)
+        earthGroup.addChildNode(atmoNode)
+
+        // Outer glow shell
+        let glow = SCNSphere(radius: 1.12)
+        glow.segmentCount = 48
+        let glowMat = SCNMaterial()
+        glowMat.diffuse.contents = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 0.08)
+        glowMat.transparency = 0.7
+        glowMat.writesToDepthBuffer = false
+        glowMat.blendMode = .add
+        glow.firstMaterial = glowMat
+        let glowNode = SCNNode(geometry: glow)
+        earthGroup.addChildNode(glowNode)
+
+        // Orbital rings (tilted)
+        for i in 0..<4 {
+            let ring = makeRing(
+                radius: 1.35 + CGFloat(i) * 0.18,
+                thickness: 0.012 + CGFloat(i) * 0.004,
+                opacity: 0.75 - Double(i) * 0.12
+            )
+            ring.eulerAngles = SCNVector3(
+                Float.pi / 2.4,
+                Float(i) * 0.4,
+                Float(i) * 0.25
+            )
+            // Independent slow rotation
+            let spin = SCNAction.repeatForever(
+                SCNAction.rotateBy(x: 0, y: CGFloat(i % 2 == 0 ? 1 : -1) * 0.35, z: 0, duration: 8 + Double(i) * 2)
+            )
+            ring.runAction(spin)
+            scene.rootNode.addChildNode(ring)
+        }
+
+        // Pedestal base rings (horizontal ellipses approximated as thin tori scaled)
+        for i in 0..<3 {
+            let base = makeRing(
+                radius: 0.7 + CGFloat(i) * 0.28,
+                thickness: 0.02,
+                opacity: 0.55 - Double(i) * 0.12
+            )
+            base.position = SCNVector3(0, -1.35 - Float(i) * 0.08, 0)
+            base.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
+            base.scale = SCNVector3(1, 1, 0.22) // flatten into ellipse-like
+            scene.rootNode.addChildNode(base)
+        }
+
+        // Soft pedestal light disc
+        let disc = SCNCylinder(radius: 1.1, height: 0.02)
+        let discMat = SCNMaterial()
+        discMat.diffuse.contents = NSColor(red: 0.0, green: 0.7, blue: 1.0, alpha: 0.15)
+        discMat.emission.contents = NSColor(red: 0.0, green: 0.8, blue: 1.0, alpha: 0.4)
+        discMat.emission.intensity = 0.6
+        discMat.transparency = 0.5
+        discMat.writesToDepthBuffer = false
+        discMat.blendMode = .add
+        disc.firstMaterial = discMat
+        let discNode = SCNNode(geometry: disc)
+        discNode.position = SCNVector3(0, -1.32, 0)
+        scene.rootNode.addChildNode(discNode)
+
+        // Earth rotation
+        let rotate = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: 1, z: 0, duration: 36))
+        earthGroup.runAction(rotate)
+
+        return scene
+    }
+
+    private func makeRing(radius: CGFloat, thickness: CGFloat, opacity: Double) -> SCNNode {
+        let torus = SCNTorus(ringRadius: radius, pipeRadius: thickness)
+        torus.ringSegmentCount = 96
+        torus.pipeSegmentCount = 16
+        let mat = SCNMaterial()
+        mat.diffuse.contents = NSColor(red: 0.0, green: 0.9, blue: 1.0, alpha: CGFloat(opacity))
+        mat.emission.contents = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1)
+        mat.emission.intensity = 0.9
+        mat.lightingModel = .constant
+        torus.firstMaterial = mat
+        return SCNNode(geometry: torus)
     }
 }
 
@@ -192,7 +249,7 @@ struct OrbVisualizerView: View {
     ZStack {
         JARVISTheme.Colors.backgroundPrimary
         OrbVisualizerView(state: .idle)
-            .frame(width: 360, height: 360)
     }
+    .frame(width: 500, height: 500)
     .preferredColorScheme(.dark)
 }

@@ -4,33 +4,30 @@ struct HomeView: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        HStack(alignment: .top, spacing: JARVISTheme.Spacing.md) {
+        HStack(alignment: .center, spacing: 12) {
             // Left contextual panels
             leftColumn
-                .frame(width: 200)
-                .padding(.leading, JARVISTheme.Spacing.sm)
-                .padding(.top, JARVISTheme.Spacing.md)
+                .frame(width: 210)
+                .padding(.leading, 8)
 
-            // Center: Orb
+            // Center: Earth + title
             centerColumn
                 .frame(maxWidth: .infinity)
 
-            // Right: Live View + Quick Actions + Activity
+            // Right column
             rightColumn
                 .frame(width: 300)
-                .padding(.trailing, JARVISTheme.Spacing.md)
-                .padding(.top, JARVISTheme.Spacing.md)
+                .padding(.trailing, 12)
         }
-        .padding(.bottom, JARVISTheme.Spacing.xs)
+        .padding(.vertical, 8)
     }
 
-    // MARK: - Left column
+    // MARK: - Left
 
     private var leftColumn: some View {
-        VStack(alignment: .leading, spacing: JARVISTheme.Spacing.sm) {
-            // System status — honest: not instrumented yet
-            GlassPanel(padding: JARVISTheme.Spacing.sm) {
-                VStack(alignment: .leading, spacing: JARVISTheme.Spacing.xs) {
+        VStack(alignment: .leading, spacing: 10) {
+            GlassPanel(padding: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(JARVISTheme.Colors.statusNeutral)
@@ -41,24 +38,22 @@ struct HomeView: View {
                             .tracking(0.8)
                     }
 
-                    statusRow(icon: "cpu", label: "CPU", value: "—")
-                    statusRow(icon: "memorychip", label: "Memory", value: "—")
-                    statusRow(icon: "internaldrive", label: "Disk", value: "—")
-                    statusRow(icon: "network", label: "Network", value: "—")
+                    metricRow("cpu", "CPU", "—")
+                    metricRow("memorychip", "Memory", "—")
+                    metricRow("internaldrive", "Disk", "—")
+                    metricRow("network", "Network", "—")
 
                     Text("Metrics not instrumented")
                         .font(JARVISTheme.Typography.micro)
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                        .padding(.top, 2)
                 }
             }
 
-            // Active task — honest empty state
-            GlassPanel(padding: JARVISTheme.Spacing.sm) {
-                VStack(alignment: .leading, spacing: JARVISTheme.Spacing.xs) {
+            GlassPanel(padding: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(JARVISTheme.Colors.cyan.opacity(0.5))
+                            .fill(JARVISTheme.Colors.cyan.opacity(0.6))
                             .frame(width: 6, height: 6)
                         Text("ACTIVE TASK")
                             .font(JARVISTheme.Typography.micro)
@@ -70,24 +65,22 @@ struct HomeView: View {
                         .font(JARVISTheme.Typography.callout)
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
 
-                    // Empty progress bars (visual only)
+                    // Visual bars only
                     HStack(spacing: 3) {
-                        ForEach(0..<12, id: \.self) { i in
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(JARVISTheme.Colors.cyan.opacity(i < 2 ? 0.35 : 0.08))
-                                .frame(width: 8, height: 16)
+                        ForEach(0..<14, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(JARVISTheme.Colors.cyan.opacity(i < 3 ? 0.4 : 0.1))
+                                .frame(width: 7, height: 18)
                         }
                     }
-                    .padding(.top, 4)
                 }
             }
 
-            // Quote / identity
-            GlassPanel(padding: JARVISTheme.Spacing.sm) {
+            GlassPanel(padding: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "quote.opening")
-                        .font(.system(size: 12))
-                        .foregroundStyle(JARVISTheme.Colors.cyan.opacity(0.6))
+                    Text("\u{201C}")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(JARVISTheme.Colors.cyan.opacity(0.5))
                     Text("The future is built by those who never stop.")
                         .font(JARVISTheme.Typography.body)
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
@@ -102,7 +95,7 @@ struct HomeView: View {
         }
     }
 
-    private func statusRow(icon: String, label: String, value: String) -> some View {
+    private func metricRow(_ icon: String, _ label: String, _ value: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 11))
@@ -118,37 +111,22 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Center column
+    // MARK: - Center
 
     private var centerColumn: some View {
-        VStack(spacing: JARVISTheme.Spacing.md) {
-            Spacer(minLength: 20)
-
+        VStack {
+            Spacer(minLength: 0)
             OrbVisualizerView(state: appState.assistantState)
-                .frame(width: 340, height: 340)
-
-            VStack(spacing: 4) {
-                Text("J.A.R.V.I.S.")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                    .tracking(3)
-
-                Text("YOUR PERSONAL AI ASSISTANT")
-                    .font(JARVISTheme.Typography.micro)
-                    .foregroundStyle(JARVISTheme.Colors.cyan.opacity(0.75))
-                    .tracking(1.6)
-            }
-
-            Spacer(minLength: 20)
+            Spacer(minLength: 0)
         }
     }
 
-    // MARK: - Right column
+    // MARK: - Right
 
     private var rightColumn: some View {
-        VStack(spacing: JARVISTheme.Spacing.sm) {
+        VStack(spacing: 10) {
             LiveViewPlaceholder()
-                .frame(height: 180)
+                .frame(height: 168)
 
             QuickActionsPanel()
 
