@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 import JARVISCore
-import Mach
 
 public protocol SystemMetricsProviding: Sendable {
     func snapshot() async throws -> SystemMetrics
@@ -121,6 +120,14 @@ public actor SystemMetricsService: SystemMetricsProviding {
         }
 
         let total = ProcessInfo.processInfo.physicalMemory
+        var pageSize: vm_size_t = 0
+        let pageSizeResult = host_page_size(mach_host_self(), &pageSize)
+        guard pageSizeResult == KERN_SUCCESS else {
+            throw SystemMetricsError.memoryReadFailed(pageSizeResult)
+        }
+        guard pageSize > 0 else {
+            throw SystemMetricsError.invalidMemoryStatistics
+        }
         // Exclude reclaimable inactive cache; count active, wired, and compressed pages.
         let activeAndWiredPages = UInt64(statistics.active_count)
             .addingReportingOverflow(UInt64(statistics.wire_count))
@@ -129,7 +136,7 @@ public actor SystemMetricsService: SystemMetricsProviding {
         guard !activeAndWiredPages.overflow, !usedPages.overflow else {
             throw SystemMetricsError.invalidMemoryStatistics
         }
-        let usedBytes = usedPages.partialValue.multipliedReportingOverflow(by: UInt64(vm_page_size))
+        let usedBytes = usedPages.partialValue.multipliedReportingOverflow(by: UInt64(pageSize))
         guard !usedBytes.overflow, usedBytes.partialValue <= total else {
             throw SystemMetricsError.invalidMemoryStatistics
         }
@@ -143,7 +150,11 @@ public actor SystemMetricsService: SystemMetricsProviding {
                 .volumeAvailableCapacityForImportantUsageKey,
                 .volumeTotalCapacityKey
             ])
-            return (values.volumeAvailableCapacityForImportantUsage, values.volumeTotalCapacity)
+            let available = values.volumeAvailableCapacityForImportantUsage.flatMap {
+                Int64(exactly: $0)
+            }
+            let total = values.volumeTotalCapacity.flatMap { Int64(exactly: $0) }
+            return (available, total)
         } catch {
             throw SystemMetricsError.diskReadFailed(error.localizedDescription)
         }
@@ -172,8 +183,7 @@ public actor SystemMetricsService: SystemMetricsProviding {
 
             let statistics = data.assumingMemoryBound(to: if_data.self).pointee
             // Count physical links only, avoiding duplicate traffic on bridge/VPN interfaces.
-            let interfaceType = Int32(statistics.ifi_type)
-            guard interfaceType == IFT_ETHER || interfaceType == IFT_IEEE80211 else {
+            guard Int32(statistics.ifi_type) == IFT_ETHER else {
                 continue
             }
             received += UInt64(statistics.ifi_ibytes)

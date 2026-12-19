@@ -31,8 +31,8 @@ public struct SystemMetrics: Equatable, Sendable {
     }
 
     public var memoryUsageFraction: Double? {
-        guard memoryTotalBytes > 0 else { return nil }
-        return min(1, Double(memoryUsedBytes) / Double(memoryTotalBytes))
+        guard memoryTotalBytes > 0, memoryUsedBytes <= memoryTotalBytes else { return nil }
+        return Double(memoryUsedBytes) / Double(memoryTotalBytes)
     }
 
     public var diskUsageFraction: Double? {
@@ -44,5 +44,46 @@ public struct SystemMetrics: Equatable, Sendable {
             return nil
         }
         return Double(total - available) / Double(total)
+    }
+
+    public var formattedCPUUsage: String? {
+        Self.formattedPercentage(cpuUsageFraction)
+    }
+
+    public var formattedMemoryUsage: String? {
+        Self.formattedPercentage(memoryUsageFraction)
+    }
+
+    public var formattedDiskUsage: String? {
+        Self.formattedPercentage(diskUsageFraction)
+    }
+
+    public var formattedNetworkRates: String? {
+        guard let received = Self.formattedByteRate(networkReceivedBytesPerSecond),
+              let sent = Self.formattedByteRate(networkSentBytesPerSecond) else {
+            return nil
+        }
+        return "↓ \(received)  ↑ \(sent)"
+    }
+
+    private static func formattedPercentage(_ fraction: Double?) -> String? {
+        guard let fraction, fraction.isFinite, (0...1).contains(fraction) else { return nil }
+        return "\(Int((fraction * 100).rounded()))%"
+    }
+
+    private static func formattedByteRate(_ bytesPerSecond: Double?) -> String? {
+        guard let bytesPerSecond, bytesPerSecond.isFinite, bytesPerSecond >= 0 else { return nil }
+
+        let locale = Locale(identifier: "en_US_POSIX")
+        if bytesPerSecond >= 1_000_000_000 {
+            return String(format: "%.1f GB/s", locale: locale, bytesPerSecond / 1_000_000_000)
+        }
+        if bytesPerSecond >= 1_000_000 {
+            return String(format: "%.1f MB/s", locale: locale, bytesPerSecond / 1_000_000)
+        }
+        if bytesPerSecond >= 1_000 {
+            return String(format: "%.1f KB/s", locale: locale, bytesPerSecond / 1_000)
+        }
+        return String(format: "%.0f B/s", locale: locale, bytesPerSecond)
     }
 }

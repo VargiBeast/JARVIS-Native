@@ -209,15 +209,15 @@ private struct TopStatusBar: View {
             // Centered Liquid Glass connectivity pill
             HStack(spacing: 8) {
                 Circle()
-                    .fill(appState.isBackendConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
+                    .fill(appState.backendStatus.isConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
                     .frame(width: 8, height: 8)
                     .shadow(
-                        color: (appState.isBackendConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
+                        color: (appState.backendStatus.isConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
                             .opacity(0.8),
                         radius: 5
                     )
 
-                Text(appState.connectionStatusTitle)
+                Text(appState.backendStatus.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
 
@@ -225,7 +225,7 @@ private struct TopStatusBar: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 1, height: 12)
 
-                Text(appState.connectionStatusDetail)
+                Text(appState.backendStatus.detail)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
             }
@@ -243,7 +243,7 @@ private struct TopStatusBar: View {
                 HStack(spacing: 11) {
                     MiniOrbEmblem(size: 30)
 
-                    Text("J.A.R.V.I.S.")
+                    Text(JARVISIdentity.displayName)
                         .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(JARVISTheme.Colors.textPrimary)
                         .tracking(1.6)

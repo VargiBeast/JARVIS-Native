@@ -47,7 +47,7 @@ struct SidebarView: View {
                     MiniOrbEmblem(size: 34)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("J.A.R.V.I.S. v5.0")
+                        Text("\(JARVISIdentity.displayName) v\(JARVISIdentity.version)")
                             .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary)
                         Text("Smarter. Faster. Closer.")

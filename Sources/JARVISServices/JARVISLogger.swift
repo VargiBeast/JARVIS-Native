@@ -1,3 +1,4 @@
+import JARVISCore
 import os
 
 public enum JARVISLogCategory: String, Sendable {
@@ -9,7 +10,7 @@ public struct JARVISLogger: Sendable {
     private let logger: Logger
 
     public init(category: JARVISLogCategory) {
-        logger = Logger(subsystem: "com.vargibeast.JARVIS", category: category.rawValue)
+        logger = Logger(subsystem: JARVISIdentity.bundleIdentifier, category: category.rawValue)
     }
 
     public func debug(_ message: String) {

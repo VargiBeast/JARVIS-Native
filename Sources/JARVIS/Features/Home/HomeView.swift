@@ -54,17 +54,17 @@ struct HomeView: View {
                         metricRow(
                             "cpu",
                             "CPU",
-                            percentage(appState.systemMetrics?.cpuUsageFraction, fallback: samplingLabel)
+                            appState.systemMetrics?.formattedCPUUsage ?? samplingLabel
                         )
                         metricRow(
                             "cylinder.split.1x2.fill",
                             "Memory",
-                            percentage(appState.systemMetrics?.memoryUsageFraction, fallback: metricsValueFallbackLabel)
+                            appState.systemMetrics?.formattedMemoryUsage ?? metricsValueFallbackLabel
                         )
                         metricRow(
                             "internaldrive.fill",
                             "Home disk",
-                            percentage(appState.systemMetrics?.diskUsageFraction, fallback: metricsValueFallbackLabel)
+                            appState.systemMetrics?.formattedDiskUsage ?? metricsValueFallbackLabel
                         )
                         metricRow("globe", "Network", networkRate)
                     }
@@ -162,11 +162,6 @@ struct HomeView: View {
         }
     }
 
-    private func percentage(_ fraction: Double?, fallback: String) -> String {
-        guard let fraction, fraction.isFinite else { return fallback }
-        return "\(Int((fraction * 100).rounded()))%"
-    }
-
     private var samplingLabel: String {
         appState.systemMetricsError == nil ? "Sampling…" : "Unavailable"
     }
@@ -179,22 +174,7 @@ struct HomeView: View {
     }
 
     private var networkRate: String {
-        guard let received = appState.systemMetrics?.networkReceivedBytesPerSecond,
-              let sent = appState.systemMetrics?.networkSentBytesPerSecond else {
-            return samplingLabel
-        }
-        return "↓ \(formatBytes(received))  ↑ \(formatBytes(sent))"
-    }
-
-    private func formatBytes(_ bytesPerSecond: Double) -> String {
-        let value = max(0, bytesPerSecond)
-        if value >= 1_000_000 {
-            return String(format: "%.1f MB/s", value / 1_000_000)
-        }
-        if value >= 1_000 {
-            return String(format: "%.1f KB/s", value / 1_000)
-        }
-        return String(format: "%.0f B/s", value)
+        appState.systemMetrics?.formattedNetworkRates ?? samplingLabel
     }
 
     // MARK: - Center Column (Earth + Pedestal)

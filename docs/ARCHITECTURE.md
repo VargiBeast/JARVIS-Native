@@ -23,12 +23,12 @@
 │  UI Layer    │      JARVISCore contracts    │  JARVISServices   │
 │              │                              │                   │
 │ • Sidebar    │ • AssistantState             │ • System metrics  │
-│ • Home       │ • NavigationDestination      │ • Unified logging │
-│ • Conv.      │ • TaskLifecycleState         │ • ScreenCaptureKit│
-│ • Computer   │ • SystemMetrics              │ • AXUIElement     │
-│ • Memory     │                              │ • CGEvent         │
-│ • Activity   │                              │ • AVAudioEngine   │
-│ • Skills     │                              │ • SQLite          │
+│ • Home       │ • BackendStatus              │ • Unified logging │
+│ • Conv.      │ • NavigationDestination      │ • ScreenCaptureKit│
+│ • Computer   │ • TaskSummary / ActivityItem │ • AXUIElement     │
+│ • Memory     │ • TaskLifecycleState         │ • CGEvent         │
+│ • Activity   │ • CancellationID, EngineError │ • AVAudioEngine  │
+│ • Skills     │ • JARVISIdentity             │ • SQLite          │
 │ • Intel.     │                              │ • Keychain        │
 │ • Settings   │                              │                   │
 │ • HUD        │                              │                   │
@@ -64,7 +64,7 @@ Optional isolated workers (only if justified):
 
 ### JARVISCore
 - Shared, platform-independent state and data contracts
-- Assistant, navigation, task lifecycle, and system metrics types
+- Assistant/backend status, navigation, activity/task summaries, cancellation, errors, identity, and system metrics
 
 ### Application
 - Application lifecycle (`@main`, scene phase)

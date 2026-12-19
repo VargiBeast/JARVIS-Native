@@ -13,7 +13,7 @@
 ## Test Layers
 
 ### 1. Unit tests (Swift Testing / XCTest)
-- `JARVISCoreTests`: shared contract values, task lifecycle classification, and metrics calculations
+- `JARVISCoreTests`: assistant transitions, backend labels, lifecycle classification, metrics formatting/capacity validation, activity/task summaries, cancellation/errors, and identity values
 - ImaginationEngine: strategy ranking, prediction, compare logic
 - TaskEngine state machine transitions and cancellation
 - WorldModel updates and staleness

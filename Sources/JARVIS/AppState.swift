@@ -7,8 +7,8 @@ typealias AssistantState = JARVISCore.AssistantState
 @MainActor
 final class AppState: ObservableObject {
     @Published var selectedDestination: NavigationDestination = .home
-    @Published var assistantState: AssistantState = .idle
-    @Published var isBackendConnected = false
+    @Published private(set) var assistantState: AssistantState = .idle
+    @Published var backendStatus: BackendStatus = .notConfigured
     @Published var isLiveViewExpanded = false
     @Published var lastError: String?
     @Published private(set) var systemMetrics: SystemMetrics?
@@ -25,12 +25,16 @@ final class AppState: ObservableObject {
         lastError = nil
     }
 
-    var connectionStatusTitle: String {
-        isBackendConnected ? "Online" : "Foundation"
-    }
-
-    var connectionStatusDetail: String {
-        isBackendConnected ? "Ready to assist" : "No backend"
+    @discardableResult
+    func transitionAssistantState(to nextState: AssistantState) -> Bool {
+        guard assistantState.canTransition(to: nextState) else {
+            logger.warning(
+                "Rejected assistant state transition from \(assistantState.rawValue) to \(nextState.rawValue)."
+            )
+            return false
+        }
+        assistantState = nextState
+        return true
     }
 
     func monitorSystemMetrics() async {
