@@ -1,4 +1,5 @@
 public enum AssistantState: String, CaseIterable, Hashable, Identifiable, Sendable {
+
     case idle
     case listening
     case thinking
@@ -28,19 +29,25 @@ public enum AssistantState: String, CaseIterable, Hashable, Identifiable, Sendab
 
         switch self {
         case .idle:
-            [.listening, .thinking, .executing, .error].contains(nextState)
+            return [.listening, .thinking, .executing, .error].contains(nextState)
+
         case .listening:
-            [.idle, .thinking, .error].contains(nextState)
+            return [.idle, .thinking, .error].contains(nextState)
+
         case .thinking:
-            [.idle, .listening, .speaking, .executing, .waiting, .error].contains(nextState)
+            return [.idle, .listening, .speaking, .executing, .waiting, .error].contains(nextState)
+
         case .speaking:
-            [.idle, .listening, .thinking, .error].contains(nextState)
+            return [.idle, .listening, .thinking, .error].contains(nextState)
+
         case .executing:
-            [.idle, .listening, .thinking, .waiting, .error].contains(nextState)
+            return [.idle, .listening, .thinking, .waiting, .error].contains(nextState)
+
         case .waiting:
-            [.idle, .listening, .thinking, .speaking, .executing, .error].contains(nextState)
+            return [.idle, .listening, .thinking, .speaking, .executing, .error].contains(nextState)
+
         case .error:
-            nextState == .idle
+            return nextState == .idle
         }
     }
 }
