@@ -8,26 +8,31 @@ struct PlaceholderScreen: View {
 
     var body: some View {
         VStack(spacing: JARVISTheme.Spacing.md) {
-            Image(systemName: systemImage)
-                .font(.system(size: 36, weight: .light))
-                .foregroundStyle(JARVISTheme.Colors.cyan.opacity(0.5))
+            GlassPanel(padding: JARVISTheme.Spacing.xl) {
+                VStack(spacing: JARVISTheme.Spacing.md) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 36, weight: .light))
+                        .foregroundStyle(JARVISTheme.Colors.cyan.opacity(0.55))
 
-            Text(title)
-                .font(JARVISTheme.Typography.title)
-                .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                    Text(title)
+                        .font(JARVISTheme.Typography.title)
+                        .foregroundStyle(JARVISTheme.Colors.textPrimary)
 
-            Text(message)
-                .font(JARVISTheme.Typography.body)
-                .foregroundStyle(JARVISTheme.Colors.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                    Text(message)
+                        .font(JARVISTheme.Typography.body)
+                        .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 400)
 
-            Text("Under development")
-                .font(JARVISTheme.Typography.caption)
-                .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                .padding(.top, JARVISTheme.Spacing.xs)
+                    Text("Under development")
+                        .font(JARVISTheme.Typography.caption)
+                        .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                        .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: 480)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(JARVISTheme.Colors.backgroundPrimary)
+        .background(Color.clear)
     }
 }

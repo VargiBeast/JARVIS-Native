@@ -4,7 +4,7 @@ struct MemoryView: View {
     var body: some View {
         PlaceholderScreen(
             title: "Memory",
-            systemImage: "brain.head.profile",
+            systemImage: "cylinder.fill",
             message: "Local SQLite memory, search, retention settings, and saved items will be implemented in the Memory phase."
         )
     }

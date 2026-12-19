@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// Visual foundation for the holographic Earth + energy orb.
-/// Not yet connected to real audio amplitude or AI state machines.
+/// Holographic Earth + energy orb centerpiece.
+/// State-driven accent; not yet connected to real audio amplitude.
 struct OrbVisualizerView: View {
     let state: AssistantState
 
-    @State private var rotation: Double = 0
+    @State private var earthRotation: Double = 0
+    @State private var ringRotation: Double = 0
     @State private var pulse: CGFloat = 1.0
-    @State private var ringPhase: Double = 0
+    @State private var glowPulse: CGFloat = 0.7
 
     var body: some View {
         ZStack {
@@ -16,98 +17,167 @@ struct OrbVisualizerView: View {
                 .fill(
                     RadialGradient(
                         colors: [
-                            accentColor.opacity(0.25),
-                            accentColor.opacity(0.05),
+                            accent.opacity(0.22),
+                            accent.opacity(0.06),
                             Color.clear
                         ],
                         center: .center,
-                        startRadius: 40,
-                        endRadius: 140
+                        startRadius: 50,
+                        endRadius: 170
                     )
                 )
-                .scaleEffect(pulse * 1.15)
+                .scaleEffect(glowPulse)
+                .blur(radius: 8)
 
-            // Concentric rings
+            // Pedestal / base rings (bottom)
             ForEach(0..<3, id: \.self) { i in
+                Ellipse()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(0.0),
+                                accent.opacity(0.45 - Double(i) * 0.12),
+                                accent.opacity(0.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        lineWidth: 1.5
+                    )
+                    .frame(width: 160 + CGFloat(i) * 36, height: 28 + CGFloat(i) * 6)
+                    .offset(y: 118 + CGFloat(i) * 8)
+                    .opacity(0.7)
+            }
+
+            // Orbital rings
+            ForEach(0..<4, id: \.self) { i in
                 Circle()
                     .strokeBorder(
                         AngularGradient(
                             colors: [
-                                accentColor.opacity(0.0),
-                                accentColor.opacity(0.45 - Double(i) * 0.1),
-                                accentColor.opacity(0.0)
+                                accent.opacity(0.0),
+                                accent.opacity(0.55 - Double(i) * 0.08),
+                                accent.opacity(0.15),
+                                accent.opacity(0.0)
                             ],
                             center: .center,
-                            angle: .degrees(ringPhase + Double(i) * 40)
+                            angle: .degrees(ringRotation + Double(i) * 35)
                         ),
-                        lineWidth: 1.2
+                        lineWidth: i == 0 ? 1.8 : 1.1
                     )
-                    .frame(width: 200 - CGFloat(i) * 28, height: 200 - CGFloat(i) * 28)
-                    .rotationEffect(.degrees(rotation * (i % 2 == 0 ? 1 : -0.7)))
+                    .frame(
+                        width: 210 - CGFloat(i) * 22,
+                        height: 210 - CGFloat(i) * 22
+                    )
+                    .rotation3DEffect(
+                        .degrees(62),
+                        axis: (x: 1, y: 0, z: 0)
+                    )
+                    .rotationEffect(.degrees(ringRotation * (i % 2 == 0 ? 1 : -0.65)))
             }
 
-            // Core energy orb
+            // Energy core glow
             Circle()
                 .fill(
                     RadialGradient(
                         colors: [
-                            Color.white.opacity(0.9),
-                            accentColor,
-                            JARVISTheme.Colors.blue.opacity(0.6),
+                            Color.white.opacity(0.95),
+                            accent,
+                            JARVISTheme.Colors.blue.opacity(0.5),
                             Color.clear
                         ],
                         center: .center,
                         startRadius: 0,
-                        endRadius: 55
+                        endRadius: 70
                     )
                 )
-                .frame(width: 110, height: 110)
+                .frame(width: 140, height: 140)
                 .scaleEffect(pulse)
-                .shadow(color: accentColor.opacity(0.6), radius: 24, x: 0, y: 0)
+                .shadow(color: accent.opacity(0.55), radius: 28, x: 0, y: 0)
 
-            // Simplified Earth disc (holographic suggestion)
-            Circle()
-                .fill(
-                    AngularGradient(
-                        colors: [
-                            Color(red: 0.1, green: 0.35, blue: 0.55).opacity(0.7),
-                            Color(red: 0.05, green: 0.2, blue: 0.35).opacity(0.5),
-                            Color(red: 0.15, green: 0.45, blue: 0.4).opacity(0.6),
-                            Color(red: 0.1, green: 0.35, blue: 0.55).opacity(0.7)
-                        ],
-                        center: .center
+            // Earth disc
+            ZStack {
+                // Ocean base
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color(red: 0.08, green: 0.28, blue: 0.55),
+                                Color(red: 0.03, green: 0.12, blue: 0.28)
+                            ],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: 55
+                        )
                     )
-                )
-                .frame(width: 72, height: 72)
-                .overlay(
-                    // Latitude / longitude suggestion lines
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                )
-                .overlay(
+
+                // Continents suggestion via layered arcs
+                Circle()
+                    .fill(
+                        AngularGradient(
+                            colors: [
+                                Color(red: 0.12, green: 0.42, blue: 0.38).opacity(0.7),
+                                Color(red: 0.08, green: 0.25, blue: 0.45).opacity(0.4),
+                                Color(red: 0.18, green: 0.48, blue: 0.32).opacity(0.65),
+                                Color(red: 0.06, green: 0.20, blue: 0.40).opacity(0.5),
+                                Color(red: 0.12, green: 0.42, blue: 0.38).opacity(0.7)
+                            ],
+                            center: .center
+                        )
+                    )
+                    .opacity(0.85)
+
+                // City lights / grid
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+
+                // Latitude lines
+                ForEach([-0.45, 0.0, 0.45], id: \.self) { y in
                     Ellipse()
-                        .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
-                        .frame(width: 72, height: 36)
-                )
-                .rotationEffect(.degrees(rotation * 0.15))
-                .clipShape(Circle())
+                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6)
+                        .frame(width: 100, height: 100 * (1 - abs(y) * 0.9))
+                        .offset(y: y * 40)
+                }
+
+                // Longitude suggestion
+                Ellipse()
+                    .strokeBorder(Color.cyan.opacity(0.12), lineWidth: 0.6)
+                    .frame(width: 40, height: 100)
+                    .rotationEffect(.degrees(earthRotation * 0.3))
+            }
+            .frame(width: 100, height: 100)
+            .clipShape(Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.35), Color.clear, accent.opacity(0.3)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.2
+                    )
+            )
+            .rotationEffect(.degrees(earthRotation * 0.2))
+            .shadow(color: accent.opacity(0.4), radius: 16)
         }
         .onAppear {
             withAnimation(JARVISTheme.Animation.orbPulse) {
-                pulse = 1.06
+                pulse = 1.05
+                glowPulse = 1.0
             }
-            withAnimation(.linear(duration: 40).repeatForever(autoreverses: false)) {
-                rotation = 360
+            withAnimation(JARVISTheme.Animation.orbRotate) {
+                earthRotation = 360
             }
-            withAnimation(.linear(duration: 12).repeatForever(autoreverses: false)) {
-                ringPhase = 360
+            withAnimation(JARVISTheme.Animation.ringRotate) {
+                ringRotation = 360
             }
         }
     }
 
-    private var accentColor: Color {
+    private var accent: Color {
         switch state {
-        case .idle: return JARVISTheme.Colors.cyan.opacity(0.85)
+        case .idle: return JARVISTheme.Colors.cyan
         case .listening: return JARVISTheme.Colors.cyan
         case .thinking: return JARVISTheme.Colors.blue
         case .speaking: return JARVISTheme.Colors.cyan
@@ -122,7 +192,7 @@ struct OrbVisualizerView: View {
     ZStack {
         JARVISTheme.Colors.backgroundPrimary
         OrbVisualizerView(state: .idle)
-            .frame(width: 300, height: 300)
+            .frame(width: 360, height: 360)
     }
     .preferredColorScheme(.dark)
 }

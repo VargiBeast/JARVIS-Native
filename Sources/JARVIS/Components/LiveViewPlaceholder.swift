@@ -1,38 +1,41 @@
 import SwiftUI
 
-/// Explicit placeholder for the real ScreenCaptureKit Live View.
-/// This view intentionally does not claim to show the user's screen.
+/// Live View panel structure. Explicitly not connected to ScreenCaptureKit yet.
 struct LiveViewPlaceholder: View {
     var body: some View {
-        GlassPanel {
-            VStack(alignment: .leading, spacing: JARVISTheme.Spacing.sm) {
+        GlassPanel(padding: JARVISTheme.Spacing.sm) {
+            VStack(alignment: .leading, spacing: JARVISTheme.Spacing.xs) {
                 HStack {
-                    Text("Live View")
-                        .font(JARVISTheme.Typography.headline)
-                        .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                    Label("LIVE VIEW", systemImage: "camera.viewfinder")
+                        .font(JARVISTheme.Typography.micro)
+                        .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                        .tracking(0.6)
+
                     Spacer()
-                    Text("Not implemented")
-                        .font(JARVISTheme.Typography.caption)
-                        .foregroundStyle(JARVISTheme.Colors.statusWarning)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(JARVISTheme.Colors.statusWarning.opacity(0.15))
-                        )
+
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(JARVISTheme.Colors.statusNeutral)
+                            .frame(width: 6, height: 6)
+                        Text("Not active")
+                            .font(JARVISTheme.Typography.micro)
+                            .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                    }
                 }
 
                 RoundedRectangle(cornerRadius: JARVISTheme.Radius.md, style: .continuous)
                     .fill(JARVISTheme.Colors.backgroundPrimary)
                     .overlay(
-                        VStack(spacing: JARVISTheme.Spacing.sm) {
+                        VStack(spacing: 8) {
                             Image(systemName: "rectangle.dashed.badge.record")
-                                .font(.system(size: 28))
+                                .font(.system(size: 26, weight: .light))
                                 .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                            Text("ScreenCaptureKit integration\nwill appear here")
+                            Text("ScreenCaptureKit")
                                 .font(JARVISTheme.Typography.caption)
-                                .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                                .multilineTextAlignment(.center)
+                                .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                            Text("Not implemented")
+                                .font(JARVISTheme.Typography.micro)
+                                .foregroundStyle(JARVISTheme.Colors.statusWarning)
                         }
                     )
                     .overlay(
@@ -42,10 +45,9 @@ struct LiveViewPlaceholder: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Text("Requires Screen Recording permission")
-                    .font(JARVISTheme.Typography.caption)
+                    .font(JARVISTheme.Typography.micro)
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
             }
         }
-        .frame(maxHeight: .infinity)
     }
 }

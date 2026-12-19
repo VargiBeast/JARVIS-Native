@@ -13,16 +13,27 @@ final class AppState: ObservableObject {
 
     @Published var assistantState: AssistantState = .idle
 
+    // MARK: - Connection status (honest — no backend yet)
+
+    @Published var isBackendConnected: Bool = false
+
     // MARK: - Window / UI
 
     @Published var isLiveViewExpanded: Bool = false
 
-    // MARK: - Diagnostics (placeholder)
+    // MARK: - Diagnostics
 
     @Published var lastError: String?
 
     func clearError() {
         lastError = nil
+    }
+
+    var statusLabel: String {
+        if isBackendConnected {
+            return "Online · Ready to assist"
+        }
+        return "Foundation · No backend"
     }
 }
 
@@ -75,15 +86,28 @@ enum NavigationDestination: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    var subtitle: String {
+        switch self {
+        case .home: return "Your AI command center"
+        case .conversations: return "Chat with J.A.R.V.I.S."
+        case .computer: return "Control your Mac"
+        case .memory: return "Your knowledge base"
+        case .activity: return "Live system activity"
+        case .skills: return "Specialized capabilities"
+        case .intelligence: return "Advanced AI systems"
+        case .settings: return "Customize J.A.R.V.I.S."
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .home: return "house.fill"
         case .conversations: return "bubble.left.and.bubble.right.fill"
         case .computer: return "desktopcomputer"
-        case .memory: return "brain.head.profile"
+        case .memory: return "cylinder.fill"
         case .activity: return "waveform.path.ecg"
-        case .skills: return "puzzlepiece.extension.fill"
-        case .intelligence: return "cpu.fill"
+        case .skills: return "star.fill"
+        case .intelligence: return "brain.head.profile"
         case .settings: return "gearshape.fill"
         }
     }

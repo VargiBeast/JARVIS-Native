@@ -5,7 +5,7 @@ struct ConversationsView: View {
         PlaceholderScreen(
             title: "Conversations",
             systemImage: "bubble.left.and.bubble.right.fill",
-            message: "Persistent conversation history, search, and streaming will be implemented in a later phase."
+            message: "Persistent conversation history, search, and streaming responses will be implemented when the Intelligence and Memory engines are connected."
         )
     }
 }

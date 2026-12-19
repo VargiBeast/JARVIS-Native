@@ -1,29 +1,16 @@
 import SwiftUI
 
-/// Reusable translucent glass panel used throughout the interface.
+/// Reusable translucent panel used throughout the interface.
+/// Prefers native Liquid Glass; falls back to Material on older macOS.
 struct GlassPanel<Content: View>: View {
-    let content: Content
+    var cornerRadius: CGFloat = JARVISTheme.Radius.lg
     var padding: CGFloat = JARVISTheme.Spacing.md
-
-    init(padding: CGFloat = JARVISTheme.Spacing.md, @ViewBuilder content: () -> Content) {
-        self.padding = padding
-        self.content = content()
-    }
+    var tint: Color? = nil
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
-        content
-            .padding(padding)
-            .background(
-                RoundedRectangle(cornerRadius: JARVISTheme.Radius.lg, style: .continuous)
-                    .fill(JARVISTheme.Colors.glassFill)
-                    .background(
-                        RoundedRectangle(cornerRadius: JARVISTheme.Radius.lg, style: .continuous)
-                            .fill(.ultraThinMaterial.opacity(0.35))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: JARVISTheme.Radius.lg, style: .continuous)
-                            .strokeBorder(JARVISTheme.Colors.glassStroke, lineWidth: 1)
-                    )
-            )
+        GlassSurface(cornerRadius: cornerRadius, padding: padding, tint: tint) {
+            content()
+        }
     }
 }

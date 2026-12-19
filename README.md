@@ -9,21 +9,19 @@ This repository is the complete rewrite of the Python terminal assistant (VargiB
 | Phase | Status |
 |-------|--------|
 | 1 — Source audit & architecture docs | **Complete** |
-| 3 — Native application foundation | **Complete** (source ready; requires Xcode on Mac to build) |
+| 3 — Native application foundation | **Complete** |
+| Visual redesign (Liquid Glass + reference Home) | **Complete** (source ready; confirm on Mac Studio) |
 | 4+ — Intelligence, Task, Computer, Voice, Live View… | Not started |
 
-## What’s in the foundation
+## What’s implemented
 
 - SwiftUI macOS application (`Package.swift` + `Sources/JARVIS`)
-- Permanent left sidebar (Home, Conversations, Computer, Memory, Activity, Skills, Intelligence, Settings)
-- Home screen with holographic Earth + energy orb (visual foundation only)
-- Live View placeholder clearly marked **Not implemented**
-- Bottom input bar (visual only — does not send)
-- Centralized design system (colors, typography, spacing, materials, animation)
-- `AppState` foundation for navigation and assistant state
-- Placeholder screens for every destination
-
-**No Python. No fake AI. No fake screen capture.**
+- **Liquid Glass design system**: native `glassEffect` on macOS 26+, Material + custom border fallback on macOS 14–15
+- Permanent left sidebar with all 8 destinations (subtitles, selection, hover)
+- Home composition matching the reference: left status panels, central Earth/orb, right Live View + Quick Actions + Recent Activity
+- Floating Liquid Glass command input
+- **Honest placeholders only** — no fake CPU/memory/network/task/activity data
+- State-driven orb accent colors (Idle / Listening / Thinking / …)
 
 ## Documentation
 
@@ -34,19 +32,16 @@ This repository is the complete rewrite of the Python terminal assistant (VargiB
 | [docs/CAPABILITY_INVENTORY.md](docs/CAPABILITY_INVENTORY.md) | Capability inventory from Python source |
 | [docs/TECHNICAL_DECISIONS.md](docs/TECHNICAL_DECISIONS.md) | Design decisions |
 | [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) | Testing approach |
-| [BUILD.md](BUILD.md) | **Exact steps to open and run on your Mac** |
+| [BUILD.md](BUILD.md) | Exact steps to open and run on your Mac |
 
-## Quick start (on your Mac Studio)
+## Quick start (Mac Studio)
 
 ```bash
-git clone https://github.com/VargiBeast/JARVIS-Native.git
-cd JARVIS-Native
+git pull origin main
 open Package.swift
 ```
 
 Select the **JARVIS** scheme → **My Mac** → ⌘R.
-
-See [BUILD.md](BUILD.md) for details and the recommended path to a proper `.app` target.
 
 ## Source of truth
 
@@ -55,4 +50,4 @@ See [BUILD.md](BUILD.md) for details and the recommended path to a proper `.app`
 
 ## Next milestone
 
-Phase 4 — Native Intelligence Foundation: conversation models, Ollama HTTP client, streaming responses, and a real message path from the input bar (still no computer control or voice).
+Phase 4 — Native Intelligence Foundation (Ollama HTTP client, streaming, real message path). Do not start automatically; confirm visual redesign on Mac first.
