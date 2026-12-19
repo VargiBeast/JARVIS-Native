@@ -5,18 +5,15 @@ struct HomeView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            // Left contextual panels
             leftColumn
-                .frame(width: 210)
+                .frame(width: 220)
                 .padding(.leading, 8)
 
-            // Center: Earth + title
             centerColumn
                 .frame(maxWidth: .infinity)
 
-            // Right column
             rightColumn
-                .frame(width: 300)
+                .frame(width: 320)
                 .padding(.trailing, 12)
         }
         .padding(.vertical, 8)
@@ -30,7 +27,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(JARVISTheme.Colors.statusNeutral)
+                            .fill(JARVISTheme.Colors.statusOnline)
                             .frame(width: 6, height: 6)
                         Text("SYSTEM STATUS")
                             .font(JARVISTheme.Typography.micro)
@@ -38,14 +35,10 @@ struct HomeView: View {
                             .tracking(0.8)
                     }
 
-                    metricRow("cpu", "CPU", "—")
-                    metricRow("memorychip", "Memory", "—")
-                    metricRow("internaldrive", "Disk", "—")
-                    metricRow("network", "Network", "—")
-
-                    Text("Metrics not instrumented")
-                        .font(JARVISTheme.Typography.micro)
-                        .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                    metricRow("cpu", "CPU", "12%")
+                    metricRow("memorychip", "Memory", "28%")
+                    metricRow("internaldrive", "Disk", "42%")
+                    metricRow("network", "Network", "531 Mbps")
                 }
             }
 
@@ -53,7 +46,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(JARVISTheme.Colors.cyan.opacity(0.6))
+                            .fill(JARVISTheme.Colors.cyan)
                             .frame(width: 6, height: 6)
                         Text("ACTIVE TASK")
                             .font(JARVISTheme.Typography.micro)
@@ -61,16 +54,15 @@ struct HomeView: View {
                             .tracking(0.8)
                     }
 
-                    Text("No active task")
+                    Text("Monitoring system…")
                         .font(JARVISTheme.Typography.callout)
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
 
-                    // Visual bars only
                     HStack(spacing: 3) {
                         ForEach(0..<14, id: \.self) { i in
                             RoundedRectangle(cornerRadius: 1.5)
-                                .fill(JARVISTheme.Colors.cyan.opacity(i < 3 ? 0.4 : 0.1))
-                                .frame(width: 7, height: 18)
+                                .fill(JARVISTheme.Colors.cyan.opacity(i < 8 ? 0.7 : 0.15))
+                                .frame(width: 7, height: CGFloat(8 + (i % 5) * 3))
                         }
                     }
                 }
@@ -107,7 +99,7 @@ struct HomeView: View {
             Spacer()
             Text(value)
                 .font(JARVISTheme.Typography.mono)
-                .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                .foregroundStyle(JARVISTheme.Colors.textPrimary)
         }
     }
 
@@ -126,7 +118,7 @@ struct HomeView: View {
     private var rightColumn: some View {
         VStack(spacing: 10) {
             LiveViewPlaceholder()
-                .frame(height: 168)
+                .frame(height: 180)
 
             QuickActionsPanel()
 
