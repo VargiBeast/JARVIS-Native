@@ -33,9 +33,13 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 7) {
                         Circle()
-                            .fill(JARVISTheme.Colors.statusOnline)
+                            .fill(appState.systemMetricsError == nil ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.statusError)
                             .frame(width: 8, height: 8)
-                            .shadow(color: JARVISTheme.Colors.statusOnline.opacity(0.8), radius: 5)
+                            .shadow(
+                                color: (appState.systemMetricsError == nil ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.statusError)
+                                    .opacity(0.8),
+                                radius: 5
+                            )
                         Text("SYSTEM STATUS")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
@@ -47,10 +51,29 @@ struct HomeView: View {
                     }
 
                     VStack(spacing: 11) {
-                        metricRow("cpu", "CPU", "12%")
-                        metricRow("cylinder.split.1x2.fill", "Memory", "28%")
-                        metricRow("internaldrive.fill", "Disk", "42%")
-                        metricRow("globe", "Network", "531 Mbps")
+                        metricRow(
+                            "cpu",
+                            "CPU",
+                            percentage(appState.systemMetrics?.cpuUsageFraction, fallback: samplingLabel)
+                        )
+                        metricRow(
+                            "cylinder.split.1x2.fill",
+                            "Memory",
+                            percentage(appState.systemMetrics?.memoryUsageFraction, fallback: metricsValueFallbackLabel)
+                        )
+                        metricRow(
+                            "internaldrive.fill",
+                            "Home disk",
+                            percentage(appState.systemMetrics?.diskUsageFraction, fallback: metricsValueFallbackLabel)
+                        )
+                        metricRow("globe", "Network", networkRate)
+                    }
+
+                    if let error = appState.systemMetricsError {
+                        Text("Metrics unavailable: \(error)")
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -74,13 +97,9 @@ struct HomeView: View {
                             .tracking(0.8)
                     }
 
-                    Text("Monitoring system…")
+                    Text("No active tasks")
                         .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.84))
-
-                    TaskEqualizerView()
-                        .frame(height: 36)
-                        .padding(.top, 2)
                 }
             }
 
@@ -143,6 +162,41 @@ struct HomeView: View {
         }
     }
 
+    private func percentage(_ fraction: Double?, fallback: String) -> String {
+        guard let fraction, fraction.isFinite else { return fallback }
+        return "\(Int((fraction * 100).rounded()))%"
+    }
+
+    private var samplingLabel: String {
+        appState.systemMetricsError == nil ? "Sampling…" : "Unavailable"
+    }
+
+    private var metricsValueFallbackLabel: String {
+        guard appState.systemMetricsError == nil, appState.systemMetrics == nil else {
+            return "Unavailable"
+        }
+        return "Collecting…"
+    }
+
+    private var networkRate: String {
+        guard let received = appState.systemMetrics?.networkReceivedBytesPerSecond,
+              let sent = appState.systemMetrics?.networkSentBytesPerSecond else {
+            return samplingLabel
+        }
+        return "↓ \(formatBytes(received))  ↑ \(formatBytes(sent))"
+    }
+
+    private func formatBytes(_ bytesPerSecond: Double) -> String {
+        let value = max(0, bytesPerSecond)
+        if value >= 1_000_000 {
+            return String(format: "%.1f MB/s", value / 1_000_000)
+        }
+        if value >= 1_000 {
+            return String(format: "%.1f KB/s", value / 1_000)
+        }
+        return String(format: "%.0f B/s", value)
+    }
+
     // MARK: - Center Column (Earth + Pedestal)
 
     private var centerColumn: some View {
@@ -165,45 +219,6 @@ struct HomeView: View {
             RecentActivityPanel()
 
             Spacer(minLength: 0)
-        }
-    }
-}
-
-// MARK: - Equalizer Activity Bars
-
-private struct TaskEqualizerView: View {
-    private let bars: [CGFloat] = [
-        0.10, 0.14, 0.18, 0.12, 0.22, 0.16, 0.44, 0.24,
-        0.30, 0.14, 0.40, 0.26, 0.56, 0.22, 0.72, 0.48,
-        0.64, 0.88, 0.36, 0.18
-    ]
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            Rectangle()
-                .fill(JARVISTheme.Colors.cyan.opacity(0.22))
-                .frame(height: 1)
-
-            HStack(alignment: .bottom, spacing: 5) {
-                ForEach(0..<bars.count, id: \.self) { i in
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    JARVISTheme.Colors.cyanBright.opacity(0.95),
-                                    JARVISTheme.Colors.blueElectric.opacity(0.75),
-                                    JARVISTheme.Colors.blueDeep.opacity(0.28)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(height: max(3, bars[i] * 34))
-                        .shadow(color: JARVISTheme.Colors.cyan.opacity(bars[i] > 0.4 ? 0.55 : 0.18), radius: 3)
-                }
-            }
-            .padding(.bottom, 1)
         }
     }
 }

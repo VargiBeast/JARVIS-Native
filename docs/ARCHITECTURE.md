@@ -20,16 +20,16 @@
 │                        J.A.R.V.I.S. Native                      │
 │                     (SwiftUI + AppKit)                          │
 ├──────────────┬──────────────────────────────┬───────────────────┤
-│  UI Layer    │     Application Core         │  Native Services  │
+│  UI Layer    │      JARVISCore contracts    │  JARVISServices   │
 │              │                              │                   │
-│ • Sidebar    │ • AppState                   │ • ScreenCaptureKit│
-│ • Home       │ • DependencyContainer        │ • AXUIElement     │
-│ • Conv.      │ • Configuration              │ • CGEvent         │
-│ • Computer   │ • Logging / Diagnostics      │ • AVAudioEngine   │
-│ • Memory     │ • PermissionManager          │ • SQLite (GRDB)   │
-│ • Activity   │                              │ • Keychain        │
-│ • Skills     │                              │                   │
-│ • Intel.     │                              │                   │
+│ • Sidebar    │ • AssistantState             │ • System metrics  │
+│ • Home       │ • NavigationDestination      │ • Unified logging │
+│ • Conv.      │ • TaskLifecycleState         │ • ScreenCaptureKit│
+│ • Computer   │ • SystemMetrics              │ • AXUIElement     │
+│ • Memory     │                              │ • CGEvent         │
+│ • Activity   │                              │ • AVAudioEngine   │
+│ • Skills     │                              │ • SQLite          │
+│ • Intel.     │                              │ • Keychain        │
 │ • Settings   │                              │                   │
 │ • HUD        │                              │                   │
 ├──────────────┴──────────────────────────────┴───────────────────┤
@@ -62,13 +62,19 @@ Optional isolated workers (only if justified):
 
 ## 3. Module Responsibilities
 
-### ApplicationCore
+### JARVISCore
+- Shared, platform-independent state and data contracts
+- Assistant, navigation, task lifecycle, and system metrics types
+
+### Application
 - Application lifecycle (`@main`, scene phase)
-- Dependency injection container
 - Global `AppState` (Observable)
-- Configuration loading / validation / Keychain secrets
-- Structured logging and diagnostics
-- Permission status and guidance UI
+- UI presentation and app-level service coordination
+
+### JARVISServices
+- Native system metrics and system integration services
+- Unified logging and diagnostics
+- Future configuration, permission, and platform service implementations
 
 ### IntelligenceEngine
 - Owns the conversation turn lifecycle

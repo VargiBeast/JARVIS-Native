@@ -14,7 +14,7 @@ struct QuickActionsPanel: View {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(JARVISTheme.Colors.cyanBright)
-                        Text("QUICK ACTIONS")
+                        Text("ACTIONS · NOT AVAILABLE")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
                             .tracking(0.8)
@@ -93,6 +93,7 @@ private struct QuickActionTile<Icon: View>: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(true)
         .onHover { isHovered = $0 }
     }
 }

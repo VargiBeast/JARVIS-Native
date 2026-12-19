@@ -1,4 +1,5 @@
 import SwiftUI
+import JARVISCore
 
 struct SidebarView: View {
     @EnvironmentObject private var appState: AppState

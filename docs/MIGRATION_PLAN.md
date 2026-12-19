@@ -10,7 +10,7 @@
 |-------|------|---------------|
 | 1 | Complete source audit + architecture docs | These five documents exist and are accurate |
 | 2 | Migration architecture locked | Technical decisions recorded; no large code yet |
-| 3 | Native application foundation | Xcode project builds and launches an empty SwiftUI window on Apple Silicon |
+| 3 | Native application foundation | SwiftPM package builds and launches the SwiftUI application on Apple Silicon |
 | 4 | Intelligence foundation | Real Ollama chat + streaming works from the UI |
 | 5 | Task + Imagination system | Task state machine + Imagination Engine unit-tested in Swift |
 | 6 | Memory | SQLite conversations + retention + migrations |

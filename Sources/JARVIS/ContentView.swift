@@ -1,4 +1,5 @@
 import SwiftUI
+import JARVISCore
 
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
@@ -205,14 +206,18 @@ private struct TopStatusBar: View {
 
     var body: some View {
         ZStack {
-            // Centered Liquid Glass Online pill
+            // Centered Liquid Glass connectivity pill
             HStack(spacing: 8) {
                 Circle()
-                    .fill(JARVISTheme.Colors.statusOnline)
+                    .fill(appState.isBackendConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
                     .frame(width: 8, height: 8)
-                    .shadow(color: JARVISTheme.Colors.statusOnline.opacity(0.8), radius: 5)
+                    .shadow(
+                        color: (appState.isBackendConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
+                            .opacity(0.8),
+                        radius: 5
+                    )
 
-                Text("Online")
+                Text(appState.connectionStatusTitle)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
 
@@ -220,7 +225,7 @@ private struct TopStatusBar: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 1, height: 12)
 
-                Text("Ready to assist")
+                Text(appState.connectionStatusDetail)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
             }
@@ -249,21 +254,14 @@ private struct TopStatusBar: View {
 
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     HStack(spacing: 12) {
-                        Image(systemName: "wifi")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.85))
-
-                        Text(Self.timeFormatter.string(from: context.date))
+                        Text(context.date.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.88))
                             .monospacedDigit()
 
-                        Text(Self.dateFormatter.string(from: context.date))
+                        Text(context.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
                             .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary)
-
-                        MiniWaveformIcon()
-                            .frame(width: 20, height: 16)
                     }
                 }
                 .padding(.trailing, 18)
@@ -271,17 +269,6 @@ private struct TopStatusBar: View {
         }
     }
 
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "EEE, MMM d"
-        return f
-    }()
 }
 
 // MARK: - Shared Mini Orb Emblem
@@ -339,26 +326,6 @@ struct MiniOrbEmblem: View {
                 .frame(width: size, height: size)
         }
         .shadow(color: JARVISTheme.Colors.cyan.opacity(0.65), radius: size * 0.25)
-    }
-}
-
-private struct MiniWaveformIcon: View {
-    private let heights: [CGFloat] = [5, 11, 16, 9, 13, 6]
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<heights.count, id: \.self) { i in
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [JARVISTheme.Colors.cyanBright, JARVISTheme.Colors.blue],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: 2, height: heights[i])
-            }
-        }
     }
 }
 

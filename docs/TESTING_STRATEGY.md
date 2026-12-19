@@ -4,7 +4,7 @@
 
 | Environment | What can be verified |
 |-------------|----------------------|
-| Linux CI / current agent sandbox | Static analysis, pure Swift logic unit tests (if cross-compiled), documentation consistency |
+| Linux CI / current agent environment | Documentation and source review only; the current environment has no Swift toolchain or macOS SDK |
 | Developer Mac (Xcode) | Full build, unit + integration tests, UI previews |
 | User’s Apple Silicon Mac | Permissions, ScreenCaptureKit, AX, real voice, real computer control, packaging |
 
@@ -13,6 +13,7 @@
 ## Test Layers
 
 ### 1. Unit tests (Swift Testing / XCTest)
+- `JARVISCoreTests`: shared contract values, task lifecycle classification, and metrics calculations
 - ImaginationEngine: strategy ranking, prediction, compare logic
 - TaskEngine state machine transitions and cancellation
 - WorldModel updates and staleness
@@ -20,7 +21,7 @@
 - MemoryEngine migrations and retention rules
 - Configuration validation
 
-These tests must pass on any platform that can compile the pure-logic modules.
+Pure-logic tests must pass on any platform that can compile their targets. Run the package tests on macOS with `swift test`; `swift build` verifies the full native package.
 
 ### 2. Integration tests (Mac only)
 - OllamaProvider streaming against a live Ollama instance

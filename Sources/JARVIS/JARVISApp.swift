@@ -9,6 +9,9 @@ struct JARVISApp: App {
             ContentView()
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)
+                .task {
+                    await appState.monitorSystemMetrics()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
