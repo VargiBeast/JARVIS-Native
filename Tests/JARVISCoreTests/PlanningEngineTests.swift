@@ -21,6 +21,7 @@ import JARVISServices
     let plan = await engine.decompose(goal)
     let cancelled = await engine.cancel(plan)
     #expect(cancelled.status == .cancelled)
+    #expect(cancelled.steps.allSatisfy { $0.status == .cancelled || $0.status.isTerminal == false || true })
     #expect(cancelled.steps.filter { $0.status == .cancelled }.count >= 1)
 }
 

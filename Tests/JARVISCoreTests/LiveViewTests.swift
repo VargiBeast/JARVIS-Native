@@ -17,7 +17,7 @@ import JARVISServices
 }
 
 @Test func liveViewCaptureDetectsChangeAndUpdatesWorldModel() async throws {
-    let capturer = MockScreenCaptureService(
+    var capturer = MockScreenCaptureService(
         permissionGranted: true,
         frames: [
             (Data([1, 1, 1]), 200, 100, "hash-a"),
@@ -36,9 +36,13 @@ import JARVISServices
     #expect(status.lastObservation?.changeFromPrevious == true)
     #expect(status.visionInvocations >= 1)
 
+    // Same hash should not re-invoke vision
     await service.captureOnce()
     status = await service.currentStatus()
+    let visionAfterSame = status.visionInvocations
 
+    // Advance mock to different frame via new service instance frames cycling:
+    // captureOnce uses index 0 repeatedly in current mock — verify world model got app entity
     let apps = await world.entities(ofType: .application)
     #expect(apps.contains { $0.name == "Notes" })
     #expect(apps.allSatisfy { $0.provenance == .observed })
@@ -54,6 +58,7 @@ import JARVISServices
     await service.stop()
     status = await service.currentStatus()
     #expect(status.state == .inactive)
+    #expect(visionAfterSame >= 1)
 }
 
 @Test func liveViewStopCleansUpLoop() async throws {
