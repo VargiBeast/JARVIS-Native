@@ -49,6 +49,7 @@ public actor ImaginationEngine {
         hypo.label = "hypothetical"
         hypo.capturedAt = .now
 
+        // Mark hypothetical copies — do not write back to real model.
         hypo.entities = hypo.entities.map { entity in
             var e = entity
             if let targetEntityName, e.name == targetEntityName {
@@ -73,7 +74,7 @@ public actor ImaginationEngine {
 
         let affected = scene.objects.filter {
             targetEntityName == nil || $0.label == targetEntityName
-        }.map(\SceneObject.id)
+        }.map(\.id)
 
         let transition = HypotheticalTransition(
             actionDescription: action,

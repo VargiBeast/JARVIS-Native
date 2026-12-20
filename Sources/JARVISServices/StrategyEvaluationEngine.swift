@@ -1,53 +1,69 @@
 import Foundation
 import JARVISCore
 
-public struct StrategyEvaluationEngine: Sendable {
+/// Deterministic scoring and ranking of strategy candidates.
+public actor StrategyEvaluationEngine {
     public init() {}
 
-    public func score(_ candidate: StrategyCandidate, goal: GoalSpecification) -> StrategyScore {
-        let stepCount = max(candidate.estimatedSteps, 1)
-        let complexityPenalty = min(Double(stepCount) / 12.0, 1.0) * 0.35
-        let riskPenalty = candidate.risk * 0.4
-        let uncertaintyPenalty = candidate.uncertainty * 0.25
-        let privilegedPenalty = candidate.requiresPrivilegedActions ? 0.15 : 0
+    public func score(candidate: StrategyCandidate, goal: GoalSpecification) -> StrategyScore {
+        var feasibility = 0.7
+        var risk = 0.3
+        var cost = 0.4
+        var alignment = 0.6
 
-        let goalTokens = Set(goal.statement.lowercased().split { !$0.isLetter })
-        let summaryTokens = Set(candidate.summary.lowercased().split { !$0.isLetter })
-        let overlap = goalTokens.isEmpty ? 0.5 : Double(goalTokens.intersection(summaryTokens).count) / Double(goalTokens.count)
-        let goalFit = min(max(overlap, 0.2), 1.0)
+        let stepCount = Double(candidate.plan.steps.count)
+        cost = min(1.0, stepCount / 10.0)
 
-        let expectedSuccess = max(0, 1.0 - riskPenalty - uncertaintyPenalty - (candidate.requiresPrivilegedActions ? 0.1 : 0))
-        let total = expectedSuccess * 0.4
-            + goalFit * 0.3
-            + candidate.reversibility * 0.15
-            - complexityPenalty
-            - riskPenalty * 0.5
-            - uncertaintyPenalty
-            - privilegedPenalty
-
-        var rationale: [String] = [
-            String(format: "Goal fit %.2f", goalFit),
-            String(format: "Expected success %.2f", expectedSuccess),
-            String(format: "Complexity penalty %.2f", complexityPenalty)
-        ]
         if candidate.requiresPrivilegedActions {
-            rationale.append("Privileged actions required")
+            risk += 0.25
         }
+        if candidate.plan.steps.contains(where: { $0.requiresConfirmation }) {
+            risk += 0.1
+            feasibility -= 0.05
+        }
+        if candidate.plan.steps.contains(where: { $0.isReversible == false }) {
+            risk += 0.15
+        }
+
+        let goalLower = goal.statement.lowercased()
+        if goalLower.contains("delete") || goalLower.contains("remove") {
+            if candidate.plan.steps.contains(where: { $0.kind == .act }) {
+                alignment += 0.15
+            }
+        }
+        if !goal.missingInformation.isEmpty {
+            feasibility -= 0.2
+        }
+
+        feasibility = max(0, min(1, feasibility))
+        risk = max(0, min(1, risk))
+        cost = max(0, min(1, cost))
+        alignment = max(0, min(1, alignment))
+
+        // Higher is better: reward feasibility & alignment, penalize risk & cost.
+        let overall = (feasibility * 0.35) + (alignment * 0.35) + ((1 - risk) * 0.2) + ((1 - cost) * 0.1)
 
         return StrategyScore(
             strategyID: candidate.id,
-            expectedSuccess: expectedSuccess,
-            goalFit: goalFit,
-            complexityPenalty: complexityPenalty,
-            riskPenalty: riskPenalty,
-            uncertaintyPenalty: uncertaintyPenalty,
-            total: total,
-            rationale: rationale
+            feasibility: feasibility,
+            risk: risk,
+            estimatedCost: cost,
+            goalAlignment: alignment,
+            overall: overall,
+            notes: [
+                "Steps: \(candidate.plan.steps.count)",
+                candidate.requiresPrivilegedActions ? "Privileged actions required" : "No privileged actions"
+            ]
         )
     }
 
     public func rank(candidates: [StrategyCandidate], goal: GoalSpecification) -> StrategyRanking {
-        let scores = candidates.map { score($0, goal: goal) }
-        return StrategyRanking(scores: scores)
+        let scores = candidates.map { score(candidate: $0, goal: goal) }
+        let ordered = scores.sorted { $0.overall > $1.overall }
+        return StrategyRanking(
+            scores: ordered,
+            selectedStrategyID: ordered.first?.strategyID,
+            rationale: ordered.first.map { "Selected highest overall score \(String(format: \"%.2f\", $0.overall))" } ?? "No candidates"
+        )
     }
 }
