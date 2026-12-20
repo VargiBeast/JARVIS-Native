@@ -93,8 +93,6 @@ public actor IntelligencePipeline {
         activeTasks[taskID] = task
     }
 
-    /// Run the cognitive pipeline up to plan selection (and optional simulated observation).
-    /// Physical computer actions are not executed here — callers must supply observations.
     public func run(
         goalStatement: String,
         simulatedObservation: ObservationRecord? = nil
@@ -108,9 +106,9 @@ public actor IntelligencePipeline {
         _ = await imagination.constructScene(from: snapshot)
 
         task.stage = .imagining
-        let primary = await imagination.simulate(action: goal.statement, baseSnapshot: snapshot)
+        _ = await imagination.simulate(action: goal.statement, baseSnapshot: snapshot)
         let alternativeAction = "Request clarification before acting: \(goal.statement)"
-        let alternative = await imagination.simulate(action: alternativeAction, baseSnapshot: snapshot)
+        _ = await imagination.simulate(action: alternativeAction, baseSnapshot: snapshot)
 
         task.stage = .planning
         let primaryPlan = await planning.decompose(goal)
@@ -124,13 +122,10 @@ public actor IntelligencePipeline {
                 summary: goal.statement,
                 plan: primaryPlan,
                 estimatedComplexity: Double(primaryPlan.steps.count) / 10.0,
-                reversibility: primaryPlan.steps.allSatisfy(\.
-isReversible) ? 0.8 : 0.3,
-                risk: primaryPlan.steps.contains(where: \.
-requiresConfirmation) ? 0.6 : 0.3,
+                reversibility: primaryPlan.steps.allSatisfy({ $0.isReversible }) ? 0.8 : 0.3,
+                risk: primaryPlan.steps.contains(where: { $0.requiresConfirmation }) ? 0.6 : 0.3,
                 uncertainty: goal.missingInformation.isEmpty ? 0.25 : 0.55,
-                requiresPrivilegedActions: primaryPlan.steps.contains(where: \.
-requiresConfirmation)
+                requiresPrivilegedActions: primaryPlan.steps.contains(where: { $0.requiresConfirmation })
             ),
             StrategyCandidate(
                 title: "Clarify first",
@@ -150,8 +145,7 @@ requiresConfirmation)
         task.selectedStrategyID = selected.id
         task.plan = selected.plan
 
-        if selected.plan.steps.contains(where: \.
-requiresConfirmation) {
+        if selected.plan.steps.contains(where: { $0.requiresConfirmation }) {
             task.stage = .awaitingConfirmation
             task.report = "Plan requires user confirmation before consequential actions."
             task.status = .planned
