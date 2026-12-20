@@ -96,6 +96,7 @@ public actor LiveViewService {
                 provenance: .observed
             )
 
+            // Only invoke vision path on meaningful change; record local metadata always.
             if changed {
                 status.isProcessingVision = true
                 observation.summary = "Frame \(width)x\(height) hash=\(hash.prefix(8))"
@@ -109,7 +110,7 @@ public actor LiveViewService {
 
             status.lastObservation = observation
             status.lastError = nil
-            _ = data
+            _ = data // retained for future vision payload plumbing
         } catch is CancellationError {
             status.lastError = ScreenCaptureError.cancelled.localizedDescription
         } catch {
