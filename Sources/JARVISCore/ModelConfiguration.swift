@@ -4,7 +4,8 @@ public struct ModelConfiguration: Equatable, Sendable {
     public let host: String
     public let model: String
 
-    public init(host: String = "http://localhost:11434", model: String = "qwen3:14b") {
+    /// Default model chosen for M2 Max 32GB: dense ~9B class for low TTFT and high tok/s.
+    public init(host: String = "http://localhost:11434", model: String = "qwen3.5:9b") {
         self.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -57,21 +58,43 @@ public struct ModelGenerationOptions: Codable, Equatable, Sendable {
     public let temperature: Double
     public let numPredict: Int
     public let numContext: Int
+    public let numBatch: Int?
+    public let numThread: Int?
 
-    public init(temperature: Double, numPredict: Int, numContext: Int) {
+    public init(
+        temperature: Double,
+        numPredict: Int,
+        numContext: Int,
+        numBatch: Int? = nil,
+        numThread: Int? = nil
+    ) {
         self.temperature = temperature
         self.numPredict = numPredict
         self.numContext = numContext
+        self.numBatch = numBatch
+        self.numThread = numThread
     }
 
     enum CodingKeys: String, CodingKey {
         case temperature
         case numPredict = "num_predict"
         case numContext = "num_ctx"
+        case numBatch = "num_batch"
+        case numThread = "num_thread"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(temperature, forKey: .temperature)
+        try container.encode(numPredict, forKey: .numPredict)
+        try container.encode(numContext, forKey: .numContext)
+        try container.encodeIfPresent(numBatch, forKey: .numBatch)
+        try container.encodeIfPresent(numThread, forKey: .numThread)
     }
 }
 
 public enum PerformanceProfile: String, CaseIterable, Hashable, Identifiable, Sendable {
+    case turbo
     case fast
     case balanced
     case quality
@@ -80,6 +103,7 @@ public enum PerformanceProfile: String, CaseIterable, Hashable, Identifiable, Se
 
     public var displayName: String {
         switch self {
+        case .turbo: "Turbo"
         case .fast: "Fast"
         case .balanced: "Balanced"
         case .quality: "Quality"
@@ -88,20 +112,24 @@ public enum PerformanceProfile: String, CaseIterable, Hashable, Identifiable, Se
 
     public var description: String {
         switch self {
-        case .fast: "Shorter responses and a smaller context for quicker replies."
-        case .balanced: "Balanced response length and context. Recommended default."
-        case .quality: "Longer responses and a larger context when supported by the model."
+        case .turbo: "Minimal context and short replies — lowest latency on M2 Max."
+        case .fast: "Quick replies with a compact context window."
+        case .balanced: "Balanced length and context."
+        case .quality: "Longer replies and larger context when memory allows."
         }
     }
 
+    /// Tuned for Apple Silicon unified memory (M2 Max 32GB).
     public var options: ModelGenerationOptions {
         switch self {
+        case .turbo:
+            ModelGenerationOptions(temperature: 0.5, numPredict: 256, numContext: 2_048, numBatch: 512)
         case .fast:
-            ModelGenerationOptions(temperature: 0.7, numPredict: 512, numContext: 4_096)
+            ModelGenerationOptions(temperature: 0.6, numPredict: 384, numContext: 4_096, numBatch: 512)
         case .balanced:
-            ModelGenerationOptions(temperature: 0.7, numPredict: 1_024, numContext: 8_192)
+            ModelGenerationOptions(temperature: 0.7, numPredict: 768, numContext: 8_192, numBatch: 512)
         case .quality:
-            ModelGenerationOptions(temperature: 0.5, numPredict: 2_048, numContext: 16_384)
+            ModelGenerationOptions(temperature: 0.5, numPredict: 1_536, numContext: 12_288, numBatch: 256)
         }
     }
 }
@@ -120,15 +148,23 @@ public struct ModelRequest: Equatable, Sendable {
     public let configuration: ModelConfiguration
     public let messages: [ModelRequestMessage]
     public let options: ModelGenerationOptions
+    /// Keep the model resident in memory between turns (Ollama keep_alive).
+    public let keepAlive: String
+    /// When false, request disables thinking-mode expansion if the model supports it.
+    public let think: Bool?
 
     public init(
         configuration: ModelConfiguration,
         messages: [ModelRequestMessage],
-        options: ModelGenerationOptions
+        options: ModelGenerationOptions,
+        keepAlive: String = "30m",
+        think: Bool? = false
     ) {
         self.configuration = configuration
         self.messages = messages
         self.options = options
+        self.keepAlive = keepAlive
+        self.think = think
     }
 }
 
