@@ -80,67 +80,54 @@ public actor IntelligencePipeline {
         self.recovery = recovery
     }
 
-    public func activeTask(id: UUID) -> IntelligenceTaskState? { activeTasks[id] }
+    public func taskState(id: UUID) -> IntelligenceTaskState? {
+        activeTasks[id]
+    }
 
     public func cancel(taskID: UUID) async {
-        guard var task = activeTasks[taskID], !task.status.isTerminal else { return }
+        guard var task = activeTasks[taskID] else { return }
+        task.stage = .cancelled
+        task.status = .cancelled
         if let plan = task.plan {
             task.plan = await planning.cancel(plan)
         }
-        task.stage = .cancelled
-        task.status = .cancelled
-        task.report = "Task cancelled before completion."
+        task.report = "Cancelled by request"
         activeTasks[taskID] = task
     }
 
+    /// Full deterministic pipeline. Optional simulatedObservation stands in for Live View feedback.
     public func run(
         goalStatement: String,
+        contextEntityIDs: [UUID] = [],
         simulatedObservation: ObservationRecord? = nil
     ) async throws -> IntelligenceTaskState {
-        let goal = await planning.understandGoal(goalStatement)
-        var task = IntelligenceTaskState(goal: goal, stage: .understandingContext, status: .running)
+        let goal = await planning.understandGoal(goalStatement, contextEntityIDs: contextEntityIDs)
+        var task = IntelligenceTaskState(goal: goal)
         activeTasks[task.id] = task
 
+        task.stage = .understandingContext
+        let snapshot = await worldModel.snapshot()
+
         task.stage = .updatingWorldModel
-        let snapshot = await worldModel.snapshot(label: "pre-task")
-        _ = await imagination.constructScene(from: snapshot)
+        // World model already holds current state; no silent inference promotion.
 
         task.stage = .imagining
-        _ = await imagination.simulate(action: goal.statement, baseSnapshot: snapshot)
-        let alternativeAction = "Request clarification before acting: \(goal.statement)"
-        _ = await imagination.simulate(action: alternativeAction, baseSnapshot: snapshot)
+        let simulation = await imagination.simulate(
+            action: goal.statement,
+            baseSnapshot: snapshot
+        )
 
-        task.stage = .planning
-        let primaryPlan = await planning.decompose(goal)
-        var altGoal = goal
-        altGoal.statement = alternativeAction
-        let altPlan = await planning.decompose(altGoal)
-
-        let candidates = [
-            StrategyCandidate(
-                title: "Direct approach",
-                summary: goal.statement,
-                plan: primaryPlan,
-                estimatedComplexity: Double(primaryPlan.steps.count) / 10.0,
-                reversibility: primaryPlan.steps.allSatisfy({ $0.isReversible }) ? 0.8 : 0.3,
-                risk: primaryPlan.steps.contains(where: { $0.requiresConfirmation }) ? 0.6 : 0.3,
-                uncertainty: goal.missingInformation.isEmpty ? 0.25 : 0.55,
-                requiresPrivilegedActions: primaryPlan.steps.contains(where: { $0.requiresConfirmation })
-            ),
-            StrategyCandidate(
-                title: "Clarify first",
-                summary: alternativeAction,
-                plan: altPlan,
-                estimatedComplexity: 0.3,
-                reversibility: 1.0,
-                risk: 0.1,
-                uncertainty: 0.2,
-                requiresPrivilegedActions: false
-            )
-        ]
+        let plan = await planning.decompose(goal)
+        let candidate = StrategyCandidate(
+            name: "Primary plan",
+            plan: plan,
+            rationale: "Direct decomposition of user goal",
+            requiresPrivilegedActions: plan.steps.contains(where: { $0.requiresConfirmation })
+        )
+        let candidates = [candidate]
 
         task.stage = .evaluatingStrategies
-        let ranking = strategy.rank(candidates: candidates, goal: goal)
+        let ranking = await strategy.rank(candidates: candidates, goal: goal)
         let selected = candidates.first { $0.id == ranking.selectedStrategyID } ?? candidates[0]
         task.selectedStrategyID = selected.id
         task.plan = selected.plan
@@ -154,6 +141,7 @@ public actor IntelligencePipeline {
         }
 
         task.stage = .executing
+        // Deterministic boundary: no silent success without observation.
         if let observation = simulatedObservation {
             task.stage = .observing
             try await worldModel.integrateObservation(observation)
