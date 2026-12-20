@@ -74,6 +74,9 @@ struct InputBar: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 62)
+        .onAppear {
+            isFocused = true
+        }
         .jarvisGlass(
             cornerRadius: JARVISTheme.Radius.pill,
             tint: JARVISTheme.Colors.cyan.opacity(0.45),
