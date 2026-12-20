@@ -29,6 +29,10 @@ public actor LiveViewService {
         status.activeVisionModel = name
     }
 
+    public func listTargets() async throws -> [LiveViewTarget] {
+        try await capturer.listTargets()
+    }
+
     public func start(target: LiveViewTarget) async throws {
         status.state = .requestingPermission
         let permitted = await capturer.requestPermission()
