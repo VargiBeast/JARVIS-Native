@@ -12,7 +12,7 @@ public struct PredictionRecoveryEngine: Sendable {
         prediction: ActionPrediction,
         observation: ObservationRecord
     ) -> PredictionComparison {
-        let expected = prediction.expectedEffects.map(\PredictedEffect.description)
+        let expected = prediction.expectedEffects.map(\.description)
         let observedNotes = observation.notes
 
         var matched: [String] = []
