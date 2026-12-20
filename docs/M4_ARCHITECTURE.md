@@ -29,6 +29,15 @@ Compare expected vs observed outcomes; bounded retries; no blind retry on insuff
 ### M4.6 Integration (`IntelligencePipeline`)
 Coordinates all engines for end-to-end task lifecycle with cancellation and honest completion reporting.
 
+### M4.7 Live View (`LiveViewService`, `ScreenCaptureService`, `LiveViewTypes`)
+Continuous screen observation via ScreenCaptureKit (macOS) with a mock capturer for tests.
+
+- Explicit user enablement; pause / resume / stop
+- Change detection (content hash) before vision invocation
+- World Model updates use `provenance: observed` only
+- Vision model selection via Model Manager (`qwen3-vl:4b-instruct` preferred when installed)
+- No automatic model downloads; local Ollama only
+
 ## Model routing (`ModelManager`, `ModelRoles`)
 
 Roles:
@@ -42,14 +51,16 @@ Never auto-downloads models. Uses existing `OllamaProvider` / `ModelProvider`.
 
 - Consequential steps require confirmation.
 - Success is never claimed without observation.
+- Live View must be explicitly enabled and can be stopped immediately.
 - Computer-control execution remains permission-bound; pipeline prepares plans and verifies observations.
 
 ## Testing
 
-Deterministic unit tests cover world model integrity, imagination isolation, planning, strategy ranking, recovery decisions, model routing (mocked provider), and pipeline lifecycle. Tests do not require live Ollama.
+Deterministic unit tests cover world model integrity, imagination isolation, planning, strategy ranking, recovery decisions, model routing (mocked provider), pipeline lifecycle, and Live View capture lifecycle. Tests do not require live Ollama or Screen Recording permission.
 
 ## Known limitations
 
-- No full accessibility/ScreenCaptureKit executor in this milestone boundary; observation is supplied by callers or future interaction services.
+- ApplicationCore/UI wiring for Live View panel and intelligence stage display is outstanding.
+- Full SCStream continuous capture may need further tuning on target hardware; screenshot-style frame acquisition is implemented for macOS 14+.
 - World Model is in-memory for M4 (session scope); durable knowledge still goes through M3 Memory Engine when explicitly saved.
-- Vision model invocation hooks are routed via ModelManager but image payload plumbing depends on future observation adapters.
+- Vision model image payload plumbing to Ollama is routed via Model Manager selection but not fully wired for every frame format.
