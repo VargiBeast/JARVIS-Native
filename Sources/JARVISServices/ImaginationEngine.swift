@@ -73,8 +73,7 @@ public actor ImaginationEngine {
 
         let affected = scene.objects.filter {
             targetEntityName == nil || $0.label == targetEntityName
-        }.map(\.
-id)
+        }.map(\SceneObject.id)
 
         let transition = HypotheticalTransition(
             actionDescription: action,
