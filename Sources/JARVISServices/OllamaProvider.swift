@@ -1,0 +1,206 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import JARVISCore
+
+public enum OllamaProviderError: LocalizedError, Equatable, Sendable {
+    case invalidResponse
+    case httpStatus(Int, String)
+    case modelMissing(String)
+    case malformedStream(String)
+    case server(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidResponse:
+            "Ollama returned an invalid response."
+        case .httpStatus(let status, let detail):
+            "Ollama returned HTTP \(status): \(detail)"
+        case .modelMissing(let model):
+            "The Ollama model “\(model)” is not installed."
+        case .malformedStream(let detail):
+            "Ollama returned malformed streaming data: \(detail)"
+        case .server(let message):
+            message
+        }
+    }
+}
+
+public struct OllamaProvider: ModelProvider {
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public func checkAvailability(configuration: ModelConfiguration) async -> ProviderAvailability {
+        do {
+            let baseURL = try configuration.validatedBaseURL()
+            var request = URLRequest(url: baseURL.appendingPathComponent("api/tags"))
+            request.httpMethod = "GET"
+            request.timeoutInterval = 5
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+
+            let (data, response) = try await session.data(for: request)
+            guard let response = response as? HTTPURLResponse else {
+                throw OllamaProviderError.invalidResponse
+            }
+            guard (200..<300).contains(response.statusCode) else {
+                throw OllamaProviderError.httpStatus(response.statusCode, "Unable to list local models.")
+            }
+
+            let tags: OllamaTagsResponse
+            do {
+                tags = try JSONDecoder().decode(OllamaTagsResponse.self, from: data)
+            } catch {
+                throw OllamaProviderError.invalidResponse
+            }
+            return ProviderAvailability(
+                backendStatus: .connected,
+                installedModels: tags.models.map(\.name)
+            )
+        } catch is CancellationError {
+            return ProviderAvailability(backendStatus: .unavailable, errorMessage: "Availability check cancelled.")
+        } catch let error as OllamaProviderError {
+            return ProviderAvailability(
+                backendStatus: .unavailable,
+                errorMessage: error.localizedDescription
+            )
+        } catch {
+            return ProviderAvailability(
+                backendStatus: .disconnected,
+                errorMessage: error.localizedDescription
+            )
+        }
+    }
+
+    public func streamChat(
+        _ request: ModelRequest
+    ) async -> AsyncThrowingStream<ModelResponseChunk, any Error> {
+        do {
+            let urlRequest = try Self.makeChatRequest(request)
+            return AsyncThrowingStream { continuation in
+                let session = self.session
+                let task = Task {
+                    do {
+                        let (bytes, response) = try await session.bytes(for: urlRequest)
+                        guard let response = response as? HTTPURLResponse else {
+                            throw OllamaProviderError.invalidResponse
+                        }
+                        guard (200..<300).contains(response.statusCode) else {
+                            if response.statusCode == 404 {
+                                throw OllamaProviderError.modelMissing(request.configuration.model)
+                            }
+                            throw OllamaProviderError.httpStatus(
+                                response.statusCode,
+                                "Chat request failed."
+                            )
+                        }
+
+                        var receivedFinalChunk = false
+                        for try await line in bytes.lines {
+                            try Task.checkCancellation()
+                            guard !line.isEmpty else { continue }
+                            let chunk = try Self.decodeStreamLine(line)
+                            if !chunk.content.isEmpty || chunk.isFinal {
+                                continuation.yield(chunk)
+                            }
+                            if chunk.isFinal {
+                                receivedFinalChunk = true
+                                break
+                            }
+                        }
+                        guard receivedFinalChunk else {
+                            throw OllamaProviderError.malformedStream("The stream ended before Ollama marked it complete.")
+                        }
+                        continuation.finish()
+                    } catch is CancellationError {
+                        continuation.finish(throwing: CancellationError())
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { @Sendable _ in task.cancel() }
+            }
+        } catch {
+            return AsyncThrowingStream { $0.finish(throwing: error) }
+        }
+    }
+
+    public static func makeChatRequest(_ request: ModelRequest) throws -> URLRequest {
+        let baseURL = try request.configuration.validatedBaseURL()
+        let endpoint = baseURL.appendingPathComponent("api/chat")
+        var urlRequest = URLRequest(url: endpoint)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.timeoutInterval = 300
+
+        let body = OllamaChatRequest(
+            model: request.configuration.model,
+            messages: request.messages.map {
+                OllamaChatRequest.Message(role: $0.role.rawValue, content: $0.content)
+            },
+            stream: true,
+            options: request.options
+        )
+        urlRequest.httpBody = try JSONEncoder().encode(body)
+        return urlRequest
+    }
+
+    public static func decodeStreamLine(_ line: String) throws -> ModelResponseChunk {
+        guard let data = line.data(using: .utf8) else {
+            throw OllamaProviderError.malformedStream("The chunk was not valid UTF-8.")
+        }
+        let response: OllamaChatResponse
+        do {
+            response = try JSONDecoder().decode(OllamaChatResponse.self, from: data)
+        } catch {
+            throw OllamaProviderError.malformedStream(error.localizedDescription)
+        }
+        if let message = response.error {
+            throw OllamaProviderError.server(message)
+        }
+        return ModelResponseChunk(content: response.message?.content ?? "", isFinal: response.done)
+    }
+}
+
+private struct OllamaTagsResponse: Decodable {
+    struct Model: Decodable {
+        let name: String
+    }
+    let models: [Model]
+}
+
+private struct OllamaChatRequest: Encodable {
+    struct Message: Encodable {
+        let role: String
+        let content: String
+    }
+    let model: String
+    let messages: [Message]
+    let stream: Bool
+    let options: ModelGenerationOptions
+}
+
+private struct OllamaChatResponse: Decodable {
+    struct Message: Decodable {
+        let content: String?
+    }
+    let message: Message?
+    let done: Bool
+    let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case message
+        case done
+        case error
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        message = try values.decodeIfPresent(Message.self, forKey: .message)
+        done = try values.decodeIfPresent(Bool.self, forKey: .done) ?? false
+        error = try values.decodeIfPresent(String.self, forKey: .error)
+    }
+}

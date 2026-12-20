@@ -14,6 +14,7 @@
 
 ### 1. Unit tests (Swift Testing / XCTest)
 - `JARVISCoreTests`: assistant transitions, backend labels, lifecycle classification, metrics formatting/capacity validation, activity/task summaries, cancellation/errors, and identity values
+- Intelligence: Ollama request construction and NDJSON decoding, provider/model availability mapping, profile options, in-memory conversation lifecycle, streaming, errors, Stop, and generation supersession using a deterministic mock provider
 - ImaginationEngine: strategy ranking, prediction, compare logic
 - TaskEngine state machine transitions and cancellation
 - WorldModel updates and staleness
@@ -22,6 +23,8 @@
 - Configuration validation
 
 Pure-logic tests must pass on any platform that can compile their targets. Run the package tests on macOS with `swift test`; `swift build` verifies the full native package.
+
+The standard intelligence tests do not require Ollama. A live Ollama streaming check is an opt-in integration test and must use a locally installed model.
 
 ### 2. Integration tests (Mac only)
 - OllamaProvider streaming against a live Ollama instance

@@ -1,7 +1,9 @@
 import SwiftUI
+import JARVISServices
 
 struct HomeView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var intelligence: ApplicationCore
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -33,21 +35,16 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 7) {
                         Circle()
-                            .fill(appState.systemMetricsError == nil ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.statusError)
+                            .fill(systemStatusColor)
                             .frame(width: 8, height: 8)
                             .shadow(
-                                color: (appState.systemMetricsError == nil ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.statusError)
-                                    .opacity(0.8),
+                                color: systemStatusColor.opacity(0.8),
                                 radius: 5
                             )
                         Text("SYSTEM STATUS")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
                             .tracking(0.8)
-                        Circle()
-                            .fill(JARVISTheme.Colors.cyanBright)
-                            .frame(width: 5, height: 5)
-                            .shadow(color: JARVISTheme.Colors.cyan.opacity(0.8), radius: 4)
                     }
 
                     VStack(spacing: 11) {
@@ -78,7 +75,7 @@ struct HomeView: View {
                 }
             }
 
-            // ACTIVE TASK
+            // Task execution is intentionally unavailable until its later milestone.
             GlassPanel(
                 cornerRadius: 16,
                 padding: 15,
@@ -88,18 +85,17 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 7) {
                         Circle()
-                            .fill(JARVISTheme.Colors.cyanBright)
+                            .fill(JARVISTheme.Colors.textTertiary)
                             .frame(width: 8, height: 8)
-                            .shadow(color: JARVISTheme.Colors.cyan.opacity(0.85), radius: 5)
-                        Text("ACTIVE TASK")
+                        Text("TASK ENGINE")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
                             .tracking(0.8)
                     }
 
-                    Text("No active tasks")
+                    Text("Task execution is not implemented yet.")
                         .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.84))
+                        .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }
             }
 
@@ -177,11 +173,21 @@ struct HomeView: View {
         appState.systemMetrics?.formattedNetworkRates ?? samplingLabel
     }
 
+    private var systemStatusColor: Color {
+        if appState.systemMetricsError != nil {
+            JARVISTheme.Colors.statusError
+        } else if appState.systemMetrics == nil {
+            JARVISTheme.Colors.cyanBright
+        } else {
+            JARVISTheme.Colors.statusOnline
+        }
+    }
+
     // MARK: - Center Column (Earth + Pedestal)
 
     private var centerColumn: some View {
         GeometryReader { geometry in
-            OrbVisualizerView(state: appState.assistantState)
+            OrbVisualizerView(state: intelligence.assistantState)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .offset(y: -8)
         }

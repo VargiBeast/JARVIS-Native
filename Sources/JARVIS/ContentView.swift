@@ -1,8 +1,10 @@
 import SwiftUI
 import JARVISCore
+import JARVISServices
 
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var intelligence: ApplicationCore
 
     var body: some View {
         ZStack {
@@ -202,22 +204,21 @@ private struct CosmicBackdropView: View {
 // MARK: - Top Status Bar
 
 private struct TopStatusBar: View {
-    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var intelligence: ApplicationCore
 
     var body: some View {
         ZStack {
             // Centered Liquid Glass connectivity pill
             HStack(spacing: 8) {
                 Circle()
-                    .fill(appState.backendStatus.isConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
+                    .fill(backendIndicatorColor)
                     .frame(width: 8, height: 8)
                     .shadow(
-                        color: (appState.backendStatus.isConnected ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.cyanBright)
-                            .opacity(0.8),
+                        color: backendIndicatorColor.opacity(0.8),
                         radius: 5
                     )
 
-                Text(appState.backendStatus.title)
+                Text(intelligence.backendStatus.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
 
@@ -225,7 +226,7 @@ private struct TopStatusBar: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 1, height: 12)
 
-                Text(appState.backendStatus.detail)
+                Text(intelligence.backendStatus.detail)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
             }
@@ -266,6 +267,17 @@ private struct TopStatusBar: View {
                 }
                 .padding(.trailing, 18)
             }
+        }
+    }
+
+    private var backendIndicatorColor: Color {
+        switch intelligence.backendStatus {
+        case .connected:
+            JARVISTheme.Colors.statusOnline
+        case .disconnected, .unavailable:
+            JARVISTheme.Colors.statusError
+        case .notConfigured, .connecting:
+            JARVISTheme.Colors.cyanBright
         }
     }
 
@@ -332,5 +344,6 @@ struct MiniOrbEmblem: View {
 #Preview {
     ContentView()
         .environmentObject(AppState())
+        .environmentObject(ApplicationCore())
         .frame(width: 1440, height: 900)
 }

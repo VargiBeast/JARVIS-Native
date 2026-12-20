@@ -76,6 +76,15 @@ Optional isolated workers (only if justified):
 - Unified logging and diagnostics
 - Future configuration, permission, and platform service implementations
 
+### M2 intelligence path
+- `ModelProvider` isolates inference from the UI; `OllamaProvider` communicates with the local Ollama HTTP API.
+- `ApplicationCore` owns in-memory conversations, generation state, availability, cancellation, and performance profile.
+- `ModelConfiguration`, conversation/message values, provider availability, and profile options are typed `JARVISCore` contracts.
+- The app checks `/api/tags` at launch and reports connectivity and installed models only from that response.
+- Chat uses `/api/chat` with NDJSON streaming. Each generation is counted and paired with a unique `CancellationID`; superseded or stopped generations cannot update the active conversation.
+- Performance profiles map to Ollama `temperature`, `num_predict`, and `num_ctx` options. The configured model is never silently changed.
+- Host and model edits apply for the current app session; conversation data remains in memory and is not persisted in M2.
+
 ### IntelligenceEngine
 - Owns the conversation turn lifecycle
 - Aggregates context (WorldModel, Memory, current task, capabilities)
@@ -148,9 +157,19 @@ Optional isolated workers (only if justified):
 
 ## 4. Data Flow (Happy Path)
 
-1. User speaks or types.
-2. VoiceEngine or text input produces a `UserMessage`.
-3. IntelligenceEngine classifies intent (chat / action / meta).
+The M2 text-chat path is implemented as follows:
+
+1. The input bar submits a non-empty message to `ApplicationCore`.
+2. `ApplicationCore` appends stable user/assistant messages to the in-memory active conversation and enters `thinking`.
+3. `ModelProvider` sends the configured conversation and selected profile to Ollama.
+4. `OllamaProvider` decodes NDJSON chunks and streams content; the UI displays it progressively.
+5. Stop, a new message, or conversation change cancels the current generation. Generation checks discard late output.
+6. Completion returns the assistant to `idle`; provider and request errors are surfaced without generating fallback text.
+
+Future action/voice flow remains planned:
+
+1. VoiceEngine or text input produces a `UserMessage`.
+2. IntelligenceEngine classifies intent (chat / action / meta).
 4. For action intents:
    - WorldModel is refreshed.
    - ImaginationEngine builds desired state + ranked strategies.

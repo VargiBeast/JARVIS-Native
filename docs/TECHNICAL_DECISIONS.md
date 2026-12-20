@@ -61,3 +61,27 @@
 **Decision:** Colors, materials, typography, spacing, and orb state definitions live in a single design-system module.
 
 **Rationale:** Prevents visual drift across pages and the HUD.
+
+## TD-011: M2 uses a typed provider boundary and Ollama NDJSON streaming
+
+**Decision:** Chat orchestration depends on the `ModelProvider` protocol. The initial implementation uses `OllamaProvider` with Foundation `URLSession`, `/api/tags` for connectivity/model discovery, and `/api/chat` for streaming.
+
+**Rationale:** The UI and conversation lifecycle remain provider-independent while the default path stays local and dependency-free.
+
+**Consequence:** Ollama connectivity is unknown until checked. The configured model is verified against installed model tags and is never replaced automatically. HTTP, decoding, missing-model, and cancellation errors remain distinguishable.
+
+## TD-012: Conversation generations own cancellation and stale-output checks
+
+**Decision:** `ApplicationCore` increments a generation counter and assigns a `CancellationID` to each request. New input, Stop, or conversation selection cancels the old task; every published chunk verifies both active identities.
+
+**Rationale:** Task cancellation alone cannot guarantee that already queued output will not reach a newer conversation state.
+
+**Consequence:** Conversations remain in memory in M2. Persistence is deferred to M3.
+
+## TD-013: Performance profiles map to Ollama generation options
+
+**Decision:** Fast, Balanced, and Quality profiles set `temperature`, `num_predict`, and `num_ctx` on each Ollama request; Balanced is the default.
+
+**Rationale:** The profile selector must change real inference settings rather than only the UI.
+
+**Consequence:** Profiles do not switch models or claim a hardware performance guarantee. Unsupported/resource-limited options surface as request errors.

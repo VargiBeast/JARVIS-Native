@@ -7,21 +7,21 @@ public enum BackendStatus: String, CaseIterable, Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .notConfigured: "Foundation"
-        case .connecting: "Connecting"
-        case .connected: "Online"
-        case .disconnected: "Offline"
-        case .unavailable: "Unavailable"
+        case .notConfigured: "Ollama"
+        case .connecting: "Checking Ollama"
+        case .connected: "Ollama connected"
+        case .disconnected: "Ollama disconnected"
+        case .unavailable: "Ollama unavailable"
         }
     }
 
     public var detail: String {
         switch self {
-        case .notConfigured: "No backend"
-        case .connecting: "Checking backend"
-        case .connected: "Ready to assist"
-        case .disconnected: "Backend disconnected"
-        case .unavailable: "Backend unavailable"
+        case .notConfigured: "Not checked"
+        case .connecting: "Checking local service"
+        case .connected: "Local service reachable"
+        case .disconnected: "Local service not reachable"
+        case .unavailable: "Service returned an invalid response"
         }
     }
 

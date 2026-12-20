@@ -20,20 +20,20 @@ import Testing
 }
 
 @Test func backendStatusesExposeHonestLabelsAndConnectivity() {
-    #expect(BackendStatus.notConfigured.title == "Foundation")
-    #expect(BackendStatus.notConfigured.detail == "No backend")
+    #expect(BackendStatus.notConfigured.title == "Ollama")
+    #expect(BackendStatus.notConfigured.detail == "Not checked")
     #expect(BackendStatus.notConfigured.isConnected == false)
-    #expect(BackendStatus.connecting.title == "Connecting")
-    #expect(BackendStatus.connecting.detail == "Checking backend")
+    #expect(BackendStatus.connecting.title == "Checking Ollama")
+    #expect(BackendStatus.connecting.detail == "Checking local service")
     #expect(BackendStatus.connecting.isConnected == false)
-    #expect(BackendStatus.connected.title == "Online")
-    #expect(BackendStatus.connected.detail == "Ready to assist")
+    #expect(BackendStatus.connected.title == "Ollama connected")
+    #expect(BackendStatus.connected.detail == "Local service reachable")
     #expect(BackendStatus.connected.isConnected)
-    #expect(BackendStatus.disconnected.title == "Offline")
-    #expect(BackendStatus.disconnected.detail == "Backend disconnected")
+    #expect(BackendStatus.disconnected.title == "Ollama disconnected")
+    #expect(BackendStatus.disconnected.detail == "Local service not reachable")
     #expect(BackendStatus.disconnected.isConnected == false)
-    #expect(BackendStatus.unavailable.title == "Unavailable")
-    #expect(BackendStatus.unavailable.detail == "Backend unavailable")
+    #expect(BackendStatus.unavailable.title == "Ollama unavailable")
+    #expect(BackendStatus.unavailable.detail == "Service returned an invalid response")
     #expect(BackendStatus.unavailable.isConnected == false)
 }
 

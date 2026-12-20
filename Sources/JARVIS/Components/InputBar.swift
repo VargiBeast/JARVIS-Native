@@ -1,55 +1,35 @@
 import SwiftUI
+import JARVISCore
+import JARVISServices
 
-/// Floating Liquid Glass command input spanning right of sidebar.
-/// Visual layout matches reference; send and voice remain disabled until Intelligence/Voice milestones.
 struct InputBar: View {
-    @State private var draft: String = ""
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var intelligence: ApplicationCore
+    @State private var draft = ""
     @FocusState private var isFocused: Bool
+
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            // Circular glowing Microphone button
-            Button {
-                // Not connected yet
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    JARVISTheme.Colors.cyan.opacity(0.28),
-                                    Color(red: 0.04, green: 0.14, blue: 0.34).opacity(0.65)
-                                ],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: 24
-                            )
-                        )
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    JARVISTheme.Colors.cyanBright.opacity(0.92),
-                                    JARVISTheme.Colors.blueElectric.opacity(0.65)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.35
-                        )
-                    Image(systemName: "mic")
-                        .font(.system(size: 18, weight: .light))
-                        .foregroundStyle(Color(red: 0.82, green: 0.96, blue: 1.0))
-                        .shadow(color: JARVISTheme.Colors.cyan.opacity(0.7), radius: 5)
+            Menu {
+                Picker("Performance", selection: $intelligence.performanceProfile) {
+                    ForEach(PerformanceProfile.allCases) { profile in
+                        Text(profile.displayName).tag(profile)
+                    }
                 }
-                .frame(width: 44, height: 44)
-                .shadow(color: JARVISTheme.Colors.cyan.opacity(0.32), radius: 10)
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(JARVISTheme.Colors.cyanBright)
+                    .frame(width: 40, height: 44)
             }
-            .buttonStyle(.plain)
-            .disabled(true)
-            .help("Voice input — not implemented yet")
+            .menuStyle(.borderlessButton)
+            .disabled(intelligence.isGenerating)
+            .help("Performance profile: \(intelligence.performanceProfile.displayName)")
 
-            // Prompt input field
             ZStack(alignment: .leading) {
                 if draft.isEmpty {
                     Text("Ask J.A.R.V.I.S. anything…")
@@ -58,57 +38,42 @@ struct InputBar: View {
                         .allowsHitTesting(false)
                 }
 
-                TextField("", text: $draft)
+                TextField("", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14.5, weight: .regular))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                    .lineLimit(1...4)
                     .focused($isFocused)
-                    .disabled(true)
+                    .onSubmit(send)
+                    .accessibilityLabel("Message J.A.R.V.I.S.")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Circular Send button
-            Button {
-                // Not connected yet
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    JARVISTheme.Colors.blueElectric.opacity(0.22),
-                                    Color(red: 0.03, green: 0.11, blue: 0.28).opacity(0.62)
-                                ],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: 24
-                            )
-                        )
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    JARVISTheme.Colors.cyanBright.opacity(0.72),
-                                    JARVISTheme.Colors.blue.opacity(0.55)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.2
-                        )
-                    Image(systemName: "paperplane")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color(red: 0.72, green: 0.91, blue: 1.0))
-                        .offset(x: -1, y: 1)
+            if intelligence.isGenerating {
+                Button {
+                    intelligence.stopGeneration()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(JARVISTheme.Colors.statusError)
+                        .frame(width: 40, height: 44)
                 }
-                .frame(width: 44, height: 44)
+                .buttonStyle(.plain)
+                .help("Stop generation")
+            }
+
+            Button(action: send) {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(canSend ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.textTertiary)
+                    .frame(width: 40, height: 44)
             }
             .buttonStyle(.plain)
-            .disabled(true)
-            .help("Send — not implemented yet")
+            .disabled(!canSend)
+            .help("Send message")
         }
-        .padding(.horizontal, 10)
-        .frame(height: 62)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 62)
         .jarvisGlass(
             cornerRadius: JARVISTheme.Radius.pill,
             tint: JARVISTheme.Colors.cyan.opacity(0.45),
@@ -133,5 +98,14 @@ struct InputBar: View {
                 .allowsHitTesting(false)
         )
         .shadow(color: JARVISTheme.Colors.cyan.opacity(0.18), radius: 22, x: 0, y: 4)
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let message = draft
+        draft = ""
+        intelligence.sendMessage(message)
+        appState.selectedDestination = .conversations
+        isFocused = true
     }
 }
