@@ -1,4 +1,4 @@
-public enum TaskLifecycleState: String, CaseIterable, Hashable, Sendable {
+public enum TaskLifecycleState: String, CaseIterable, Hashable, Codable, Sendable {
     case planned
     case running
     case completed

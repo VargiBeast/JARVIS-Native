@@ -1,4 +1,0 @@
-module JARVISServices {
-header "JARVISServices-Swift.h"
-export *
-}

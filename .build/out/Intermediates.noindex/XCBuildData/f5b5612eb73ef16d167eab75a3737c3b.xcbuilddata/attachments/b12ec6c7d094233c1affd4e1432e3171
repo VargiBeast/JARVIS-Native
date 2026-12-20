@@ -1,4 +1,0 @@
-module JARVISCore {
-header "JARVISCore-Swift.h"
-export *
-}

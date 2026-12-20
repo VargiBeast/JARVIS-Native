@@ -19,9 +19,16 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var memoryError: String?
     @Published public var configuration: ModelConfiguration
     @Published public var performanceProfile: PerformanceProfile = .balanced
+    @Published public private(set) var liveViewStatus = LiveViewStatus()
+    @Published public private(set) var intelligenceTask: IntelligenceTaskState?
+    @Published public private(set) var liveViewError: String?
 
     private let provider: any ModelProvider
     private let memoryEngine: any MemoryEngine
+    private let worldModel: InMemoryWorldModel
+    private let liveViewService: LiveViewService
+    private let intelligencePipeline: IntelligencePipeline
+    private let modelManager: ModelManager
     private var generationCount: UInt64 = 0
     private var availabilityGeneration: UInt64 = 0
     private var activeCancellationID: CancellationID?
@@ -37,7 +44,9 @@ public final class ApplicationCore: ObservableObject {
     public init(
         provider: any ModelProvider = OllamaProvider(),
         configuration: ModelConfiguration = ModelConfiguration(),
-        memoryEngine: any MemoryEngine = SQLiteMemoryStore()
+        memoryEngine: any MemoryEngine = SQLiteMemoryStore(),
+        capturer: (any ScreenCapturing)? = nil,
+        worldModel: InMemoryWorldModel? = nil
     ) {
         let initialConversation = Conversation()
         conversations = [initialConversation]
@@ -45,11 +54,33 @@ public final class ApplicationCore: ObservableObject {
         self.provider = provider
         self.configuration = configuration
         self.memoryEngine = memoryEngine
+
+        let sharedWorld = worldModel ?? InMemoryWorldModel()
+        self.worldModel = sharedWorld
+        let resolvedCapturer: any ScreenCapturing
+        if let capturer {
+            resolvedCapturer = capturer
+        } else {
+            #if canImport(ScreenCaptureKit)
+            if #available(macOS 14.0, *) {
+                resolvedCapturer = ScreenCaptureKitService()
+            } else {
+                resolvedCapturer = MockScreenCaptureService()
+            }
+            #else
+            resolvedCapturer = MockScreenCaptureService()
+            #endif
+        }
+        self.liveViewService = LiveViewService(capturer: resolvedCapturer, worldModel: sharedWorld)
+        self.intelligencePipeline = IntelligencePipeline(worldModel: sharedWorld)
+        self.modelManager = ModelManager(provider: provider, host: configuration.host)
     }
 
     public var activeConversation: Conversation? {
         conversations.first { $0.id == activeConversationID }
     }
+
+    // MARK: - Memory (M3)
 
     public func initializeMemory() async {
         do {
@@ -197,6 +228,7 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
+    // MARK: - Backend / generation (M1–M3)
 
     public func refreshAvailability() async {
         availabilityGeneration &+= 1
@@ -342,7 +374,150 @@ public final class ApplicationCore: ObservableObject {
     public func stopGeneration() {
         guard isGenerating else { return }
         cancelActiveGeneration(incrementGeneration: true)
+        if assistantState == .thinking || assistantState == .speaking {
+            transitionAssistantState(to: .idle)
+        }
     }
+
+    // MARK: - Live View (M4)
+
+    public func refreshLiveViewStatus() async {
+        liveViewStatus = await liveViewService.currentStatus()
+        liveViewError = liveViewStatus.lastError
+    }
+
+    public func startLiveView(target: LiveViewTarget) async {
+        liveViewError = nil
+        do {
+            await modelManager.refresh()
+            let vision = await modelManager.currentStatus().activeVisionModel
+            await liveViewService.setVisionModel(vision)
+            try await liveViewService.start(target: target)
+            await refreshLiveViewStatus()
+        } catch {
+            liveViewError = error.localizedDescription
+            await refreshLiveViewStatus()
+        }
+    }
+
+    public func pauseLiveView() async {
+        await liveViewService.pause()
+        await refreshLiveViewStatus()
+    }
+
+    public func resumeLiveView() async {
+        await liveViewService.resume()
+        await refreshLiveViewStatus()
+    }
+
+    public func stopLiveView() async {
+        await liveViewService.stop()
+        await refreshLiveViewStatus()
+    }
+
+    public func captureLiveViewOnce() async {
+        await liveViewService.captureOnce()
+        await refreshLiveViewStatus()
+    }
+
+    public func listLiveViewTargets() async -> [LiveViewTarget] {
+        do {
+            return try await liveViewService.listTargets()
+        } catch {
+            liveViewError = error.localizedDescription
+            return []
+        }
+    }
+
+    // MARK: - Intelligence pipeline (M4)
+
+    public func runIntelligenceGoal(
+        _ statement: String,
+        useLiveObservation: Bool = false
+    ) async {
+        liveViewError = nil
+        do {
+            var observation: ObservationRecord?
+            if useLiveObservation {
+                await refreshLiveViewStatus()
+                if let screen = liveViewStatus.lastObservation {
+                    observation = Self.makeObservationRecord(from: screen)
+                }
+            }
+            let state = try await intelligencePipeline.run(
+                goalStatement: statement,
+                simulatedObservation: observation
+            )
+            intelligenceTask = state
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func cancelIntelligenceTask() async {
+        guard let id = intelligenceTask?.id else { return }
+        await intelligencePipeline.cancel(taskID: id)
+        intelligenceTask = await intelligencePipeline.taskState(id: id)
+    }
+
+    public func worldModelSnapshot() async -> WorldSnapshot {
+        await worldModel.snapshot()
+    }
+
+    private static func makeObservationRecord(from screen: ScreenObservation) -> ObservationRecord {
+        var notes: [String] = []
+        if let summary = screen.summary { notes.append(summary) }
+        if let app = screen.detectedAppName { notes.append("Application: \(app)") }
+        if let title = screen.detectedWindowTitle { notes.append("Window: \(title)") }
+        notes.append("contentHash=\(screen.contentHash)")
+
+        var entities: [WorldEntity] = []
+        if let app = screen.detectedAppName, !app.isEmpty {
+            entities.append(
+                WorldEntity(
+                    type: .application,
+                    name: app,
+                    properties: [
+                        WorldProperty(key: "source", value: "live-view", provenance: .observed)
+                    ],
+                    stateKind: .current,
+                    provenance: .observed,
+                    confidence: 0.85
+                )
+            )
+        }
+        if let title = screen.detectedWindowTitle, !title.isEmpty {
+            entities.append(
+                WorldEntity(
+                    type: .window,
+                    name: title,
+                    properties: [
+                        WorldProperty(key: "contentHash", value: screen.contentHash, provenance: .observed),
+                        WorldProperty(key: "size", value: "\(screen.width)x\(screen.height)", provenance: .observed)
+                    ],
+                    stateKind: .current,
+                    provenance: .observed,
+                    confidence: 0.8
+                )
+            )
+        }
+
+        let snapshot = WorldSnapshot(
+            entities: entities,
+            capturedAt: screen.capturedAt,
+            label: "live-view-\(screen.id.uuidString.prefix(8))"
+        )
+
+        return ObservationRecord(
+            stepID: UUID(),
+            notes: notes,
+            observedEntityIDs: entities.map(\.id),
+            snapshot: snapshot,
+            createdAt: screen.capturedAt
+        )
+    }
+
+    // MARK: - Private generation helpers
 
     private func startTimer() {
         timerTask?.cancel()
@@ -472,92 +647,48 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
-    private func append(
-        _ content: String,
-        to messageID: UUID,
-        generation: UInt64,
-        cancellationID: CancellationID
-    ) {
-        guard !content.isEmpty, isCurrent(generation, cancellationID) else { return }
-        updateMessage(messageID, generation: generation) {
-            $0.content += content
-        }
-    }
-
     private func flushPending(generation: UInt64, cancellationID: CancellationID) {
-        guard isCurrent(generation, cancellationID), !pendingContent.isEmpty,
-              let activeAssistantMessageID else {
-            return
-        }
-        let content = pendingContent
+        guard isCurrent(generation, cancellationID), !pendingContent.isEmpty else { return }
+        let chunk = pendingContent
         pendingContent = ""
-        append(
-            content,
-            to: activeAssistantMessageID,
-            generation: generation,
-            cancellationID: cancellationID
-        )
+        guard let assistantMessageID = activeAssistantMessageID else { return }
+        updateMessage(assistantMessageID, generation: generation) {
+            $0.content += chunk
+        }
+        if assistantState == .thinking {
+            transitionAssistantState(to: .speaking)
+        }
     }
 
     private func finishGeneration(
         generation: UInt64,
         assistantMessageID: UUID? = nil,
-        error: any Error
+        error: (any Error)? = nil
     ) {
         guard generationCount == generation else { return }
-        if let assistantMessageID {
-            updateMessage(assistantMessageID, generation: generation) {
-                $0.status = .failed
-                $0.errorMessage = error.localizedDescription
-            }
-            lastError = error.localizedDescription
-            if let providerError = error as? OllamaProviderError {
-                switch providerError {
-                case .modelMissing:
-                    modelAvailability = .missing
-                case .invalidResponse:
-                    backendStatus = .unavailable
-                case .httpStatus, .malformedStream, .server:
-                    break
-                }
-            } else if error is URLError {
-                backendStatus = .disconnected
-                modelAvailability = .unknown
-                providerAvailability = ProviderAvailability(
-                    backendStatus: .disconnected,
-                    errorMessage: error.localizedDescription
-                )
-            }
-            if assistantState == .thinking {
-                transitionAssistantState(to: .error)
-            }
-            if let submittedAt {
-                liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
-            }
-            updateMessage(assistantMessageID, generation: generation) {
-                $0.status = .failed
-                $0.responseDurationSeconds = liveElapsedSeconds
-                $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
-            }
-            persistActiveConversation()
-            logger.error(
-                "Generation \(generation) failed: duration=\(String(format: "%.3f", liveElapsedSeconds))s ttft=\(liveTimeToFirstTokenSeconds.map { String(format: "%.3f", $0) } ?? "unavailable")"
-            )
-        }
-        stopTimer()
-        finishGeneration(generation: generation)
-    }
-
-    private func finishGeneration(generation: UInt64) {
-        guard generationCount == generation else { return }
+        isGenerating = false
         generationTask = nil
         activeCancellationID = nil
         activeAssistantMessageID = nil
         pendingContent = ""
-        isGenerating = false
+        stopTimer()
         submittedAt = nil
         firstTokenAt = nil
-        if assistantState == .thinking {
+
+        if let error {
+            lastError = error.localizedDescription
+            if error is URLError {
+                backendStatus = .disconnected
+                providerAvailability = ProviderAvailability(backendStatus: .disconnected)
+            }
+            if let assistantMessageID {
+                updateMessage(assistantMessageID, generation: generation) {
+                    $0.status = .failed
+                }
+            }
+            transitionAssistantState(to: .error)
+            persistActiveConversation()
+        } else if assistantState == .thinking || assistantState == .speaking {
             transitionAssistantState(to: .idle)
         }
     }
