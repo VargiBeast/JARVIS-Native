@@ -4,12 +4,14 @@ import JARVISCore
 public enum MemoryEngineError: LocalizedError, Equatable, Sendable {
     case database(String)
     case invalidDatabase(String)
+    case unsupportedSchemaVersion(Int)
     case importFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .database(let detail): "Memory database error: \(detail)"
         case .invalidDatabase(let detail): "Invalid database: \(detail)"
+        case .unsupportedSchemaVersion(let version): "Database schema version \(version) is newer than this application supports."
         case .importFailed(let detail): "Legacy import failed: \(detail)"
         }
     }

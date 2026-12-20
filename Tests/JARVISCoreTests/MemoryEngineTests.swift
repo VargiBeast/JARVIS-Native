@@ -9,6 +9,47 @@ private func temporaryDatabaseURL(_ name: String) -> URL {
         .appendingPathComponent(name)
 }
 
+
+@Test func unsupportedSchemaVersionIsRejectedWithoutQuarantiningDatabase() async throws {
+    let url = temporaryDatabaseURL("future-schema.sqlite")
+    try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    process.arguments = [url.path, "PRAGMA user_version=99;"]
+    try process.run()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+
+    let store = SQLiteMemoryStore(databaseURL: url)
+    var rejected = false
+
+    do {
+        try await store.initialize()
+    } catch MemoryEngineError.unsupportedSchemaVersion(let version) {
+        rejected = version == 99
+    }
+
+    #expect(rejected)
+    #expect(FileManager.default.fileExists(atPath: url.path))
+
+    let secondAttempt = SQLiteMemoryStore(databaseURL: url)
+    var stillUnsupported = false
+
+    do {
+        try await secondAttempt.initialize()
+    } catch MemoryEngineError.unsupportedSchemaVersion(let version) {
+        stillUnsupported = version == 99
+    }
+
+    #expect(stillUnsupported)
+    #expect(FileManager.default.fileExists(atPath: url.path))
+}
+
 @Test func sqliteMemoryStoreInitializesAndPersistsConversationsAcrossReopen() async throws {
     let url = temporaryDatabaseURL("jarvis.sqlite")
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -137,6 +178,51 @@ private func temporaryDatabaseURL(_ name: String) -> URL {
     let memory = MemoryItem(title: "Permanent", content: "Never expire")
     try await store.saveMemory(memory)
     #expect(try await store.loadMemories(tier: nil).count == 1)
+}
+
+@Test func retentionRemovesStaleConversationFTSEntries() async throws {
+    let url = temporaryDatabaseURL("retention-fts.sqlite")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let store = SQLiteMemoryStore(databaseURL: url)
+    try await store.initialize()
+
+    let oldDate = Date(timeIntervalSince1970: 1)
+    let oldUnsaved = Conversation(title: "Old searchable", createdAt: oldDate, updatedAt: oldDate, isSaved: false)
+    try await store.saveConversation(oldUnsaved)
+    let message = ConversationMessage(role: .user, content: "unique retention fts phrase xyzzy")
+    try await store.saveMessage(message, conversationID: oldUnsaved.id, position: 0)
+
+    #expect(try await store.search(query: "xyzzy").count == 1)
+
+    let deleted = try await store.applyRetention(now: .now)
+    #expect(deleted >= 1)
+    #expect(try await store.search(query: "xyzzy").isEmpty)
+}
+
+@Test func workingContextRoundTripAndClear() async throws {
+    let url = temporaryDatabaseURL("working.sqlite")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let store = SQLiteMemoryStore(databaseURL: url)
+    try await store.initialize()
+
+    try await store.setWorkingContext(key: "active_task", value: "prepare report")
+    try await store.setWorkingContext(key: "focus_app", value: "Pages")
+    var context = try await store.loadWorkingContext()
+    #expect(context["active_task"] == "prepare report")
+    #expect(context["focus_app"] == "Pages")
+
+    try await store.setWorkingContext(key: "active_task", value: "send email")
+    context = try await store.loadWorkingContext()
+    #expect(context["active_task"] == "send email")
+
+    try await store.clearWorkingContext(key: "focus_app")
+    context = try await store.loadWorkingContext()
+    #expect(context["focus_app"] == nil)
+    #expect(context["active_task"] == "send email")
+
+    try await store.clearWorkingContext(key: nil)
+    context = try await store.loadWorkingContext()
+    #expect(context.isEmpty)
 }
 
 @Test func legacyImporterIsExplicitAndPreventsDuplicateImports() async throws {
