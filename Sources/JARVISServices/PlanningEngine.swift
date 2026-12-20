@@ -114,6 +114,7 @@ public actor PlanningEngine {
             expectedOutcome: "Fresh snapshot after discrepancy"
         )
         next.steps.insert(recovery, at: 0)
+        // Re-link first original step dependency optionally left as-is for inspection.
         return next
     }
 
