@@ -161,7 +161,19 @@ public struct OllamaProvider: ModelProvider {
         if let message = response.error {
             throw OllamaProviderError.server(message)
         }
-        return ModelResponseChunk(content: response.message?.content ?? "", isFinal: response.done)
+        let metrics = response.done ? GenerationMetrics(
+            totalDurationNanoseconds: response.totalDuration,
+            loadDurationNanoseconds: response.loadDuration,
+            promptEvalCount: response.promptEvalCount,
+            promptEvalDurationNanoseconds: response.promptEvalDuration,
+            evalCount: response.evalCount,
+            evalDurationNanoseconds: response.evalDuration
+        ) : nil
+        return ModelResponseChunk(
+            content: response.message?.content ?? "",
+            isFinal: response.done,
+            metrics: metrics
+        )
     }
 }
 
@@ -190,11 +202,23 @@ private struct OllamaChatResponse: Decodable {
     let message: Message?
     let done: Bool
     let error: String?
+    let totalDuration: UInt64?
+    let loadDuration: UInt64?
+    let promptEvalCount: Int?
+    let promptEvalDuration: UInt64?
+    let evalCount: Int?
+    let evalDuration: UInt64?
 
     enum CodingKeys: String, CodingKey {
         case message
         case done
         case error
+        case totalDuration = "total_duration"
+        case loadDuration = "load_duration"
+        case promptEvalCount = "prompt_eval_count"
+        case promptEvalDuration = "prompt_eval_duration"
+        case evalCount = "eval_count"
+        case evalDuration = "eval_duration"
     }
 
     init(from decoder: Decoder) throws {
@@ -202,5 +226,11 @@ private struct OllamaChatResponse: Decodable {
         message = try values.decodeIfPresent(Message.self, forKey: .message)
         done = try values.decodeIfPresent(Bool.self, forKey: .done) ?? false
         error = try values.decodeIfPresent(String.self, forKey: .error)
+        totalDuration = try values.decodeIfPresent(UInt64.self, forKey: .totalDuration)
+        loadDuration = try values.decodeIfPresent(UInt64.self, forKey: .loadDuration)
+        promptEvalCount = try values.decodeIfPresent(Int.self, forKey: .promptEvalCount)
+        promptEvalDuration = try values.decodeIfPresent(UInt64.self, forKey: .promptEvalDuration)
+        evalCount = try values.decodeIfPresent(Int.self, forKey: .evalCount)
+        evalDuration = try values.decodeIfPresent(UInt64.self, forKey: .evalDuration)
     }
 }

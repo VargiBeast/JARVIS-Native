@@ -4,6 +4,7 @@ import os
 public enum JARVISLogCategory: String, Sendable {
     case application
     case systemMetrics
+    case generation
 }
 
 public struct JARVISLogger: Sendable {

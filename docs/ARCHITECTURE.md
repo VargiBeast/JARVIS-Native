@@ -85,6 +85,15 @@ Optional isolated workers (only if justified):
 - Performance profiles map to Ollama `temperature`, `num_predict`, and `num_ctx` options. The configured model is never silently changed.
 - Host and model edits apply for the current app session; conversation data remains in memory and is not persisted in M2.
 
+### M3 memory and response performance
+- `SQLiteMemoryStore` uses the system SQLite3 library, native prepared statements, WAL mode, foreign keys, and schema version `1`.
+- Conversation and message data is persistent under `~/Library/Application Support/JARVIS/`.
+- `MemoryItem` tiers are `conversation`, `working`, and `longTerm`; explicitly saved conversations and memories are excluded from 30-day temporary retention.
+- FTS5 standalone indexes mirror conversation messages and saved memories. Search and deletion synchronize through `SQLiteMemoryStore`.
+- `ApplicationCore` initializes/restores memory asynchronously and persists conversation/message updates with stable IDs.
+- Live and final response durations use `ContinuousClock`; TTFT is measured from submission to the first non-empty model chunk.
+- Ollama final chunks supply reliable `eval_count`, `eval_duration`, load duration, and total duration when present. Character counts are never used for throughput.
+
 ### IntelligenceEngine
 - Owns the conversation turn lifecycle
 - Aggregates context (WorldModel, Memory, current task, capabilities)

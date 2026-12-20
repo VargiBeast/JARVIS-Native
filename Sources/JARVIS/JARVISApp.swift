@@ -20,6 +20,9 @@ struct JARVISApp: App {
                 .task {
                     await intelligence.refreshAvailability()
                 }
+                .task {
+                    await intelligence.initializeMemory()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)

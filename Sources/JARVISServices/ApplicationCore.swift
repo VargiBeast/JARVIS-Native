@@ -12,30 +12,160 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var modelAvailability: ModelAvailability = .unknown
     @Published public private(set) var isGenerating = false
     @Published public private(set) var lastError: String?
+    @Published public private(set) var memories: [MemoryItem] = []
+    @Published public private(set) var memorySearchResults: [MemorySearchResult] = []
+    @Published public private(set) var liveElapsedSeconds: Double = 0
+    @Published public private(set) var liveTimeToFirstTokenSeconds: Double?
+    @Published public private(set) var memoryError: String?
     @Published public var configuration: ModelConfiguration
     @Published public var performanceProfile: PerformanceProfile = .balanced
 
     private let provider: any ModelProvider
+    private let memoryEngine: any MemoryEngine
     private var generationCount: UInt64 = 0
     private var availabilityGeneration: UInt64 = 0
     private var activeCancellationID: CancellationID?
     private var activeAssistantMessageID: UUID?
     private var generationTask: Task<Void, Never>?
     private var pendingContent = ""
+    private let logger = JARVISLogger(category: .generation)
+    private var submittedAt: ContinuousClock.Instant?
+    private var firstTokenAt: ContinuousClock.Instant?
+    private var timerTask: Task<Void, Never>?
+    private var coldStartGenerationIDs: Set<UUID> = []
 
     public init(
         provider: any ModelProvider = OllamaProvider(),
-        configuration: ModelConfiguration = ModelConfiguration()
+        configuration: ModelConfiguration = ModelConfiguration(),
+        memoryEngine: any MemoryEngine = SQLiteMemoryStore()
     ) {
         let initialConversation = Conversation()
         conversations = [initialConversation]
         activeConversationID = initialConversation.id
         self.provider = provider
         self.configuration = configuration
+        self.memoryEngine = memoryEngine
     }
 
     public var activeConversation: Conversation? {
         conversations.first { $0.id == activeConversationID }
+    }
+
+    public func initializeMemory() async {
+        do {
+            try await memoryEngine.initialize()
+            try await memoryEngine.applyRetention(now: .now)
+            let restored = try await memoryEngine.loadConversations()
+            if !restored.isEmpty {
+                conversations = restored
+                activeConversationID = restored[0].id
+            }
+            memories = try await memoryEngine.loadMemories(tier: nil)
+            memoryError = nil
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func createMemory(title: String, content: String, tier: MemoryTier = .longTerm) async {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !content.isEmpty else { return }
+        let memory = MemoryItem(title: title, content: content, tier: tier)
+        do {
+            try await memoryEngine.saveMemory(memory)
+            memories = try await memoryEngine.loadMemories(tier: nil)
+            memoryError = nil
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func updateMemory(_ memory: MemoryItem) async {
+        do {
+            var updated = memory
+            updated.updatedAt = .now
+            try await memoryEngine.saveMemory(updated)
+            memories = try await memoryEngine.loadMemories(tier: nil)
+            memoryError = nil
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func deleteMemory(id: UUID) async {
+        do {
+            try await memoryEngine.deleteMemory(id: id)
+            memories = try await memoryEngine.loadMemories(tier: nil)
+            memorySearchResults.removeAll { $0.id == id }
+            memoryError = nil
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func searchMemory(_ query: String) async {
+        do {
+            memorySearchResults = try await memoryEngine.search(query: query, limit: 50)
+            memoryError = nil
+        } catch {
+            memorySearchResults = []
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func setConversationSaved(_ conversationID: UUID, isSaved: Bool) async {
+        do {
+            try await memoryEngine.setConversationSaved(id: conversationID, isSaved: isSaved)
+            if let index = conversationIndex(conversationID) {
+                conversations[index].isSaved = isSaved
+            }
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func renameConversation(_ conversationID: UUID, title: String) async {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let index = conversationIndex(conversationID) else { return }
+        conversations[index].title = title
+        conversations[index].updatedAt = .now
+        do {
+            try await memoryEngine.saveConversation(conversations[index])
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func deleteConversation(_ conversationID: UUID) async {
+        do {
+            try await memoryEngine.deleteConversation(id: conversationID)
+            conversations.removeAll { $0.id == conversationID }
+            if activeConversationID == conversationID {
+                if conversations.isEmpty {
+                    createConversation()
+                } else if let first = conversations.first {
+                    activeConversationID = first.id
+                }
+            }
+        } catch {
+            memoryError = error.localizedDescription
+        }
+    }
+
+    public func importLegacyDatabase(at url: URL) async -> LegacyImportResult? {
+        do {
+            let result = try await memoryEngine.importLegacyDatabase(at: url)
+            conversations = try await memoryEngine.loadConversations()
+            if let first = conversations.first {
+                activeConversationID = first.id
+            }
+            memoryError = nil
+            return result
+        } catch {
+            memoryError = error.localizedDescription
+            return nil
+        }
     }
 
     public func refreshAvailability() async {
@@ -81,6 +211,9 @@ public final class ApplicationCore: ObservableObject {
         conversations.insert(conversation, at: 0)
         activeConversationID = conversation.id
         lastError = nil
+        Task { [memoryEngine] in
+            try? await memoryEngine.saveConversation(conversation)
+        }
         if assistantState == .error {
             transitionAssistantState(to: .idle)
         }
@@ -120,6 +253,11 @@ public final class ApplicationCore: ObservableObject {
         }
         transitionAssistantState(to: .thinking)
         isGenerating = true
+        liveElapsedSeconds = 0
+        liveTimeToFirstTokenSeconds = nil
+        submittedAt = .now
+        firstTokenAt = nil
+        startTimer()
 
         generationCount &+= 1
         let currentGeneration = generationCount
@@ -127,6 +265,19 @@ public final class ApplicationCore: ObservableObject {
         activeCancellationID = cancellationID
         activeAssistantMessageID = assistantMessage.id
         pendingContent = ""
+        Task { [memoryEngine] in
+            try? await memoryEngine.saveConversation(conversations[conversationIndex])
+            try? await memoryEngine.saveMessage(
+                userMessage,
+                conversationID: conversations[conversationIndex].id,
+                position: conversations[conversationIndex].messages.count - 2
+            )
+            try? await memoryEngine.saveMessage(
+                assistantMessage,
+                conversationID: conversations[conversationIndex].id,
+                position: conversations[conversationIndex].messages.count - 1
+            )
+        }
 
         let history = conversations[conversationIndex].messages
             .filter { $0.id != assistantMessage.id && $0.status == .complete }
@@ -163,6 +314,46 @@ public final class ApplicationCore: ObservableObject {
         cancelActiveGeneration(incrementGeneration: true)
     }
 
+    private func startTimer() {
+        timerTask?.cancel()
+        timerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(100))
+                } catch {
+                    return
+                }
+                guard let self, let submittedAt = self.submittedAt else { return }
+                let elapsed = ContinuousClock.now - submittedAt
+                self.liveElapsedSeconds = Self.seconds(from: elapsed)
+            }
+        }
+    }
+
+    private func stopTimer() {
+        timerTask?.cancel()
+        timerTask = nil
+    }
+
+    private static func seconds(from duration: Duration) -> Double {
+        let components = duration.components
+        return Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+
+    private func persistActiveConversation() {
+        guard let conversation = activeConversation else { return }
+        Task { [memoryEngine] in
+            try? await memoryEngine.saveConversation(conversation)
+            for (index, message) in conversation.messages.enumerated() {
+                try? await memoryEngine.saveMessage(
+                    message,
+                    conversationID: conversation.id,
+                    position: index
+                )
+            }
+        }
+    }
+
     private func consume(
         _ stream: AsyncThrowingStream<ModelResponseChunk, any Error>,
         generation: UInt64,
@@ -186,6 +377,13 @@ public final class ApplicationCore: ObservableObject {
             for try await chunk in stream {
                 guard isCurrent(generation, cancellationID) else { return }
                 try Task.checkCancellation()
+                if !chunk.content.isEmpty, firstTokenAt == nil {
+                    let now = ContinuousClock.now
+                    firstTokenAt = now
+                    if let submittedAt {
+                        liveTimeToFirstTokenSeconds = Self.seconds(from: now - submittedAt)
+                    }
+                }
                 pendingContent += chunk.content
 
                 if chunk.isFinal {
@@ -201,6 +399,23 @@ public final class ApplicationCore: ObservableObject {
                     updateMessage(assistantMessageID, generation: generation) {
                         $0.status = .complete
                     }
+                    if let submittedAt {
+                        let elapsed = ContinuousClock.now - submittedAt
+                        let duration = Self.seconds(from: elapsed)
+                        updateMessage(assistantMessageID, generation: generation) {
+                            $0.responseDurationSeconds = max(0, duration)
+                            $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
+                            $0.tokensPerSecond = chunk.metrics?.tokensPerSecond
+                            $0.modelLoadDurationSeconds = chunk.metrics?.loadDurationSeconds
+                            $0.isColdStart = nil
+                        }
+                        liveElapsedSeconds = max(0, duration)
+                    }
+                    persistActiveConversation()
+                    logger.info(
+                        "Generation \(generation) completed: duration=\(String(format: "%.3f", liveElapsedSeconds))s ttft=\(liveTimeToFirstTokenSeconds.map { String(format: "%.3f", $0) } ?? "unavailable") throughput=\(chunk.metrics?.tokensPerSecond.map { String(format: "%.1f", $0) } ?? "unavailable")"
+                    )
+                    stopTimer()
                     finishGeneration(generation: generation)
                     return
                 }
@@ -286,7 +501,20 @@ public final class ApplicationCore: ObservableObject {
             if assistantState == .thinking {
                 transitionAssistantState(to: .error)
             }
+            if let submittedAt {
+                liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
+            }
+            updateMessage(assistantMessageID, generation: generation) {
+                $0.status = .failed
+                $0.responseDurationSeconds = liveElapsedSeconds
+                $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
+            }
+            persistActiveConversation()
+            logger.error(
+                "Generation \(generation) failed: duration=\(String(format: "%.3f", liveElapsedSeconds))s ttft=\(liveTimeToFirstTokenSeconds.map { String(format: "%.3f", $0) } ?? "unavailable")"
+            )
         }
+        stopTimer()
         finishGeneration(generation: generation)
     }
 
@@ -297,6 +525,8 @@ public final class ApplicationCore: ObservableObject {
         activeAssistantMessageID = nil
         pendingContent = ""
         isGenerating = false
+        submittedAt = nil
+        firstTokenAt = nil
         if assistantState == .thinking {
             transitionAssistantState(to: .idle)
         }
@@ -305,17 +535,30 @@ public final class ApplicationCore: ObservableObject {
     private func markCancelled(_ messageID: UUID, generation: UInt64) {
         updateMessage(messageID, generation: generation) {
             $0.status = .cancelled
+            $0.responseDurationSeconds = liveElapsedSeconds
+            $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
         }
+        persistActiveConversation()
+        logger.warning(
+            "Generation \(generation) cancelled: duration=\(String(format: "%.3f", liveElapsedSeconds))s ttft=\(liveTimeToFirstTokenSeconds.map { String(format: "%.3f", $0) } ?? "unavailable")"
+        )
+        stopTimer()
     }
 
     private func cancelActiveGeneration(incrementGeneration: Bool, keepThinking: Bool = false) {
         if let cancellationID = activeCancellationID {
             flushPending(generation: generationCount, cancellationID: cancellationID)
+            if let submittedAt {
+                liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
+            }
             if let activeAssistantMessageID {
                 updateMessage(activeAssistantMessageID, generation: generationCount) {
                     $0.status = .cancelled
+                    $0.responseDurationSeconds = liveElapsedSeconds
+                    $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
                 }
             }
+            persistActiveConversation()
         }
         if incrementGeneration {
             generationCount &+= 1
@@ -326,6 +569,9 @@ public final class ApplicationCore: ObservableObject {
         activeAssistantMessageID = nil
         pendingContent = ""
         isGenerating = false
+        stopTimer()
+        submittedAt = nil
+        firstTokenAt = nil
         if !keepThinking, assistantState == .thinking {
             transitionAssistantState(to: .idle)
         }

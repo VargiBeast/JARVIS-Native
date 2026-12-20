@@ -1,0 +1,79 @@
+{
+  "" : {
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISServices-primary.dia",
+    "emit-module-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISServices-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISServices-primary-emit-module.dia",
+    "pch" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISServices-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISServices-primary.swiftdeps"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/ApplicationCore.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ApplicationCore~partial.swiftmodule"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/JARVISLogger.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/JARVISLogger~partial.swiftmodule"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/MemoryEngine.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/MemoryEngine~partial.swiftmodule"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/ModelProvider.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/ModelProvider~partial.swiftmodule"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/OllamaProvider.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/OllamaProvider~partial.swiftmodule"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/SQLiteMemoryStore.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SQLiteMemoryStore~partial.swiftmodule"
+  },
+  "/Users/vargi/JARVIS-Native/Sources/JARVISServices/SystemMetricsService.swift" : {
+    "const-values" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.swiftconstvalues",
+    "dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.d",
+    "diagnostics" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.dia",
+    "index-unit-output-path" : "/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.o",
+    "llvm-bc" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.bc",
+    "object" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.o",
+    "swift-dependencies" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService.swiftdeps",
+    "swiftmodule" : "/Users/vargi/JARVIS-Native/.build/out/Intermediates.noindex/JARVIS.build/Debug/JARVISServices-t.build/Objects-normal/arm64/SystemMetricsService~partial.swiftmodule"
+  }
+}

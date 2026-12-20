@@ -40,7 +40,7 @@ Port the pure logic from `core/imagination.py` almost verbatim into Swift value 
 The closed loop in `agent/computer_use_loop.py` + outcome policies becomes the responsibility of TaskEngine + ComputerEngine + ObservationEngine + RecoveryEngine working together. Do not keep a Python agent loop.
 
 ### Memory
-Design the new SQLite schema with explicit migrations from day one. Plan a one-time import path for existing user data in `~/Library/Application Support/JARVIS/` if the user opts in.
+Native SQLite schema versioning is implemented for conversations, messages, memories, working context, FTS5 indexes, and legacy-import deduplication. Unsaved conversations use 30-day retention; saved conversations and explicit memories persist until deleted. Legacy `jarvis.db` import is opt-in through the Memory UI and opens the source database read-only.
 
 ### Voice
 - Capture and playback: pure Swift (AVAudioEngine).

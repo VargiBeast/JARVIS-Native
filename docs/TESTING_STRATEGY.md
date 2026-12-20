@@ -15,6 +15,7 @@
 ### 1. Unit tests (Swift Testing / XCTest)
 - `JARVISCoreTests`: assistant transitions, backend labels, lifecycle classification, metrics formatting/capacity validation, activity/task summaries, cancellation/errors, and identity values
 - Intelligence: Ollama request construction and NDJSON decoding, provider/model availability mapping, profile options, in-memory conversation lifecycle, streaming, errors, Stop, and generation supersession using a deterministic mock provider
+- Memory: temporary SQLite initialization/migration/reopen, ordered conversation persistence, message and memory CRUD, FTS5 synchronization/search, 30-day retention, legacy import/deduplication, and timer/performance calculations
 - ImaginationEngine: strategy ranking, prediction, compare logic
 - TaskEngine state machine transitions and cancellation
 - WorldModel updates and staleness

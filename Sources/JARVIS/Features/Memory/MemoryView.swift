@@ -1,11 +1,233 @@
 import SwiftUI
+import JARVISCore
+import JARVISServices
 
 struct MemoryView: View {
+    @EnvironmentObject private var intelligence: ApplicationCore
+    @State private var title = ""
+    @State private var content = ""
+    @State private var tier: MemoryTier = .longTerm
+    @State private var query = ""
+    @State private var showingImporter = false
+    @State private var importMessage: String?
+    @State private var editingMemory: MemoryItem?
+    @State private var editTitle = ""
+    @State private var editContent = ""
+
     var body: some View {
-        PlaceholderScreen(
-            title: "Memory",
-            systemImage: "cylinder.fill",
-            message: "Local SQLite memory, search, retention settings, and saved items will be implemented in the Memory phase."
-        )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("MEMORY")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(1)
+                        .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                    Spacer()
+                    Button("Import legacy jarvis.db") {
+                        showingImporter = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                GlassPanel(
+                    cornerRadius: 16,
+                    padding: 16,
+                    tint: JARVISTheme.Colors.blue.opacity(0.46),
+                    glowIntensity: 0.85
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("SAVE MEMORY")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                        TextField("Title", text: $title)
+                            .textFieldStyle(.roundedBorder)
+                        TextEditor(text: $content)
+                            .frame(minHeight: 90)
+                            .scrollContentBackground(.hidden)
+                            .padding(8)
+                            .background(Color.white.opacity(0.04))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        Picker("Tier", selection: $tier) {
+                            Text("Long-term").tag(MemoryTier.longTerm)
+                            Text("Working").tag(MemoryTier.working)
+                            Text("Conversation").tag(MemoryTier.conversation)
+                        }
+                        .pickerStyle(.segmented)
+                        HStack {
+                            Spacer()
+                            Button("Save") {
+                                let titleValue = title
+                                let contentValue = content
+                                let selectedTier = tier
+                                Task {
+                                    await intelligence.createMemory(
+                                        title: titleValue,
+                                        content: contentValue,
+                                        tier: selectedTier
+                                    )
+                                    if intelligence.memoryError == nil {
+                                        title = ""
+                                        content = ""
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                      content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                }
+
+                GlassPanel(
+                    cornerRadius: 16,
+                    padding: 16,
+                    tint: JARVISTheme.Colors.cyan.opacity(0.38),
+                    glowIntensity: 0.75
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("Search memories and conversations", text: $query)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: query) { _, newValue in
+                                Task { await intelligence.searchMemory(newValue) }
+                            }
+                            .onSubmit {
+                                Task { await intelligence.searchMemory(query) }
+                            }
+                        if !intelligence.memorySearchResults.isEmpty {
+                            ForEach(intelligence.memorySearchResults) { result in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(result.title)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                                    Text(result.snippet)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                                        .lineLimit(3)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } else if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("No matches.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                        }
+                    }
+                }
+
+                if let error = intelligence.memoryError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(JARVISTheme.Colors.statusError)
+                }
+
+                if let importMessage {
+                    Label(importMessage, systemImage: "arrow.down.doc.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                }
+
+                ForEach(MemoryTier.allCases, id: \.self) { tier in
+                    memorySection(tier)
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(22)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .fileImporter(
+            isPresented: $showingImporter,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                guard url.startAccessingSecurityScopedResource() else {
+                    importMessage = "The selected database could not be accessed."
+                    return
+                }
+                defer { url.stopAccessingSecurityScopedResource() }
+                Task {
+                    if let imported = await intelligence.importLegacyDatabase(at: url) {
+                        importMessage = "Imported \(imported.importedConversations) conversations and \(imported.importedMessages) messages; skipped \(imported.skippedDuplicates) duplicates."
+                    }
+                }
+            case .failure(let error):
+                importMessage = "Import failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func memorySection(_ tier: MemoryTier) -> some View {
+        let items = intelligence.memories.filter { $0.tier == tier }
+        return GlassPanel(
+            cornerRadius: 16,
+            padding: 16,
+            tint: JARVISTheme.Colors.blue.opacity(0.35),
+            glowIntensity: 0.72
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tierTitle(tier).uppercased())
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                if items.isEmpty {
+                    Text("No saved items.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                } else {
+                    ForEach(items) { memory in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(memory.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                            Text(memory.content)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                            HStack {
+                                Spacer()
+                                Button("Edit") {
+                                    editTitle = memory.title
+                                    editContent = memory.content
+                                    editingMemory = memory
+                                }
+                                .buttonStyle(.borderless)
+                                Button("Delete", role: .destructive) {
+                                    Task { await intelligence.deleteMemory(id: memory.id) }
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.035))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .alert("Edit memory", isPresented: Binding(
+                            get: { editingMemory?.id == memory.id },
+                            set: { if !$0 { editingMemory = nil } }
+                        )) {
+                            TextField("Title", text: $editTitle)
+                            TextField("Content", text: $editContent)
+                            Button("Cancel", role: .cancel) {}
+                            Button("Save") {
+                                guard var updated = editingMemory else { return }
+                                updated.title = editTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                                updated.content = editContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                                Task { await intelligence.updateMemory(updated) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func tierTitle(_ tier: MemoryTier) -> String {
+        switch tier {
+        case .conversation: "Conversation memory"
+        case .working: "Working memory"
+        case .longTerm: "Long-term memory"
+        }
     }
 }

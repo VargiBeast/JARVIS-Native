@@ -72,10 +72,12 @@ import Testing
     #expect(partial.isFinal == false)
 
     let final = try OllamaProvider.decodeStreamLine(
-        #"{"message":{"role":"assistant","content":"!"},"done":true}"#
+        #"{"message":{"role":"assistant","content":"!"},"done":true,"total_duration":2000000000,"load_duration":500000000,"eval_count":100,"eval_duration":1000000000}"#
     )
     #expect(final.content == "!")
     #expect(final.isFinal)
+    #expect(final.metrics?.tokensPerSecond == 100)
+    #expect(final.metrics?.loadDurationSeconds == 0.5)
 
     do {
         _ = try OllamaProvider.decodeStreamLine(#"{"message":{"content":"partial"}"#)

@@ -135,9 +135,54 @@ public struct ModelRequest: Equatable, Sendable {
 public struct ModelResponseChunk: Equatable, Sendable {
     public let content: String
     public let isFinal: Bool
+    public let metrics: GenerationMetrics?
 
-    public init(content: String, isFinal: Bool = false) {
+    public init(content: String, isFinal: Bool = false, metrics: GenerationMetrics? = nil) {
         self.content = content
         self.isFinal = isFinal
+        self.metrics = metrics
+    }
+}
+
+public struct GenerationMetrics: Equatable, Sendable {
+    public let totalDurationNanoseconds: UInt64?
+    public let loadDurationNanoseconds: UInt64?
+    public let promptEvalCount: Int?
+    public let promptEvalDurationNanoseconds: UInt64?
+    public let evalCount: Int?
+    public let evalDurationNanoseconds: UInt64?
+
+    public init(
+        totalDurationNanoseconds: UInt64? = nil,
+        loadDurationNanoseconds: UInt64? = nil,
+        promptEvalCount: Int? = nil,
+        promptEvalDurationNanoseconds: UInt64? = nil,
+        evalCount: Int? = nil,
+        evalDurationNanoseconds: UInt64? = nil
+    ) {
+        self.totalDurationNanoseconds = totalDurationNanoseconds
+        self.loadDurationNanoseconds = loadDurationNanoseconds
+        self.promptEvalCount = promptEvalCount
+        self.promptEvalDurationNanoseconds = promptEvalDurationNanoseconds
+        self.evalCount = evalCount
+        self.evalDurationNanoseconds = evalDurationNanoseconds
+    }
+
+    public var totalDurationSeconds: Double? {
+        totalDurationNanoseconds.map { Double($0) / 1_000_000_000 }
+    }
+
+    public var loadDurationSeconds: Double? {
+        loadDurationNanoseconds.map { Double($0) / 1_000_000_000 }
+    }
+
+    public var tokensPerSecond: Double? {
+        guard let count = evalCount,
+              let duration = evalDurationNanoseconds,
+              count > 0,
+              duration > 0 else {
+            return nil
+        }
+        return Double(count) / (Double(duration) / 1_000_000_000)
     }
 }

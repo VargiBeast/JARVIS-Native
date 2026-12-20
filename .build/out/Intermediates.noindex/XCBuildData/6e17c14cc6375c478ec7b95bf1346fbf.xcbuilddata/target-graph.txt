@@ -1,0 +1,9 @@
+Target dependency graph (4 targets)
+Target 'JARVIS-product' in project 'JARVIS'
+➜ Explicit dependency on target 'JARVIS_JARVIS' in project 'JARVIS'
+➜ Explicit dependency on target 'JARVISCore' in project 'JARVIS'
+➜ Explicit dependency on target 'JARVISServices' in project 'JARVIS'
+Target 'JARVISServices' in project 'JARVIS'
+➜ Explicit dependency on target 'JARVISCore' in project 'JARVIS'
+Target 'JARVISCore' in project 'JARVIS' (no dependencies)
+Target 'JARVIS_JARVIS' in project 'JARVIS' (no dependencies)

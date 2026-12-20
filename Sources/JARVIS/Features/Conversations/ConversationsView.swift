@@ -4,6 +4,8 @@ import JARVISServices
 
 struct ConversationsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
+    @State private var isRenaming = false
+    @State private var renameTitle = ""
 
     private var activeMessages: [ConversationMessage] {
         intelligence.activeConversation?.messages ?? []
@@ -11,6 +13,11 @@ struct ConversationsView: View {
 
     private var latestContent: String {
         activeMessages.last?.content ?? ""
+    }
+
+    private static func formatDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "—" }
+        return String(format: "%.1fs", seconds)
     }
 
     var body: some View {
@@ -104,7 +111,7 @@ struct ConversationsView: View {
                         ProgressView()
                             .controlSize(.small)
                             .tint(JARVISTheme.Colors.cyanBright)
-                        Text(intelligence.assistantState.displayName)
+                        Text("\(intelligence.assistantState.displayName) · \(Self.formatDuration(intelligence.liveElapsedSeconds))")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(JARVISTheme.Colors.cyanBright)
                     } else {
@@ -112,6 +119,45 @@ struct ConversationsView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary)
                     }
+                }
+
+                HStack(spacing: 8) {
+                    Button(intelligence.activeConversation?.isSaved == true ? "Saved" : "Save conversation") {
+                        let conversationID = intelligence.activeConversationID
+                        Task {
+                            await intelligence.setConversationSaved(
+                                conversationID,
+                                isSaved: intelligence.activeConversation?.isSaved != true
+                            )
+                        }
+                    }
+                    .disabled(intelligence.activeConversation == nil)
+                    .buttonStyle(.bordered)
+
+                    Button("Rename") {
+                        guard let conversation = intelligence.activeConversation else { return }
+                        renameTitle = conversation.title
+                        isRenaming = true
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button("Delete", role: .destructive) {
+                        guard let conversationID = intelligence.activeConversation?.id else { return }
+                        Task { await intelligence.deleteConversation(conversationID) }
+                    }
+                    .alert("Rename conversation", isPresented: $isRenaming) {
+                        TextField("Title", text: $renameTitle)
+                        Button("Cancel", role: .cancel) {}
+                        Button("Rename") {
+                            guard let conversationID = intelligence.activeConversation?.id else { return }
+                            Task {
+                                await intelligence.renameConversation(conversationID, title: renameTitle)
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
                 }
 
                 Rectangle()
@@ -161,6 +207,10 @@ private struct ConversationMessageBubble: View {
     let message: ConversationMessage
 
     private var isUser: Bool { message.role == .user }
+    private static func formatDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "—" }
+        return String(format: "%.1fs", seconds)
+    }
 
     var body: some View {
         HStack {
@@ -197,6 +247,22 @@ private struct ConversationMessageBubble: View {
                     Text("Complete")
                         .font(.system(size: 10.5))
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                }
+                if !isUser, let duration = message.responseDurationSeconds {
+                    HStack(spacing: 8) {
+                        Text(Self.formatDuration(duration))
+                        if let ttft = message.timeToFirstTokenSeconds {
+                            Text("TTFT \(Self.formatDuration(ttft))")
+                        }
+                        if let throughput = message.tokensPerSecond {
+                            Text(String(format: "%.1f tok/s", throughput))
+                        }
+                        if let load = message.modelLoadDurationSeconds {
+                            Text("load \(Self.formatDuration(load))")
+                        }
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 }
             }
             .padding(12)

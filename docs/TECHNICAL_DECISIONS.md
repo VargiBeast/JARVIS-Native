@@ -85,3 +85,19 @@
 **Rationale:** The profile selector must change real inference settings rather than only the UI.
 
 **Consequence:** Profiles do not switch models or claim a hardware performance guarantee. Unsupported/resource-limited options surface as request errors.
+
+## TD-014: M3 uses system SQLite3 without a database framework
+
+**Decision:** Memory uses SQLite3 C APIs behind an actor-isolated `MemoryEngine` service, with prepared statements, WAL, schema versioning, and FTS5 indexes.
+
+**Rationale:** The system library keeps dependencies minimal and gives direct control over transactions, migrations, and cancellation-safe persistence.
+
+**Consequence:** Database implementation details remain outside SwiftUI. The default database is in `~/Library/Application Support/JARVIS/jarvis.sqlite`.
+
+## TD-015: Response timing uses monotonic clocks and reported provider metrics
+
+**Decision:** Live response and TTFT timing use `ContinuousClock`. Ollama throughput uses provider-reported `eval_count` and `eval_duration` only.
+
+**Rationale:** Character-count throughput is misleading and wall-clock-only provider latency cannot distinguish loading from generation.
+
+**Consequence:** TTFT, duration, load duration, and throughput are associated with the assistant message. Missing provider metrics remain unavailable rather than fabricated.
