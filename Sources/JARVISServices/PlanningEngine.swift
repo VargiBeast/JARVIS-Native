@@ -95,10 +95,16 @@ public actor PlanningEngine {
     }
 
     public func replan(from plan: ExecutionPlan, reason: String) -> ExecutionPlan {
-        var next = plan
-        next.id = UUID()
-        next.updatedAt = .now
-        next.status = .planned
+        var next = ExecutionPlan(
+            id: UUID(),
+            goalID: plan.goalID,
+            title: plan.title,
+            steps: plan.steps,
+            alternativeStrategyIDs: plan.alternativeStrategyIDs,
+            status: .planned,
+            createdAt: plan.createdAt,
+            updatedAt: .now
+        )
         next.title = "Replan (\(reason)): \(plan.title)"
         next.steps = plan.steps.map { step in
             var s = step

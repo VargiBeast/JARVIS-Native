@@ -151,7 +151,7 @@ public actor IntelligencePipeline {
 
         if selected.plan.steps.contains(where: { $0.requiresConfirmation }) {
             task.stage = .awaitingConfirmation
-            task.report = "Plan requires user confirmation before consequential actions. Imagination likelihood \(String(format: \"%.2f\", simulation.successLikelihood))."
+            task.report = "Plan requires user confirmation before consequential actions. Imagination likelihood \(String(format: "%.2f", simulation.successLikelihood))."
             task.status = .planned
             activeTasks[task.id] = task
             return task

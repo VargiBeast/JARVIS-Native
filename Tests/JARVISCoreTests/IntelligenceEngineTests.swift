@@ -4,7 +4,7 @@ import JARVISServices
 import Testing
 
 @Test @MainActor func performanceProfilesProduceDifferentRealOllamaOptions() {
-    #expect(ApplicationCore(provider: MockModelProvider()).performanceProfile == .balanced)
+    #expect(ApplicationCore(provider: EngineTestMockModelProvider()).performanceProfile == .balanced)
     #expect(PerformanceProfile.balanced.options == ModelGenerationOptions(
         temperature: 0.7,
         numPredict: 1_024,
@@ -137,7 +137,7 @@ import Testing
 }
 
 @Test @MainActor func applicationCoreStreamsConversationAndPreservesMessageIdentity() async throws {
-    let provider = MockModelProvider()
+    let provider = EngineTestMockModelProvider()
     let core = ApplicationCore(provider: provider)
     await core.refreshAvailability()
 
@@ -186,7 +186,7 @@ import Testing
 }
 
 @Test @MainActor func stopCancelsGenerationAndKeepsPartialOutputHonest() async {
-    let provider = MockModelProvider()
+    let provider = EngineTestMockModelProvider()
     let core = ApplicationCore(provider: provider)
     await core.refreshAvailability()
     core.sendMessage("Write a long answer.")
@@ -206,7 +206,7 @@ import Testing
 }
 
 @Test @MainActor func supersededGenerationCannotChangeTheCurrentConversationTurn() async throws {
-    let provider = MockModelProvider()
+    let provider = EngineTestMockModelProvider()
     let core = ApplicationCore(provider: provider)
     await core.refreshAvailability()
 
@@ -235,7 +235,7 @@ import Testing
 }
 
 @Test @MainActor func applicationCoreReportsProviderErrorsAndMissingModels() async {
-    let unavailableProvider = MockModelProvider(
+    let unavailableProvider = EngineTestMockModelProvider(
         availability: ProviderAvailability(
             backendStatus: .connected,
             installedModels: []
@@ -252,7 +252,7 @@ import Testing
     #expect(core.lastError?.contains("not installed") == true)
     #expect(await unavailableProvider.requestCount == 0)
 
-    let failingProvider = MockModelProvider()
+    let failingProvider = EngineTestMockModelProvider()
     let failingCore = ApplicationCore(provider: failingProvider)
     await failingCore.refreshAvailability()
     failingCore.sendMessage("Test an error.")
@@ -266,7 +266,7 @@ import Testing
 }
 
 @Test @MainActor func emptyModelResponseIsReportedAsFailure() async {
-    let provider = MockModelProvider()
+    let provider = EngineTestMockModelProvider()
     let core = ApplicationCore(provider: provider)
     await core.refreshAvailability()
     core.sendMessage("Return an answer.")
@@ -292,7 +292,7 @@ private func waitFor(
     return false
 }
 
-private actor MockModelProvider: ModelProvider {
+private actor EngineTestMockModelProvider: ModelProvider {
     private let availability: ProviderAvailability
     private var continuations: [AsyncThrowingStream<ModelResponseChunk, any Error>.Continuation] = []
     private(set) var requests: [ModelRequest] = []

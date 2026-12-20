@@ -374,6 +374,9 @@ public final class ApplicationCore: ObservableObject {
     public func stopGeneration() {
         guard isGenerating else { return }
         cancelActiveGeneration(incrementGeneration: true)
+        if assistantState == .thinking || assistantState == .speaking {
+            transitionAssistantState(to: .idle)
+        }
     }
 
     // MARK: - Live View (M4)
@@ -674,10 +677,13 @@ public final class ApplicationCore: ObservableObject {
 
         if let error {
             lastError = error.localizedDescription
+            if error is URLError {
+                backendStatus = .disconnected
+                providerAvailability = ProviderAvailability(backendStatus: .disconnected)
+            }
             if let assistantMessageID {
                 updateMessage(assistantMessageID, generation: generation) {
                     $0.status = .failed
-                    $0.content = $0.content.isEmpty ? error.localizedDescription : $0.content
                 }
             }
             transitionAssistantState(to: .error)
