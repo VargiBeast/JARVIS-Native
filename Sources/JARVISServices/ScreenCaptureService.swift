@@ -37,6 +37,7 @@ public struct ScreenCaptureKitService: ScreenCapturing {
     public init() {}
 
     public func requestPermission() async -> Bool {
+        // Trigger permission prompt by requesting shareable content.
         do {
             _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             return true
@@ -68,23 +69,14 @@ public struct ScreenCaptureKitService: ScreenCapturing {
 
     public func captureFrame(target: LiveViewTarget) async throws -> (Data, Int, Int, String) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let filter: SCContentFilter
-        switch target.kind {
-        case .display:
-            guard let display = content.displays.first else { throw ScreenCaptureError.targetMissing }
-            filter = SCContentFilter(display: display, excludingWindows: [])
-        case .applicationWindow:
-            guard let window = content.windows.first(where: { ($0.title ?? "") == target.displayName })
-                    ?? content.windows.first else {
+        if target.kind == .display {
+            guard let display = content.displays.first else {
                 throw ScreenCaptureError.targetMissing
             }
-            filter = SCContentFilter(desktopIndependentWindow: window)
-        }
-
-        if #available(macOS 14.0, *) {
+            let filter = SCContentFilter(display: display, excludingWindows: [])
             let config = SCStreamConfiguration()
-            config.width = 1280
-            config.height = 720
+            config.width = display.width
+            config.height = display.height
             config.showsCursor = false
             config.pixelFormat = kCVPixelFormatType_32BGRA
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
