@@ -27,7 +27,7 @@ struct SettingsView: View {
                         configurationField("Host URL", text: $host)
                         configurationField("Model name", text: $model)
 
-                        Text("Recommended for M2 Max 32GB: qwen3.5:9b (fast) or qwen3:8b. Prefer MLX tags when Ollama offers them.")
+                        Text("M2 Max 32GB sweet spot: qwen3.5:9b (fast dense). For coding MoE try qwen3-coder. Prefer MLX/NVFP4 tags when Ollama lists them. Keep model warm.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
@@ -40,13 +40,14 @@ struct SettingsView: View {
                                 isApplying = true
                                 Task {
                                     await intelligence.configure(host: host, model: model)
+                                    await intelligence.warmModel()
                                     isApplying = false
                                 }
                             } label: {
                                 if isApplying {
                                     ProgressView().controlSize(.small)
                                 } else {
-                                    Text("Apply and check")
+                                    Text("Apply, check & warm")
                                 }
                             }
                             .buttonStyle(.borderedProminent)
@@ -77,6 +78,10 @@ struct SettingsView: View {
                         Text(intelligence.performanceProfile.description)
                             .font(.system(size: 11))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary)
+
+                        Text("Turbo keeps num_ctx≈1k and num_batch≈1024 for sub-second first token after warm.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
                         HStack {
                             Button {
