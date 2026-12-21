@@ -7,26 +7,24 @@ struct JARVISApp: App {
     @NSApplicationDelegateAdaptor(JARVISApplicationDelegate.self) private var applicationDelegate
     @StateObject private var appState = AppState()
     @StateObject private var intelligence = ApplicationCore()
+    @StateObject private var voice = VoiceCoordinator()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(appState)
                 .environmentObject(intelligence)
+                .environmentObject(voice)
                 .preferredColorScheme(.dark)
-                .task {
-                    await appState.monitorSystemMetrics()
-                }
+                .task { await appState.monitorSystemMetrics() }
                 .task {
                     await intelligence.refreshAvailability()
-                    // Preload model so the first reply is not cold-start bound.
                     if intelligence.modelAvailability == .installed {
                         await intelligence.warmModel()
                     }
                 }
-                .task {
-                    await intelligence.initializeMemory()
-                }
+                .task { await intelligence.initializeMemory() }
+                .task { await voice.refreshMicrophonePermission() }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
