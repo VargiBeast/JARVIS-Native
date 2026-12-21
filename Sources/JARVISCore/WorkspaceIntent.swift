@@ -25,7 +25,7 @@ public enum WorkspaceIntent: Equatable, Sendable {
         let verbs = ["show ", "open ", "display ", "put up ", "pull up ", "bring up "]
         for verb in verbs where text.hasPrefix(verb) {
             let object = String(text.dropFirst(verb.count))
-            if ["my recent emails", "recent emails", "my emails", "my mails", "my mail", "my inbox", "inbox", "emails"].contains(object) { return .show(.mail) }
+            if ["my recent emails", "recent emails", "my emails", "my mails", "my mail", "my inbox", "inbox", "emails", "gmail", "my gmail", "google mail"].contains(object) { return .show(.mail) }
             if ["my calendar", "calendar", "my upcoming events", "upcoming events", "my schedule", "my agenda"].contains(object) { return .show(.calendar) }
         }
         guard hasPanel else { return nil }
@@ -48,7 +48,12 @@ public struct WorkspaceRow: Codable, Identifiable, Equatable, Sendable {
     public let subtitle: String
     public let detail: String
     public let unread: Bool
-    public init(id: String, title: String, subtitle: String, detail: String, unread: Bool = false) {
+    public let sender: String?
+    public let date: Date?
+    public let category: String?
+    public let preview: String?
+    public init(id: String, title: String, subtitle: String, detail: String, unread: Bool = false, sender: String? = nil, date: Date? = nil, category: String? = nil, preview: String? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.detail = detail; self.unread = unread
+        self.sender = sender; self.date = date; self.category = category; self.preview = preview
     }
 }
