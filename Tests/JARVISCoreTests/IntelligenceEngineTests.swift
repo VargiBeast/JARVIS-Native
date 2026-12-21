@@ -385,3 +385,63 @@ private final class StubbedOllamaURLProtocol: URLProtocol {
 
     override func stopLoading() {}
 }
+
+@Test @MainActor func whitespaceAndSilentEOFNeverCompleteAnEmptyTurn() async {
+    for text in ["", "  \n"] {
+        let provider = EngineTestMockModelProvider()
+        let core = ApplicationCore(provider: provider)
+        core.sendMessage("Hello")
+        #expect(await waitFor { await provider.requestCount == 1 })
+        await provider.yield(ModelResponseChunk(content: text))
+        await provider.finish()
+        #expect(await waitFor { !core.isGenerating })
+        #expect(core.activeConversation?.messages.last?.content == "")
+        #expect(core.activeConversation?.messages.last?.status == .failed)
+        #expect(core.lastError?.contains("empty response") == true)
+    }
+}
+
+@Test @MainActor func partialTransportFailurePreservesTextAndInvalidatesHealth() async {
+    let provider = EngineTestMockModelProvider()
+    let core = ApplicationCore(provider: provider)
+    await core.refreshAvailability()
+    core.sendMessage("Hello")
+    #expect(await waitFor { await provider.requestCount == 1 })
+    await provider.yield(ModelResponseChunk(content: "Part"))
+    await provider.fail(URLError(.networkConnectionLost))
+    #expect(await waitFor { !core.isGenerating })
+    #expect(core.providerAvailability.backendStatus == .disconnected)
+    #expect(core.modelAvailability == .unknown)
+    #expect(core.activeConversation?.messages.last?.content == "Part")
+    #expect(core.activeConversation?.messages.last?.errorMessage != nil)
+}
+
+@Test @MainActor func generationPersistsFinalMetricsAcrossRestart() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("chat.sqlite")
+    let store = SQLiteMemoryStore(databaseURL: url)
+    let provider = EngineTestMockModelProvider()
+    let core = ApplicationCore(provider: provider, memoryEngine: store)
+    await core.initializeMemory()
+    core.sendMessage("Hello")
+    #expect(await waitFor { await provider.requestCount == 1 })
+    await provider.yield(ModelResponseChunk(content: "Hello there", isFinal: true,
+        metrics: GenerationMetrics(loadDurationNanoseconds: 500_000_000,
+                                   evalCount: 8, evalDurationNanoseconds: 2_000_000_000)))
+    #expect(await waitFor { !core.isGenerating })
+    await core.flushMemoryWrites()
+    #expect(core.memoryError == nil)
+    await store.close()
+    let reopened = SQLiteMemoryStore(databaseURL: url)
+    try await reopened.initialize()
+    let conversations = try await reopened.loadConversations()
+    let message = try #require(conversations.first?.messages.last)
+    #expect(message.status == .complete)
+    #expect(message.content == "Hello there")
+    #expect(message.tokensPerSecond == 4)
+    #expect(message.modelLoadDurationSeconds == 0.5)
+    #expect((message.responseDurationSeconds ?? 0) > 0)
+    #expect(message.timeToFirstTokenSeconds != nil)
+    await reopened.close()
+}

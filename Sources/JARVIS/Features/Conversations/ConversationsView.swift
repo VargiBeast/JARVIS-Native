@@ -15,7 +15,7 @@ struct ConversationsView: View {
         activeMessages.last?.content ?? ""
     }
 
-    private static func formatDuration(_ seconds: Double) -> String {
+    nonisolated private static func formatDuration(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "—" }
         return String(format: "%.1fs", seconds)
     }
@@ -162,10 +162,11 @@ struct ConversationsView: View {
                     .fill(JARVISTheme.Colors.borderSubtle)
                     .frame(height: 1)
 
+                let messages = activeMessages
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
-                            if activeMessages.isEmpty {
+                            if messages.isEmpty {
                                 ContentUnavailableView(
                                     "Start a conversation",
                                     systemImage: "bubble.left.and.bubble.right",
@@ -173,7 +174,7 @@ struct ConversationsView: View {
                                 )
                                 .frame(maxWidth: .infinity, minHeight: 300)
                             } else {
-                                ForEach(activeMessages) { message in
+                                ForEach(messages) { message in
                                     ConversationMessageBubble(message: message)
                                         .id(message.id)
                                 }
@@ -182,7 +183,7 @@ struct ConversationsView: View {
                         .padding(.vertical, 8)
                     }
                     .onChange(of: latestContent) { _, _ in
-                        guard let lastID = activeMessages.last?.id else { return }
+                        guard let lastID = messages.last?.id else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
                             proxy.scrollTo(lastID, anchor: .bottom)
                         }
@@ -204,8 +205,8 @@ struct ConversationsView: View {
 private struct ConversationMessageBubble: View {
     let message: ConversationMessage
 
-    private var isUser: Bool { message.role == .user }
-    private static func formatDuration(_ seconds: Double) -> String {
+    nonisolated private var isUser: Bool { message.role == .user }
+    nonisolated private static func formatDuration(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "—" }
         return String(format: "%.1fs", seconds)
     }
@@ -242,7 +243,7 @@ private struct ConversationMessageBubble: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 } else if message.status == .complete && !isUser {
-                    Text("Complete")
+                    Label("Complete", systemImage: "checkmark.circle")
                         .font(.system(size: 10.5))
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 }
@@ -259,8 +260,8 @@ private struct ConversationMessageBubble: View {
                             Text("load \(Self.formatDuration(load))")
                         }
                     }
-                    .font(.system(size: 10))
-                    .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }
             }
             .padding(12)

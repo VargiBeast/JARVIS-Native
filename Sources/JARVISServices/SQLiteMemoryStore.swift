@@ -18,6 +18,7 @@ public actor SQLiteMemoryStore: MemoryEngine {
     }
 
     public func initialize() async throws {
+        guard database == nil else { return }
         try createDatabaseDirectory()
         try openDatabase()
         do {
@@ -57,6 +58,8 @@ public actor SQLiteMemoryStore: MemoryEngine {
     }
 
     private func configureConnection() throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: databaseURL.path)
+        try execute("PRAGMA secure_delete=ON")
         try execute("PRAGMA journal_mode=WAL")
         try execute("PRAGMA synchronous=NORMAL")
         try execute("PRAGMA foreign_keys=ON")
@@ -106,7 +109,7 @@ public actor SQLiteMemoryStore: MemoryEngine {
         do {
             try FileManager.default.createDirectory(
                 at: directory,
-                withIntermediateDirectories: true
+                withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )
         } catch {
             throw MemoryEngineError.database(error.localizedDescription)
@@ -244,8 +247,8 @@ public actor SQLiteMemoryStore: MemoryEngine {
                 id: messageID,
                 role: role,
                 content: content,
-                status: status,
-                errorMessage: textColumn(messageStatement, 5),
+                status: status == .streaming ? .cancelled : status,
+                errorMessage: status == .streaming ? "Interrupted before completion" : textColumn(messageStatement, 5),
                 createdAt: created,
                 responseDurationSeconds: doubleColumn(messageStatement, 7),
                 timeToFirstTokenSeconds: doubleColumn(messageStatement, 8),
@@ -262,7 +265,28 @@ public actor SQLiteMemoryStore: MemoryEngine {
         return order.compactMap { conversations[$0] }
     }
 
-    public func saveConversation(_ conversation: Conversation) async throws {
+    private func transaction(_ body: () throws -> Void) throws {
+        try execute("SAVEPOINT jarvis_write")
+        do {
+            try body()
+            try execute("RELEASE jarvis_write")
+        } catch {
+            try? execute("ROLLBACK TO jarvis_write")
+            try? execute("RELEASE jarvis_write")
+            throw error
+        }
+    }
+
+    public func saveTurn(_ conversation: Conversation) async throws {
+        try transaction {
+            try saveConversation(conversation)
+            for index in conversation.messages.indices.suffix(2) {
+                try saveMessage(conversation.messages[index], conversationID: conversation.id, position: index)
+            }
+        }
+    }
+
+    public func saveConversation(_ conversation: Conversation) throws {
         try ensureOpen()
         let SQL = """
             INSERT INTO conversations(id, title, is_saved, created_at, updated_at)
@@ -282,62 +306,66 @@ public actor SQLiteMemoryStore: MemoryEngine {
         try step(statement)
     }
 
-    public func saveMessage(_ message: ConversationMessage, conversationID: UUID, position: Int) async throws {
-        try ensureOpen()
-        let SQL = """
-            INSERT INTO messages(
-                id, conversation_id, role, content, status, error_message, position,
-                created_at, response_duration_seconds, ttft_seconds, tokens_per_second,
-                model_load_duration_seconds, is_cold_start
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                conversation_id=excluded.conversation_id,
-                role=excluded.role,
-                content=excluded.content,
-                status=excluded.status,
-                error_message=excluded.error_message,
-                position=excluded.position,
-                response_duration_seconds=excluded.response_duration_seconds,
-                ttft_seconds=excluded.ttft_seconds,
-                tokens_per_second=excluded.tokens_per_second,
-                model_load_duration_seconds=excluded.model_load_duration_seconds,
-                is_cold_start=excluded.is_cold_start
-        """
-        let statement = try prepare(SQL)
-        defer { sqlite3_finalize(statement) }
-        try bind(message.id.uuidString, to: statement, index: 1)
-        try bind(conversationID.uuidString, to: statement, index: 2)
-        try bind(message.role.rawValue, to: statement, index: 3)
-        try bind(message.content, to: statement, index: 4)
-        try bind(message.status.rawValue, to: statement, index: 5)
-        if let error = message.errorMessage {
-            try bind(error, to: statement, index: 6)
-        } else {
-            sqlite3_bind_null(statement, 6)
-        }
-        sqlite3_bind_int(statement, 7, Int32(position))
-        try bind(dateString(message.createdAt), to: statement, index: 8)
-        bindOptionalDouble(message.responseDurationSeconds, statement: statement, index: 9)
-        bindOptionalDouble(message.timeToFirstTokenSeconds, statement: statement, index: 10)
-        bindOptionalDouble(message.tokensPerSecond, statement: statement, index: 11)
-        bindOptionalDouble(message.modelLoadDurationSeconds, statement: statement, index: 12)
-        if let cold = message.isColdStart {
-            sqlite3_bind_int(statement, 13, cold ? 1 : 0)
-        } else {
-            sqlite3_bind_null(statement, 13)
-        }
-        try step(statement)
+    public func saveMessage(_ message: ConversationMessage, conversationID: UUID, position: Int) throws {
+        try transaction {
+            try ensureOpen()
+            let SQL = """
+                INSERT INTO messages(
+                    id, conversation_id, role, content, status, error_message, position,
+                    created_at, response_duration_seconds, ttft_seconds, tokens_per_second,
+                    model_load_duration_seconds, is_cold_start
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    conversation_id=excluded.conversation_id,
+                    role=excluded.role,
+                    content=excluded.content,
+                    status=excluded.status,
+                    error_message=excluded.error_message,
+                    position=excluded.position,
+                    response_duration_seconds=excluded.response_duration_seconds,
+                    ttft_seconds=excluded.ttft_seconds,
+                    tokens_per_second=excluded.tokens_per_second,
+                    model_load_duration_seconds=excluded.model_load_duration_seconds,
+                    is_cold_start=excluded.is_cold_start
+            """
+            let statement = try prepare(SQL)
+            defer { sqlite3_finalize(statement) }
+            try bind(message.id.uuidString, to: statement, index: 1)
+            try bind(conversationID.uuidString, to: statement, index: 2)
+            try bind(message.role.rawValue, to: statement, index: 3)
+            try bind(message.content, to: statement, index: 4)
+            try bind(message.status.rawValue, to: statement, index: 5)
+            if let error = message.errorMessage {
+                try bind(error, to: statement, index: 6)
+            } else {
+                sqlite3_bind_null(statement, 6)
+            }
+            sqlite3_bind_int(statement, 7, Int32(position))
+            try bind(dateString(message.createdAt), to: statement, index: 8)
+            bindOptionalDouble(message.responseDurationSeconds, statement: statement, index: 9)
+            bindOptionalDouble(message.timeToFirstTokenSeconds, statement: statement, index: 10)
+            bindOptionalDouble(message.tokensPerSecond, statement: statement, index: 11)
+            bindOptionalDouble(message.modelLoadDurationSeconds, statement: statement, index: 12)
+            if let cold = message.isColdStart {
+                sqlite3_bind_int(statement, 13, cold ? 1 : 0)
+            } else {
+                sqlite3_bind_null(statement, 13)
+            }
+            try step(statement)
 
-        try synchronizeConversationFTS(conversationID: conversationID, message: message)
+            try synchronizeConversationFTS(conversationID: conversationID, message: message)
+        }
     }
 
     public func deleteConversation(id: UUID) async throws {
-        try ensureOpen()
-        try deleteConversationFTS(conversationID: id)
-        let statement = try prepare("DELETE FROM conversations WHERE id = ?")
-        defer { sqlite3_finalize(statement) }
-        try bind(id.uuidString, to: statement, index: 1)
-        try step(statement)
+        try transaction {
+            try ensureOpen()
+            try deleteConversationFTS(conversationID: id)
+            let statement = try prepare("DELETE FROM conversations WHERE id = ?")
+            defer { sqlite3_finalize(statement) }
+            try bind(id.uuidString, to: statement, index: 1)
+            try step(statement)
+        }
     }
 
     public func setConversationSaved(id: UUID, isSaved: Bool) async throws {
@@ -376,40 +404,44 @@ public actor SQLiteMemoryStore: MemoryEngine {
     }
 
     public func saveMemory(_ memory: MemoryItem) async throws {
-        let SQL = """
-            INSERT INTO memories(id,title,content,tier,created_at,updated_at)
-            VALUES(?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET
-                title=excluded.title,
-                content=excluded.content,
-                tier=excluded.tier,
-                updated_at=excluded.updated_at
-        """
-        let statement = try prepare(SQL)
-        defer { sqlite3_finalize(statement) }
-        try bind(memory.id.uuidString, to: statement, index: 1)
-        try bind(memory.title, to: statement, index: 2)
-        try bind(memory.content, to: statement, index: 3)
-        try bind(memory.tier.rawValue, to: statement, index: 4)
-        try bind(dateString(memory.createdAt), to: statement, index: 5)
-        try bind(dateString(memory.updatedAt), to: statement, index: 6)
-        try step(statement)
+        try transaction {
+            let SQL = """
+                INSERT INTO memories(id,title,content,tier,created_at,updated_at)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title=excluded.title,
+                    content=excluded.content,
+                    tier=excluded.tier,
+                    updated_at=excluded.updated_at
+            """
+            let statement = try prepare(SQL)
+            defer { sqlite3_finalize(statement) }
+            try bind(memory.id.uuidString, to: statement, index: 1)
+            try bind(memory.title, to: statement, index: 2)
+            try bind(memory.content, to: statement, index: 3)
+            try bind(memory.tier.rawValue, to: statement, index: 4)
+            try bind(dateString(memory.createdAt), to: statement, index: 5)
+            try bind(dateString(memory.updatedAt), to: statement, index: 6)
+            try step(statement)
 
-        try deleteMemoryFTS(memoryID: memory.id)
-        let insert = try prepare("INSERT INTO memory_fts(content,memory_id,title) VALUES(?,?,?)")
-        defer { sqlite3_finalize(insert) }
-        try bind(memory.content, to: insert, index: 1)
-        try bind(memory.id.uuidString, to: insert, index: 2)
-        try bind(memory.title, to: insert, index: 3)
-        try step(insert)
+            try deleteMemoryFTS(memoryID: memory.id)
+            let insert = try prepare("INSERT INTO memory_fts(content,memory_id,title) VALUES(?,?,?)")
+            defer { sqlite3_finalize(insert) }
+            try bind(memory.content, to: insert, index: 1)
+            try bind(memory.id.uuidString, to: insert, index: 2)
+            try bind(memory.title, to: insert, index: 3)
+            try step(insert)
+        }
     }
 
     public func deleteMemory(id: UUID) async throws {
-        try deleteMemoryFTS(memoryID: id)
-        let delete = try prepare("DELETE FROM memories WHERE id = ?")
-        defer { sqlite3_finalize(delete) }
-        try bind(id.uuidString, to: delete, index: 1)
-        try step(delete)
+        try transaction {
+            try deleteMemoryFTS(memoryID: id)
+            let delete = try prepare("DELETE FROM memories WHERE id = ?")
+            defer { sqlite3_finalize(delete) }
+            try bind(id.uuidString, to: delete, index: 1)
+            try step(delete)
+        }
     }
 
     public func search(query: String, limit: Int = 50) async throws -> [MemorySearchResult] {
@@ -639,14 +671,14 @@ public actor SQLiteMemoryStore: MemoryEngine {
                 title: "Imported conversation",
                 isSaved: false
             )
-            try await saveConversation(conversation)
+            try saveConversation(conversation)
 
             let role: ConversationRole = roleText == "assistant" || roleText == "jarvis" ? .assistant : .user
             guard !content.isEmpty else { continue }
             let messageID = UUID()
             let message = ConversationMessage(id: messageID, role: role, content: content)
             let position = importedMessages
-            try await saveMessage(message, conversationID: conversationUUID, position: position)
+            try saveMessage(message, conversationID: conversationUUID, position: position)
             try recordLegacyImport(sourcePath: url.path, legacyID: legacyID, conversationID: conversationUUID)
             importedMessages += 1
             if existing == nil {

@@ -32,6 +32,7 @@ public struct LegacyImportResult: Equatable, Sendable {
 public protocol MemoryEngine: Sendable {
     func initialize() async throws
     func loadConversations() async throws -> [Conversation]
+    func saveTurn(_ conversation: Conversation) async throws
     func saveConversation(_ conversation: Conversation) async throws
     func saveMessage(_ message: ConversationMessage, conversationID: UUID, position: Int) async throws
     func deleteConversation(id: UUID) async throws
@@ -47,4 +48,13 @@ public protocol MemoryEngine: Sendable {
     func loadWorkingContext() async throws -> [String: String]
     func setWorkingContext(key: String, value: String) async throws
     func clearWorkingContext(key: String?) async throws
+}
+
+extension MemoryEngine {
+    public func saveTurn(_ conversation: Conversation) async throws {
+        try await saveConversation(conversation)
+        for index in conversation.messages.indices.suffix(2) {
+            try await saveMessage(conversation.messages[index], conversationID: conversation.id, position: index)
+        }
+    }
 }
