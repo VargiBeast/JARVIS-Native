@@ -33,6 +33,8 @@ swift run
 
 | Document | Purpose |
 |----------|---------|
+| [docs/COMPLETE_ARCHITECTURE_AUDIT.md](docs/COMPLETE_ARCHITECTURE_AUDIT.md) | Full subsystem audit |
+| [docs/TECHNOLOGY_RESEARCH.md](docs/TECHNOLOGY_RESEARCH.md) | Inference engines & model research |
 | [docs/M5.md](docs/M5.md) | Autonomous intelligence & computer control |
 | [docs/VOICE.md](docs/VOICE.md) | Voice / STT / TTS |
 | [BUILD.md](BUILD.md) | Build & run |
