@@ -80,4 +80,23 @@ final class VoiceTests: XCTestCase {
         XCTAssertFalse(config.fishVoiceID.isEmpty)
         XCTAssertEqual(config.fishVoiceID, JARVISVoiceIDs.fishPrimary)
     }
+
+    func testFishCredentialStoreServiceConstants() {
+        XCTAssertEqual(FishAudioCredentialStore.service, "JARVIS-FISH-API-KEY")
+        XCTAssertEqual(FishAudioCredentialStore.preferredAccount, "JARVIS")
+    }
+
+    func testFishKeySourceEnum() {
+        XCTAssertEqual(FishAPIKeySource.missing.rawValue, "missing")
+        XCTAssertEqual(FishAPIKeySource.keychain.rawValue, "keychain")
+        XCTAssertEqual(FishAPIKeySource.environment.rawValue, "environment")
+    }
+
+    /// Confirms primary→fallback only; system is not an implicit third tier in configuration defaults.
+    func testDefaultFallbackIsKokoroNotSystem() {
+        let config = VoiceConfiguration()
+        XCTAssertEqual(config.primaryTTS, .fishAudio)
+        XCTAssertEqual(config.fallbackTTS, .kokoro)
+        XCTAssertNotEqual(config.fallbackTTS, .system)
+    }
 }

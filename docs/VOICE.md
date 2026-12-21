@@ -1,58 +1,52 @@
 # J.A.R.V.I.S. Native — Voice System
 
-## Architecture
+## TTS routing
 
-```
-Microphone (AVAudioEngine, native format)
-  → offline mono 16 kHz WAV
-  → STT (Apple Speech default, optional MLX Whisper)
-  → ApplicationCore.sendMessage → Ollama
-  → TTS: Fish Audio S3 Pro (primary) → Kokoro (fallback) → AVSpeech (last resort)
-  → AVAudioPlayer / AVSpeechSynthesizer
-```
+1. **Primary:** Fish Audio S3 Pro (`primaryTTS = .fishAudio`)
+2. **Configured fallback only:** Kokoro by default (`fallbackTTS`)
+3. **System (AVSpeech)** is used **only** if you set Fallback TTS to System — never as a silent third tier.
 
-Auto-stop uses energy-based VAD (RMS threshold + configurable silence window). Hold-to-talk remains available.
+When Fish fails, the UI shows the real `[Fish Audio] …` error. If Kokoro also fails, speech stops and both errors are shown — Apple does not speak automatically.
 
-## Selected Fish Audio voice
+## Fish Audio API key
 
-**Voice ID (reference_id):** `05b36da8574341d0803391491850db20`  
-https://fish.audio/app/m/05b36da8574341d0803391491850db20/
+### Preferred: Keychain (Settings)
 
-This is the default `fishVoiceID`. Do not substitute another voice unless you change Settings or `FISH_VOICE_ID`.
+1. Open **Settings → VOICE**
+2. Paste the API key into **Fish Audio API key**
+3. Click **Save to Keychain**
 
-## Configure Fish Audio
+Stored as:
+- Service: `JARVIS-FISH-API-KEY`
+- Account: `JARVIS`
 
-```bash
-export FISH_API_KEY="your_fish_api_key"
-export FISH_VOICE_ID="05b36da8574341d0803391491850db20"
-cd ~/JARVIS-Native
-swift run
-```
+The app also probes other account names and any item under that service so older installs still resolve.
 
-If you start the app from Finder/Xcode without `FISH_API_KEY`, Fish Audio is skipped and the UI shows a clear `[Fish Audio]` message while Kokoro/System speak instead.
-
-## Kokoro fallback
+### Alternative: environment
 
 ```bash
-python3 -m venv ~/.venv/jarvis-kokoro
-source ~/.venv/jarvis-kokoro/bin/activate
-pip install kokoro soundfile numpy
-export KOKORO_PYTHON="$HOME/.venv/jarvis-kokoro/bin/python"
-export KOKORO_VOICE="bm_george"
+export FISH_API_KEY="your_key"
+cd ~/JARVIS-Native && swift run
 ```
 
-## Permissions
+### Verify
 
-System Settings → Privacy & Security:
-1. Microphone — enable J.A.R.V.I.S.
-2. Speech Recognition — enable for Apple STT
+After a spoken reply, the status chip should show **Fish Audio S3 Pro** (not System).
+Console (Console.app / Xcode): `TTS engine used: Fish Audio S3 Pro (primary)`.
 
-## Build & run
+Settings pill:
+- `Fish key (Keychain)` or `Fish key (env)` = key resolved
+- `Fish key missing` = Fish cannot run
+
+## Selected voice
+
+`reference_id` = `05b36da8574341d0803391491850db20`
+
+## Build
 
 ```bash
 cd ~/JARVIS-Native
 git pull origin main
-export FISH_API_KEY="…"
 swift build
 swift test --filter VoiceTests
 swift run

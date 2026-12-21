@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var isApplying = false
     @State private var isWarming = false
     @State private var fishVoiceID = JARVISVoiceIDs.fishPrimary
+    @State private var fishAPIKeyDraft = ""
+    @State private var keySaveMessage: String?
 
     var body: some View {
         ScrollView {
@@ -96,15 +98,41 @@ struct SettingsView: View {
                                 voice.configuration.fishVoiceID = trimmed.isEmpty ? JARVISVoiceIDs.fishPrimary : trimmed
                             }
 
-                        Text("Primary voice: \(JARVISVoiceIDs.fishPrimary) (fish.audio). API key: export FISH_API_KEY before launch — never commit it.")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Fish Audio API key (saved to Keychain)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                            SecureField("Paste key — never committed", text: $fishAPIKeyDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12))
+                            HStack {
+                                Button("Save to Keychain") {
+                                    saveFishKey()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(fishAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                Button("Clear draft") {
+                                    fishAPIKeyDraft = ""
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            if let keySaveMessage {
+                                Text(keySaveMessage)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                            }
+                        }
+
+                        Text("Voice \(JARVISVoiceIDs.fishPrimary). Keychain service: \(FishAudioCredentialStore.service) / account \(FishAudioCredentialStore.preferredAccount). Key value is never logged.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
                         HStack(spacing: 12) {
-                            statusPill(title: "Fish key", ok: voice.configuration.hasFishAPIKey)
+                            statusPill(title: fishKeyPillTitle, ok: voice.configuration.hasFishAPIKey)
                             statusPill(title: "Mic", ok: voice.status.microphonePermissionGranted == true)
                             if let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
-                                statusPill(title: engine, ok: true)
+                                statusPill(title: engine, ok: !voice.status.usingFallback)
                             } else if voice.status.usingFallback {
                                 statusPill(title: "Fallback TTS", ok: true)
                             }
@@ -138,6 +166,26 @@ struct SettingsView: View {
             if voice.configuration.fishVoiceID.isEmpty {
                 voice.configuration.fishVoiceID = JARVISVoiceIDs.fishPrimary
             }
+            voice.refreshCredentialStatus()
+        }
+    }
+
+    private var fishKeyPillTitle: String {
+        switch voice.configuration.fishAPIKeySource {
+        case .environment: return "Fish key (env)"
+        case .keychain: return "Fish key (Keychain)"
+        case .missing: return "Fish key missing"
+        }
+    }
+
+    private func saveFishKey() {
+        do {
+            try FishAudioCredentialStore.saveAPIKey(fishAPIKeyDraft)
+            fishAPIKeyDraft = ""
+            voice.refreshCredentialStatus()
+            keySaveMessage = "Saved to Keychain (\(FishAudioCredentialStore.service))."
+        } catch {
+            keySaveMessage = error.localizedDescription
         }
     }
 
