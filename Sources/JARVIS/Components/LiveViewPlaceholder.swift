@@ -36,6 +36,14 @@ struct LiveViewPanel: View {
                 selectedTarget = availableTargets.first ?? LiveViewTarget(kind: .display, displayName: "Primary Display")
             }
         }
+        .task(id: intelligence.liveViewStatus.state) {
+            guard intelligence.liveViewStatus.state == .active else { return }
+            while !Task.isCancelled {
+                await intelligence.refreshLiveViewStatus()
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if intelligence.liveViewStatus.state != .active { break }
+            }
+        }
     }
 
     private var header: some View {
@@ -84,52 +92,37 @@ struct LiveViewPanel: View {
                     )
                 )
 
-            GeometryReader { geo in
-                let inset: CGFloat = 10
-                let len: CGFloat = 16
-                Path { path in
-                    path.move(to: CGPoint(x: inset, y: inset + len))
-                    path.addLine(to: CGPoint(x: inset, y: inset))
-                    path.addLine(to: CGPoint(x: inset + len, y: inset))
-                    path.move(to: CGPoint(x: geo.size.width - inset - len, y: inset))
-                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: inset))
-                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: inset + len))
-                    path.move(to: CGPoint(x: inset, y: geo.size.height - inset - len))
-                    path.addLine(to: CGPoint(x: inset, y: geo.size.height - inset))
-                    path.addLine(to: CGPoint(x: inset + len, y: geo.size.height - inset))
-                    path.move(to: CGPoint(x: geo.size.width - inset - len, y: geo.size.height - inset))
-                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: geo.size.height - inset))
-                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: geo.size.height - inset - len))
-                }
-                .stroke(JARVISTheme.Colors.cyanBright.opacity(0.55), lineWidth: 1.4)
-            }
-            .padding(2)
-
-            if let obs = intelligence.liveViewStatus.lastObservation {
+            if let data = intelligence.liveViewStatus.lastFramePNG,
+               let nsImage = NSImage(data: data) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .bottomLeading) {
+                        if let obs = intelligence.liveViewStatus.lastObservation {
+                            Text("\(obs.width)×\(obs.height)")
+                                .font(.system(size: 10, weight: .semibold).monospaced())
+                                .foregroundStyle(.white.opacity(0.9))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.black.opacity(0.45)))
+                                .padding(10)
+                        }
+                    }
+            } else if let obs = intelligence.liveViewStatus.lastObservation {
                 VStack(spacing: 8) {
                     Image(systemName: "eye.fill")
                         .font(.system(size: 26, weight: .light))
                         .foregroundStyle(JARVISTheme.Colors.cyanBright)
-                        .shadow(color: JARVISTheme.Colors.cyan.opacity(0.6), radius: 8)
-
                     Text(obs.detectedAppName ?? obs.target.displayName)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(JARVISTheme.Colors.textPrimary)
-
                     Text("\(obs.width)×\(obs.height)")
                         .font(.system(size: 11.5, weight: .medium).monospaced())
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
-
-                    if let summary = obs.summary {
-                        Text(summary)
-                            .font(.system(size: 11))
-                            .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 12)
-                    }
                 }
-                .padding(12)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: previewIcon)
@@ -174,6 +167,28 @@ struct LiveViewPanel: View {
                 }
                 .padding(14)
             }
+
+            GeometryReader { geo in
+                let inset: CGFloat = 10
+                let len: CGFloat = 16
+                Path { path in
+                    path.move(to: CGPoint(x: inset, y: inset + len))
+                    path.addLine(to: CGPoint(x: inset, y: inset))
+                    path.addLine(to: CGPoint(x: inset + len, y: inset))
+                    path.move(to: CGPoint(x: geo.size.width - inset - len, y: inset))
+                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: inset))
+                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: inset + len))
+                    path.move(to: CGPoint(x: inset, y: geo.size.height - inset - len))
+                    path.addLine(to: CGPoint(x: inset, y: geo.size.height - inset))
+                    path.addLine(to: CGPoint(x: inset + len, y: geo.size.height - inset))
+                    path.move(to: CGPoint(x: geo.size.width - inset - len, y: geo.size.height - inset))
+                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: geo.size.height - inset))
+                    path.addLine(to: CGPoint(x: geo.size.width - inset, y: geo.size.height - inset - len))
+                }
+                .stroke(JARVISTheme.Colors.cyanBright.opacity(0.55), lineWidth: 1.4)
+            }
+            .padding(2)
+            .allowsHitTesting(false)
         }
         .aspectRatio(16 / 10, contentMode: .fit)
         .frame(maxWidth: .infinity)
@@ -185,44 +200,52 @@ struct LiveViewPanel: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 8) {
-            controlButton("Start", "play.fill", enabled: !isBusy && intelligence.liveViewStatus.state != .active) {
+        HStack(spacing: 6) {
+            iconButton("play.fill", enabled: !isBusy && intelligence.liveViewStatus.state != .active, help: "Start") {
                 await start()
             }
-            controlButton("Pause", "pause.fill", enabled: intelligence.liveViewStatus.state == .active) {
+            iconButton("pause.fill", enabled: intelligence.liveViewStatus.state == .active, help: "Pause") {
                 isBusy = true
                 await intelligence.pauseLiveView()
                 isBusy = false
             }
-            controlButton("Resume", "arrow.clockwise", enabled: intelligence.liveViewStatus.state == .paused) {
+            iconButton("arrow.clockwise", enabled: intelligence.liveViewStatus.state == .paused, help: "Resume") {
                 isBusy = true
                 await intelligence.resumeLiveView()
                 isBusy = false
             }
-            controlButton("Stop", "stop.fill", enabled: intelligence.liveViewStatus.state != .inactive) {
+            iconButton("stop.fill", enabled: intelligence.liveViewStatus.state != .inactive, help: "Stop") {
                 isBusy = true
                 await intelligence.stopLiveView()
                 isBusy = false
             }
+            iconButton("camera.viewfinder", enabled: intelligence.liveViewStatus.state == .active || intelligence.liveViewStatus.state == .paused, help: "Capture once") {
+                isBusy = true
+                await intelligence.captureLiveViewOnce()
+                isBusy = false
+            }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 metric("Frames", "\(intelligence.liveViewStatus.framesCaptured)")
                 metric("Vision", "\(intelligence.liveViewStatus.visionInvocations)")
             }
         }
-        .font(.system(size: 11.5, weight: .medium))
     }
 
-    private func controlButton(_ title: String, _ systemImage: String, enabled: Bool, action: @escaping () async -> Void) -> some View {
+    private func iconButton(_ systemImage: String, enabled: Bool, help: String, action: @escaping () async -> Void) -> some View {
         Button {
             Task { await action() }
         } label: {
-            Label(title, systemImage: systemImage)
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 26)
         }
+        .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(!enabled)
+        .help(help)
     }
 
     private func start() async {
@@ -308,7 +331,6 @@ struct LiveViewPanel: View {
     }
 }
 
-/// Backward-compatible name used by HomeView.
 struct LiveViewPlaceholder: View {
     var body: some View {
         LiveViewPanel()
