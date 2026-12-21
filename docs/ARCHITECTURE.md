@@ -34,3 +34,11 @@ swift run JARVIS
 ```
 
 Check that Earth rotates behind the stationary title and the orbital trails pass behind the globe. Hover over the quick actions and verify the input buttons remain clickable. Start listening and vary speech volume to check the mint highlights. Check processing and playback, then return to idle. Switch apps and back to verify rotation resumes. Enable Reduce Motion under System Settings → Accessibility → Display and confirm the static projection replaces the rotating Earth and the control arcs stop. Resize the window and check globe alignment at both sizes.
+
+## Camera Vision
+
+[Camera engineering report and acceptance protocol](CAMERA.md)
+
+CameraView → CameraStudio → CameraSource (MacCamera), SceneAnalyzing (OllamaProvider), TextReading (CameraOCR) and ImaginationEngine → ImageDrawing (LocalDiffusion). Each service boundary accepts a substitute for testing. CameraStudio owns one session and one cancellable inference job. CameraPreview isolates frame updates from conversation rendering. Session and job IDs reject late callbacks. The capture queue serializes AVFoundation ownership and throttles preview conversion. Vision and HTTP work execute off the main actor.
+
+ApplicationCore supplies the selected model configuration and accepts only manually approved text through createMemory. The shared chat stream, desktop perception history, tool dispatch and automatic conversation persistence are bypassed. VoiceCoordinator uses a dedicated instance with transcript broadcasts disabled. Its local transcription follows the user's speech settings and playback uses the system voice.
