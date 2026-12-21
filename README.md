@@ -18,3 +18,18 @@ Use macOS 14 or later with Xcode 16 or newer and Swift 6. Xcode 26 supplies the 
 [Architecture](docs/ARCHITECTURE.md) · [Roadmap and limitations](docs/ROADMAP.md) · [Research](docs/TECHNOLOGY_RESEARCH.md) · [Memory](docs/MEMORY.md) · [Privacy](docs/SECURITY.md) · [Performance](docs/PERFORMANCE.md) · [Verification](docs/VERIFICATION.md)
 
 The separate Python project is not required to run this package. Optional speech helpers use independently installed dependencies.
+
+## Use Gemini on the free tier
+
+Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) for a project without paid billing. Close any running JARVIS app. On your Mac, run these commands from the checkout using the default zsh shell.
+
+~~~zsh
+bash scripts/package-mac.sh
+app="$(ls -td .build/preview.*/JARVIS.app | head -1)"
+read -rs 'GEMINI_API_KEY?Gemini API key: '
+export GEMINI_API_KEY
+"$app/Contents/MacOS/JARVIS"
+unset GEMINI_API_KEY
+~~~
+
+In JARVIS, open **Settings → AI Provider → Use Gemini 3.1 Flash-Lite**. Choose Gemini each time you launch the app. Use a new conversation if you want to avoid sending existing conversation history. JARVIS excludes saved memory notes from Gemini requests. For visual questions, open Camera, activate the camera and enable **Allow Gemini camera requests this session**. Google receives the selected still and relevant camera conversation. Local OCR and drawing still use Apple Vision and your local image server. Use Ollama in Settings to return to local chat. Model-assisted desktop planning requires local Ollama.

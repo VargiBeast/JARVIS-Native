@@ -55,7 +55,7 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func proposeAction(_ goal: String) async throws -> String {
-        guard let ollama = provider as? OllamaProvider else {
+        guard !configuration.usesGemini, let ollama = provider as? OllamaProvider else {
             throw ComputerControlError.unsupported("Local Ollama required")
         }
         guard modelAvailability == .installed else { throw EngineError.unavailable(engine: "Local model") }
@@ -292,7 +292,8 @@ public final class ApplicationCore: ObservableObject {
         backendStatus = .connecting
         modelAvailability = .unknown
         let checkedConfiguration = configuration
-        let result = await provider.checkAvailability(configuration: checkedConfiguration)
+        let selected: any ModelProvider = checkedConfiguration.usesGemini ? GeminiProvider() : provider
+        let result = await selected.checkAvailability(configuration: checkedConfiguration)
         guard availabilityGeneration == currentCheck, configuration == checkedConfiguration else { return }
         guard !Task.isCancelled else {
             providerAvailability = ProviderAvailability(backendStatus: .notConfigured)
@@ -301,15 +302,18 @@ public final class ApplicationCore: ObservableObject {
         }
         providerAvailability = result
         backendStatus = result.backendStatus
-        record("Ollama", detail: result.backendStatus.title)
+        record(checkedConfiguration.usesGemini ? "Gemini" : "Ollama", detail: result.backendStatus.title)
         modelAvailability = result.availability(of: configuration.model)
     }
 
     public func configure(host: String, model: String) async {
-        let updated = ModelConfiguration(host: host, model: model.trimmingCharacters(in: .whitespacesAndNewlines))
+        await configure(ModelConfiguration(host: host, model: model))
+    }
+
+    public func configure(_ updated: ModelConfiguration) async {
         do {
             _ = try updated.validatedBaseURL()
-            guard updated.isLocalEndpoint else {
+            guard updated.isLocalEndpoint || updated.usesGemini else {
                 throw EngineError.operationFailed(engine: "Ollama", reason: "Use a loopback address and local model tag.")
             }
             fastModel = ""
@@ -407,9 +411,9 @@ public final class ApplicationCore: ObservableObject {
             return
         }
 
-        let route = ChatContext.route(query: text, primary: configuration, fast: fastModel,
+        let route = configuration.usesGemini ? configuration : ChatContext.route(query: text, primary: configuration, fast: fastModel,
             installed: providerAvailability.installedModels, profile: performanceProfile)
-        guard route.isLocalEndpoint else {
+        guard route.isLocalEndpoint || route.usesGemini else {
             finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id,
                 error: EngineError.unavailable(engine: "Local Ollama"))
             return
@@ -419,7 +423,7 @@ public final class ApplicationCore: ObservableObject {
                              error: OllamaProviderError.modelMissing(route.model))
             return
         }
-        if provider is OllamaProvider && !providerAvailability.backendStatus.isConnected {
+        if !route.usesGemini && provider is OllamaProvider && !providerAvailability.backendStatus.isConnected {
             generationTask = Task { [weak self] in
                 guard let self else { return }
                 await self.refreshAvailability()
@@ -446,12 +450,12 @@ public final class ApplicationCore: ObservableObject {
                              cancellationID: CancellationID, messageID: UUID) {
         guard let conversationIndex = conversationIndex(activeConversationID) else { return }
         let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2).suffix(40)),
-            query: text, approved: memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
+            query: text, approved: route.usesGemini ? [] : memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
         recalledTitles = context.sources.map(\.title)
         lastRoutedModel = route.model
         let request = ModelRequest(configuration: route, messages: context.messages,
                                    options: performanceProfile.options, keepAlive: "24h", think: false)
-        let provider = self.provider
+        let provider: any ModelProvider = route.usesGemini ? GeminiProvider() : self.provider
         generationTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let stream = await provider.streamChat(request)
