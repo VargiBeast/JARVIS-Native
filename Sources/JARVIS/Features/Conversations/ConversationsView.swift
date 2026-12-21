@@ -6,6 +6,10 @@ struct ConversationsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @State private var isRenaming = false
     @State private var renameTitle = ""
+    @State private var deletingID: UUID?
+    @State private var note: ConversationMessage?
+    @State private var noteTitle = ""
+    @State private var noteBody = ""
 
     private var activeMessages: [ConversationMessage] {
         intelligence.activeConversation?.messages ?? []
@@ -29,6 +33,28 @@ struct ConversationsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(item: $note) { _ in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Save a long-term note").font(.title2.bold())
+                Text("Review the content before saving. Recall stays off until enabled in Memory.")
+                    .font(.callout).foregroundStyle(.secondary)
+                TextField("Title", text: $noteTitle)
+                TextEditor(text: $noteBody).frame(height: 150)
+                if let error = intelligence.memoryError { Text(error).foregroundStyle(.red) }
+                HStack {
+                    Button("Cancel", role: .cancel) { note = nil }
+                    Spacer()
+                    Button("Save note") {
+                        Task {
+                            await intelligence.createMemory(title: noteTitle, content: noteBody)
+                            if intelligence.memoryError == nil { note = nil }
+                        }
+                    }.buttonStyle(.borderedProminent)
+                    .disabled(noteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }.frame(width: 450).padding(22)
+        }
     }
 
     private var conversationList: some View {
@@ -143,7 +169,14 @@ struct ConversationsView: View {
 
                     Button("Delete", role: .destructive) {
                         guard let conversationID = intelligence.activeConversation?.id else { return }
-                        Task { await intelligence.deleteConversation(conversationID) }
+                        deletingID = conversationID
+                    }
+                    .confirmationDialog("Delete this conversation and its search entries?", isPresented: Binding(
+                        get: { deletingID != nil }, set: { if !$0 { deletingID = nil } }
+                    ), presenting: deletingID) { id in
+                        Button("Delete permanently", role: .destructive) {
+                            Task { await intelligence.deleteConversation(id) }
+                        }
                     }
                     .alert("Rename conversation", isPresented: $isRenaming) {
                         TextField("Title", text: $renameTitle)
@@ -182,6 +215,15 @@ struct ConversationsView: View {
                                 ForEach(messages) { message in
                                     ConversationMessageBubble(message: message)
                                         .id(message.id)
+                                        .contextMenu {
+                                            if message.status == .complete {
+                                                Button("Review and save as note…") {
+                                                    noteTitle = String(message.content.prefix(42))
+                                                    noteBody = message.content
+                                                    note = message
+                                                }
+                                            }
+                                        }
                                 }
                             }
                         }
@@ -195,7 +237,7 @@ struct ConversationsView: View {
                     }
                 }
 
-                if let error = intelligence.lastError {
+                if let error = intelligence.lastError, messages.last?.errorMessage != error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(JARVISTheme.Colors.statusError)

@@ -83,6 +83,9 @@ struct SettingsView: View {
                         if let ms = voice.status.metrics.timeToFirstAudioMs {
                             Text(String(format: "First audio buffer %.0f ms", ms)).monospacedDigit()
                         }
+                        if let ms = voice.status.metrics.playbackMs {
+                            Text(String(format: "Playback service %.0f ms", ms)).monospacedDigit()
+                        }
                         Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
                             ForEach(STTEngineKind.allCases) { engine in
                                 Text(engine.displayName).tag(engine)

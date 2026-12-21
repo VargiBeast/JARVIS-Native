@@ -58,7 +58,9 @@ public struct OllamaProvider: ModelProvider {
             }
             return ProviderAvailability(
                 backendStatus: .connected,
-                installedModels: tags.models.map(\.name)
+                installedModels: tags.models.filter {
+                    $0.remoteHost == nil && !$0.name.lowercased().contains("cloud")
+                }.map(\.name)
             )
         } catch is CancellationError {
             return ProviderAvailability(backendStatus: .unavailable, errorMessage: "Availability check cancelled.")
@@ -205,6 +207,11 @@ public struct OllamaProvider: ModelProvider {
 private struct OllamaTagsResponse: Decodable {
     struct Model: Decodable {
         let name: String
+        let remoteHost: String?
+        enum CodingKeys: String, CodingKey {
+            case name
+            case remoteHost = "remote_host"
+        }
     }
     let models: [Model]
 }

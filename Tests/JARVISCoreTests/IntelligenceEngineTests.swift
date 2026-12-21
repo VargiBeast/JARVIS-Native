@@ -445,3 +445,33 @@ private final class StubbedOllamaURLProtocol: URLProtocol {
     #expect(message.timeToFirstTokenSeconds != nil)
     await reopened.close()
 }
+
+@Test @MainActor func approvedRecallIsSessionScopedAndRevokedOnEdit() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("notes.sqlite")
+    let store = SQLiteMemoryStore(databaseURL: url)
+    let provider = EngineTestMockModelProvider()
+    let core = ApplicationCore(provider: provider, memoryEngine: store)
+    await core.initializeMemory()
+    await core.createMemory(title: "Coffee", content: "Decaf")
+    var note = try #require(core.memories.first)
+    core.setRecall(note.id, enabled: true)
+    core.sendMessage("Coffee order?")
+    #expect(await waitFor { await provider.requestCount == 1 })
+    let request = await provider.firstRequest
+    #expect(request?.messages.last?.content.contains("Decaf") == true)
+    #expect(core.recalledTitles == ["Coffee"])
+    core.stopGeneration()
+    note.content = "Espresso"
+    await core.updateMemory(note)
+    #expect(core.approvedNotes.isEmpty)
+    core.setRecall(note.id, enabled: true)
+    await core.flushMemoryWrites()
+    await store.close()
+    let next = ApplicationCore(provider: provider, memoryEngine: SQLiteMemoryStore(databaseURL: url))
+    await next.initializeMemory()
+    #expect(next.memories.first?.content == "Espresso")
+    #expect(next.approvedNotes.isEmpty)
+    #expect(next.activeConversation?.messages.last?.status == .cancelled)
+}

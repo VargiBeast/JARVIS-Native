@@ -4,6 +4,7 @@ import JARVISServices
 
 struct MemoryView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
+    @State private var deleting: MemoryItem?
     @State private var title = ""
     @State private var content = ""
     @State private var tier: MemoryTier = .longTerm
@@ -137,6 +138,13 @@ struct MemoryView: View {
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .confirmationDialog("Delete this note permanently?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), presenting: deleting) { item in
+            Button("Delete note", role: .destructive) {
+                Task { await intelligence.deleteMemory(id: item.id) }
+            }
+        }
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: [.data],
@@ -207,7 +215,7 @@ struct MemoryView: View {
                                 Task { await intelligence.updateMemory(updated) }
                             },
                             onDelete: {
-                                Task { await intelligence.deleteMemory(id: memory.id) }
+                                deleting = memory
                             }
                         )
                     }

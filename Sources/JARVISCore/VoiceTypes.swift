@@ -43,19 +43,27 @@ public enum FishAudioCredentialStore {
         guard let data = trimmed.data(using: .utf8) else {
             throw VoiceError.notConfigured("[Fish Audio] API key encoding failed.")
         }
-        let deleteQuery: [String: Any] = [
+        let existingQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: preferredAccount
         ]
-        SecItemDelete(deleteQuery as CFDictionary)
+        let changes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        let update = SecItemUpdate(existingQuery as CFDictionary, changes as CFDictionary)
+        if update == errSecSuccess { return true }
+        guard update == errSecItemNotFound else {
+            throw VoiceError.notConfigured("Keychain update failed. The existing key was retained.")
+        }
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: preferredAccount,
             kSecAttrLabel as String: "J.A.R.V.I.S. Fish Audio API Key",
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         let status = SecItemAdd(addQuery as CFDictionary, nil)
         guard status == errSecSuccess else {

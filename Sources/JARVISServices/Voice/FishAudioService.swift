@@ -6,7 +6,7 @@ public protocol TextToSpeechSynthesizing: Sendable {
 }
 
 /// Fish Audio TTS via POST /v1/tts.
-/// Default model: `s3-pro-free` (official free tier; replaces deprecated s2.1-pro-free).
+/// The configured account determines availability and cost.
 public actor FishAudioService: TextToSpeechSynthesizing {
     private let session: URLSession
 

@@ -244,6 +244,8 @@ public final class VoiceCoordinator: ObservableObject {
         let t0 = ContinuousClock.now
         var firstAudioLogged = false
         status.metrics.timeToFirstAudioMs = nil
+        status.metrics.speechGenerationMs = nil
+        status.metrics.playbackMs = nil
         let primary: TTSEngineKind = configuration.primaryTTS == .fishAudio && !allowCloudSpeech
             ? .system : configuration.primaryTTS
         let fallback: TTSEngineKind = configuration.fallbackTTS == .fishAudio && !allowCloudSpeech
@@ -260,7 +262,6 @@ public final class VoiceCoordinator: ObservableObject {
         do {
             try await speakWithEngine(primary, text: text, t0: t0, firstAudioLogged: &firstAudioLogged)
             try Task.checkCancellation()
-            status.metrics.speechGenerationMs = elapsedMs(since: t0)
             status.metrics.engineUsed = primary.displayName
             status.activeEngine = primary.displayName
             status.metrics.usedFallback = false
@@ -271,7 +272,7 @@ public final class VoiceCoordinator: ObservableObject {
         } catch {
             guard !Task.isCancelled else { return }
             let primaryError = error.localizedDescription
-            JARVISLogger.error("TTS primary \(primary.displayName) failed: \(primaryError)")
+            JARVISLogger.error("TTS primary failed")
 
             if fallback != primary && !firstAudioLogged {
                 do {
@@ -356,7 +357,10 @@ public final class VoiceCoordinator: ObservableObject {
                     }
                 }
 
+                let playbackStart = ContinuousClock.now
                 try await playback.play(data: data, mimeType: mime)
+                try Task.checkCancellation()
+                status.metrics.playbackMs = (status.metrics.playbackMs ?? 0) + elapsedMs(since: playbackStart)
             }
 
         case .kokoro:
@@ -366,12 +370,19 @@ public final class VoiceCoordinator: ObservableObject {
                 status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
                 firstAudioLogged = true
             }
+            status.metrics.speechGenerationMs = elapsedMs(since: t0)
+            let playbackStart = ContinuousClock.now
             try await playback.play(data: data, mimeType: mime)
+            try Task.checkCancellation()
+            status.metrics.playbackMs = elapsedMs(since: playbackStart)
 
         case .system:
             // AVSpeechSynthesizer has no audio-ready callback on this path.
             firstAudioLogged = true
+            let playbackStart = ContinuousClock.now
             try await playback.playSystemSpeech(text)
+            try Task.checkCancellation()
+            status.metrics.playbackMs = elapsedMs(since: playbackStart)
         }
     }
 

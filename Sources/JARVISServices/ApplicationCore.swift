@@ -17,7 +17,7 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var liveElapsedSeconds: Double = 0
     @Published public private(set) var liveTimeToFirstTokenSeconds: Double?
     @Published public private(set) var memoryError: String?
-    @Published public var configuration: ModelConfiguration
+    @Published public private(set) var configuration: ModelConfiguration
     @Published public var performanceProfile: PerformanceProfile = .turbo
     @Published public private(set) var liveViewStatus = LiveViewStatus()
     @Published public private(set) var intelligenceTask: IntelligenceTaskState?
@@ -58,6 +58,7 @@ public final class ApplicationCore: ObservableObject {
         guard let ollama = provider as? OllamaProvider else {
             throw ComputerControlError.unsupported("Local Ollama required")
         }
+        guard modelAvailability == .installed else { throw EngineError.unavailable(engine: "Local model") }
         return try await ollama.propose(goal: goal, configuration: configuration)
     }
     private var generationCount: UInt64 = 0
@@ -159,8 +160,15 @@ public final class ApplicationCore: ObservableObject {
     public func updateMemory(_ memory: MemoryItem) async {
         do {
             setRecall(memory.id, enabled: false)
-            var updated = memory; updated.updatedAt = .now
+            guard !memory.title.isEmpty, !memory.content.isEmpty else {
+                memoryError = "A saved note needs a title and content."
+                return
+            }
+            var updated = memory
+            updated.updatedAt = .now
             try await memoryEngine.saveMemory(updated)
+            searchRevision += 1
+            memorySearchResults.removeAll { $0.id == memory.id }
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
         } catch { memoryError = error.localizedDescription }
@@ -193,13 +201,11 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func setConversationSaved(_ conversationID: UUID, isSaved: Bool) async {
-        do {
-            guard let index = conversationIndex(conversationID) else { return }
-            conversations[index].isSaved = isSaved
-            conversations[index].updatedAt = .now
-            persist(conversations[index])
-            await flushMemoryWrites()
-        }
+        guard let index = conversationIndex(conversationID) else { return }
+        conversations[index].isSaved = isSaved
+        conversations[index].updatedAt = .now
+        persist(conversations[index])
+        await flushMemoryWrites()
     }
 
     public func renameConversation(_ conversationID: UUID, title: String) async {
@@ -275,7 +281,7 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func warmModel(keepAlive: String = "24h") async {
-        guard let ollama = provider as? OllamaProvider else { return }
+        guard let ollama = provider as? OllamaProvider, configuration.isLocalEndpoint, modelAvailability == .installed else { return }
         await ollama.warm(configuration: configuration, keepAlive: keepAlive)
         await refreshAvailability()
     }
@@ -408,11 +414,37 @@ public final class ApplicationCore: ObservableObject {
                 error: EngineError.unavailable(engine: "Local Ollama"))
             return
         }
-        if providerAvailability.availability(of: route.model) == .missing {
+        if providerAvailability.availability(of: route.model) == .missing || (modelAvailability == .missing && route.model == configuration.model) {
             finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id,
                              error: OllamaProviderError.modelMissing(route.model))
             return
         }
+        if provider is OllamaProvider && !providerAvailability.backendStatus.isConnected {
+            generationTask = Task { [weak self] in
+                guard let self else { return }
+                await self.refreshAvailability()
+                guard self.isCurrent(currentGeneration, cancellationID) else { return }
+                guard self.providerAvailability.availability(of: route.model) == .installed else {
+                    let failure: any Error
+                    if self.backendStatus == .connected {
+                        failure = OllamaProviderError.modelMissing(route.model)
+                    } else {
+                        failure = EngineError.unavailable(engine: "Local Ollama")
+                    }
+                    self.finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id, error: failure)
+                    return
+                }
+                self.startStream(text, route: route, generation: currentGeneration,
+                                 cancellationID: cancellationID, messageID: assistantMessage.id)
+            }
+            return
+        }
+        startStream(text, route: route, generation: currentGeneration, cancellationID: cancellationID, messageID: assistantMessage.id)
+    }
+
+    private func startStream(_ text: String, route: ModelConfiguration, generation currentGeneration: UInt64,
+                             cancellationID: CancellationID, messageID: UUID) {
+        guard let conversationIndex = conversationIndex(activeConversationID) else { return }
         let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2).suffix(40)),
             query: text, approved: memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
         recalledTitles = context.sources.map(\.title)
@@ -423,7 +455,7 @@ public final class ApplicationCore: ObservableObject {
         generationTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let stream = await provider.streamChat(request)
-            await self?.consume(stream, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
+            await self?.consume(stream, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: messageID)
         }
     }
 
