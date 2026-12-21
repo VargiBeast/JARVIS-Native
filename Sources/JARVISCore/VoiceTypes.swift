@@ -7,16 +7,11 @@ public enum FishAPIKeySource: String, Sendable, Equatable {
     case missing
 }
 
-/// Secure Fish Audio credential access.
-/// Service: `JARVIS-FISH-API-KEY`. Prefer account `JARVIS`; also probe common accounts.
 public enum FishAudioCredentialStore {
     public static let service = "JARVIS-FISH-API-KEY"
     public static let preferredAccount = "JARVIS"
 
-    /// Resolve API key without logging its value.
-    public static func apiKey() -> String? {
-        resolve().key
-    }
+    public static func apiKey() -> String? { resolve().key }
 
     public static func resolve() -> (key: String?, source: FishAPIKeySource) {
         if let environmentKey = ProcessInfo.processInfo.environment["FISH_API_KEY"]?
@@ -25,7 +20,6 @@ public enum FishAudioCredentialStore {
             return (environmentKey, .environment)
         }
 
-        // Preferred account first, then common variants, then any item for this service.
         var accounts: [String] = [preferredAccount, NSUserName(), ""]
         let full = NSFullUserName()
         if !full.isEmpty { accounts.append(full) }
@@ -34,20 +28,12 @@ public enum FishAudioCredentialStore {
         for account in accounts {
             if seen.contains(account) { continue }
             seen.insert(account)
-            if let key = readKeychain(account: account) {
-                return (key, .keychain)
-            }
+            if let key = readKeychain(account: account) { return (key, .keychain) }
         }
-
-        if let key = readKeychainAnyAccount() {
-            return (key, .keychain)
-        }
-
+        if let key = readKeychainAnyAccount() { return (key, .keychain) }
         return (nil, .missing)
     }
 
-    /// Persist key under service `JARVIS-FISH-API-KEY` / account `JARVIS`.
-    /// Never log the key value.
     @discardableResult
     public static func saveAPIKey(_ key: String) throws -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,14 +43,12 @@ public enum FishAudioCredentialStore {
         guard let data = trimmed.data(using: .utf8) else {
             throw VoiceError.notConfigured("[Fish Audio] API key encoding failed.")
         }
-
         let deleteQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: preferredAccount
         ]
         SecItemDelete(deleteQuery as CFDictionary)
-
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -73,7 +57,6 @@ public enum FishAudioCredentialStore {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
-
         let status = SecItemAdd(addQuery as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw VoiceError.notConfigured("[Fish Audio] Keychain save failed (OSStatus \(status)).")
@@ -98,20 +81,16 @@ public enum FishAudioCredentialStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         query[kSecAttrAccount as String] = account
-
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess,
               let data = result as? Data,
               let key = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
-              !key.isEmpty else {
-            return nil
-        }
+              !key.isEmpty else { return nil }
         return key
     }
 
-    /// Last-resort: any generic password for this service (ignore account).
     private static func readKeychainAnyAccount() -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -125,9 +104,7 @@ public enum FishAudioCredentialStore {
               let data = result as? Data,
               let key = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
-              !key.isEmpty else {
-            return nil
-        }
+              !key.isEmpty else { return nil }
         return key
     }
 }
@@ -149,17 +126,19 @@ public enum TTSEngineKind: String, Codable, Sendable, Equatable, CaseIterable, I
 }
 
 public enum STTEngineKind: String, Codable, Sendable, Equatable, CaseIterable, Identifiable {
-    case mlxWhisper, appleSpeech
+    case whisperCLI
+    case appleSpeech
+    case mlxWhisper
     public var id: String { rawValue }
     public var displayName: String {
         switch self {
-        case .mlxWhisper: return "MLX Whisper (local)"
-        case .appleSpeech: return "Apple Speech (on-device)"
+        case .whisperCLI: return "Whisper CLI (local)"
+        case .appleSpeech: return "Apple Speech"
+        case .mlxWhisper: return "MLX Whisper"
         }
     }
 }
 
-/// Selected J.A.R.V.I.S. primary Fish Audio voice (do not substitute).
 public enum JARVISVoiceIDs {
     public static let fishPrimary = "05b36da8574341d0803391491850db20"
 }
@@ -176,6 +155,12 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
     public var kokoroVoice: String
     public var kokoroPythonPath: String
     public var mlxWhisperCommand: String
+    /// Path to whisper-cli binary (whisper.cpp).
+    public var whisperCLIPath: String
+    /// Path to ggml model file.
+    public var whisperModelPath: String
+    /// Language code for whisper-cli (`no`, `en`, `auto`, …).
+    public var whisperLanguage: String
     public var latencyMode: String
     public var silenceTimeoutMs: Int
     public var minimumSpeechMs: Int
@@ -186,7 +171,7 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         autoSpeakEnabled: Bool = true,
         primaryTTS: TTSEngineKind = .fishAudio,
         fallbackTTS: TTSEngineKind = .kokoro,
-        primarySTT: STTEngineKind = .appleSpeech,
+        primarySTT: STTEngineKind = .whisperCLI,
         fishVoiceID: String = JARVISVoiceIDs.fishPrimary,
         fishModel: String = "s3-pro-free",
         fishBaseURL: String = "https://api.fish.audio",
@@ -194,6 +179,9 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         kokoroVoice: String = "bm_george",
         kokoroPythonPath: String = "",
         mlxWhisperCommand: String = "mlx_whisper",
+        whisperCLIPath: String = "/opt/homebrew/bin/whisper-cli",
+        whisperModelPath: String = "~/.local/share/whisper/ggml-small.bin",
+        whisperLanguage: String = "no",
         latencyMode: String = "balanced",
         silenceTimeoutMs: Int = 1200,
         minimumSpeechMs: Int = 350,
@@ -211,6 +199,9 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         self.kokoroVoice = kokoroVoice
         self.kokoroPythonPath = kokoroPythonPath
         self.mlxWhisperCommand = mlxWhisperCommand
+        self.whisperCLIPath = whisperCLIPath
+        self.whisperModelPath = whisperModelPath
+        self.whisperLanguage = whisperLanguage
         self.latencyMode = latencyMode
         self.silenceTimeoutMs = silenceTimeoutMs
         self.minimumSpeechMs = minimumSpeechMs
@@ -228,11 +219,16 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         if let v = env["KOKORO_VOICE"], !v.isEmpty { config.kokoroVoice = v }
         if let v = env["KOKORO_PYTHON"], !v.isEmpty { config.kokoroPythonPath = v }
         if let v = env["MLX_WHISPER_CMD"], !v.isEmpty { config.mlxWhisperCommand = v }
+        if let v = env["WHISPER_CLI"], !v.isEmpty { config.whisperCLIPath = v }
+        if let v = env["WHISPER_MODEL"], !v.isEmpty { config.whisperModelPath = v }
+        if let v = env["WHISPER_LANG"], !v.isEmpty { config.whisperLanguage = v }
         if let v = env["JARVIS_AUTO_SPEAK"] {
             config.autoSpeakEnabled = !(v == "0" || v.lowercased() == "false")
         }
-        if let v = env["JARVIS_STT"], v.lowercased().contains("mlx") {
-            config.primarySTT = .mlxWhisper
+        if let v = env["JARVIS_STT"]?.lowercased() {
+            if v.contains("apple") { config.primarySTT = .appleSpeech }
+            else if v.contains("mlx") { config.primarySTT = .mlxWhisper }
+            else if v.contains("whisper") { config.primarySTT = .whisperCLI }
         }
         if let v = env["JARVIS_SILENCE_MS"], let n = Int(v) { config.silenceTimeoutMs = n }
         if let v = env["JARVIS_MAX_RECORD_MS"], let n = Int(v) { config.maxRecordingMs = n }
@@ -242,16 +238,13 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         return config
     }
 
-    public var hasFishAPIKey: Bool {
-        fishAPIKey != nil
-    }
+    public var hasFishAPIKey: Bool { fishAPIKey != nil }
+    public var fishAPIKey: String? { FishAudioCredentialStore.apiKey() }
+    public var fishAPIKeySource: FishAPIKeySource { FishAudioCredentialStore.resolve().source }
 
-    public var fishAPIKey: String? {
-        FishAudioCredentialStore.apiKey()
-    }
-
-    public var fishAPIKeySource: FishAPIKeySource {
-        FishAudioCredentialStore.resolve().source
+    public static var voiceDebugEnabled: Bool {
+        let v = ProcessInfo.processInfo.environment["JARVIS_VOICE_DEBUG"]?.lowercased()
+        return v == "1" || v == "true" || v == "yes"
     }
 }
 
@@ -346,9 +339,9 @@ public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
         case .transcriptionFailed(let message):
             return "[STT] \(message)"
         case .emptyTranscript:
-            return "[STT] No speech detected. Hold the mic and speak clearly."
+            return "No speech detected"
         case .fishAudioUnauthorized:
-            return "[Fish Audio] API key missing or invalid. Save it in Settings (Keychain service JARVIS-FISH-API-KEY) or set FISH_API_KEY."
+            return "[Fish Audio] API key missing or invalid. Save it in Settings or set FISH_API_KEY."
         case .fishAudioRateLimited:
             return "[Fish Audio] Rate limited."
         case .fishAudioFailed(let message):
