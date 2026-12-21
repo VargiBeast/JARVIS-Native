@@ -64,31 +64,31 @@ public actor FishAudioService: TextToSpeechSynthesizing {
         }
     }
 
+    /// Split on `.`, `!`, `?` while keeping the terminator with its sentence.
+    /// Does not merge distinct sentences (short or long).
     public static func splitSentences(_ text: String) -> [String] {
+        let trimmedAll = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAll.isEmpty else { return [] }
+
         var parts: [String] = []
         var current = ""
+
         for character in text {
             current.append(character)
             if character == "." || character == "!" || character == "?" {
                 let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { parts.append(trimmed) }
+                if !trimmed.isEmpty {
+                    parts.append(trimmed)
+                }
                 current = ""
             }
         }
+
         let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tail.isEmpty { parts.append(tail) }
-        if parts.isEmpty {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? [] : [trimmed]
+        if !tail.isEmpty {
+            parts.append(tail)
         }
-        var merged: [String] = []
-        for part in parts {
-            if let last = merged.last, last.count < 40 {
-                merged[merged.count - 1] = last + " " + part
-            } else {
-                merged.append(part)
-            }
-        }
-        return merged
+
+        return parts
     }
 }

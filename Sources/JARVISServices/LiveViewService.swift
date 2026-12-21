@@ -75,11 +75,15 @@ public actor LiveViewService {
         loopTask = Task { [minimumInterval] in
             while !Task.isCancelled {
                 await self.captureOnce()
-                let state = await self.currentStatus().state
+                let state = await self.readState()
                 if state != .active { break }
                 try? await Task.sleep(nanoseconds: UInt64(minimumInterval * 1_000_000_000))
             }
         }
+    }
+
+    private func readState() -> LiveViewState {
+        status.state
     }
 
     public func captureOnce() async {
@@ -91,7 +95,6 @@ public actor LiveViewService {
             let changed = (lastHash == nil) || (lastHash != hash)
             lastHash = hash
 
-            // Always keep the latest frame for the Live View preview.
             status.lastFramePNG = data
 
             var observation = ScreenObservation(

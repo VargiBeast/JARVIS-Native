@@ -8,6 +8,7 @@ public protocol SpeechPlaying: AnyObject, Sendable {
     var isPlaying: Bool { get async }
 }
 
+/// Serial audio queue: cancels in-flight audio on stop; no overlapping playback.
 public actor SpeechPlaybackService: SpeechPlaying {
     private var player: AVAudioPlayer?
     private var playContinuation: CheckedContinuation<Void, Error>?
@@ -16,7 +17,11 @@ public actor SpeechPlaybackService: SpeechPlaying {
     private let synthDelegate = SynthDelegate()
     private var retainedPlayerDelegate: PlayerDelegate?
 
-    public init() { synthDelegate.owner = self }
+    public init() {
+        synthDelegate.onFinish = { [weak self] in
+            Task { await self?.handleSynthFinished() }
+        }
+    }
 
     public var isPlaying: Bool {
         if let player, player.isPlaying { return true }
@@ -31,13 +36,16 @@ public actor SpeechPlaybackService: SpeechPlaying {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("jarvis-play-\(UUID().uuidString).\(ext)")
         try data.write(to: url)
+
         let audioPlayer = try AVAudioPlayer(contentsOf: url)
         audioPlayer.prepareToPlay()
         player = audioPlayer
+
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             self.playContinuation = cont
+            let expected = current
             let delegate = PlayerDelegate { [weak self] in
-                Task { await self?.finishPlay(generation: current, url: url) }
+                Task { await self?.finishPlay(generation: expected, url: url) }
             }
             self.retainedPlayerDelegate = delegate
             audioPlayer.delegate = delegate
@@ -54,7 +62,8 @@ public actor SpeechPlaybackService: SpeechPlaying {
         let current = generation
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             self.playContinuation = cont
-            self.synthDelegate.finishHandler = { [weak self] in
+            self.synthDelegate.expectedGeneration = current
+            self.synthDelegate.onFinish = { [weak self] in
                 Task { await self?.finishSynth(generation: current) }
             }
             let utterance = AVSpeechUtterance(string: text)
@@ -95,23 +104,43 @@ public actor SpeechPlaybackService: SpeechPlaying {
         }
     }
 
+    private func handleSynthFinished() {}
+
     private func stopInternal() {
         player?.stop()
         player = nil
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
     }
 
+    /// AVAudioPlayer callbacks are not actor-isolated; hop into the service actor from here.
     private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
-        let onFinish: () -> Void
-        init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
-        func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { onFinish() }
-        func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { onFinish() }
+        private let onFinish: @Sendable () -> Void
+
+        init(onFinish: @escaping @Sendable () -> Void) {
+            self.onFinish = onFinish
+        }
+
+        nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+            onFinish()
+        }
+
+        nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+            onFinish()
+        }
     }
 
     private final class SynthDelegate: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-        weak var owner: SpeechPlaybackService?
-        var finishHandler: (() -> Void)?
-        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finishHandler?() }
-        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finishHandler?() }
+        var expectedGeneration: UInt64 = 0
+        var onFinish: (@Sendable () -> Void)?
+
+        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+            onFinish?()
+        }
+
+        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+            onFinish?()
+        }
     }
 }

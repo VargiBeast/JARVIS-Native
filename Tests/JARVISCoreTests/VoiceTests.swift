@@ -7,6 +7,30 @@ final class VoiceTests: XCTestCase {
         let parts = FishAudioService.splitSentences("Hello there. How are you? Fine!")
         XCTAssertEqual(parts.count, 3)
         XCTAssertEqual(parts[0], "Hello there.")
+        XCTAssertEqual(parts[1], "How are you?")
+        XCTAssertEqual(parts[2], "Fine!")
+    }
+
+    func testSentenceSplitMultipleTerminators() {
+        let parts = FishAudioService.splitSentences("Wait! Really? Yes. Okay")
+        XCTAssertEqual(parts.count, 4)
+        XCTAssertEqual(parts[0], "Wait!")
+        XCTAssertEqual(parts[1], "Really?")
+        XCTAssertEqual(parts[2], "Yes.")
+        XCTAssertEqual(parts[3], "Okay")
+    }
+
+    func testSentenceSplitTrailingTextAndEmpty() {
+        XCTAssertEqual(FishAudioService.splitSentences(""), [])
+        XCTAssertEqual(FishAudioService.splitSentences("   "), [])
+        let single = FishAudioService.splitSentences("Just one sentence without terminator")
+        XCTAssertEqual(single.count, 1)
+        XCTAssertEqual(single[0], "Just one sentence without terminator")
+    }
+
+    func testSentenceSplitSingleWithTerminator() {
+        let parts = FishAudioService.splitSentences("Done.")
+        XCTAssertEqual(parts, ["Done."])
     }
 
     func testVoiceConfigurationDefaults() {
