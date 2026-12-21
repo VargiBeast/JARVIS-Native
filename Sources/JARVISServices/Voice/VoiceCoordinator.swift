@@ -28,7 +28,6 @@ public final class VoiceCoordinator: ObservableObject {
         if config.fishVoiceID.isEmpty {
             config.fishVoiceID = JARVISVoiceIDs.fishPrimary
         }
-        // Keep free-tier default; map legacy free id.
         if config.fishModel.isEmpty || config.fishModel == "s2.1-pro-free" {
             config.fishModel = FishAudioService.recommendedFreeModel
         }
@@ -177,10 +176,26 @@ public final class VoiceCoordinator: ObservableObject {
         do {
             let wav = try await microphone.stopRecording()
             let text = try await recognizer.transcribe(audioWAV: wav, configuration: configuration)
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                // Silence / no speech — return to idle without a red error pill.
+                status.phase = .idle
+                status.lastError = nil
+                status.lastTranscript = nil
+                JARVISLogger.info("STT: empty transcript (no speech)")
+                return nil
+            }
             status.metrics.transcriptionMs = elapsedMs(since: t0)
-            status.lastTranscript = text
+            status.lastTranscript = trimmed
+            status.lastError = nil
             status.phase = .processing
-            return text
+            return trimmed
+        } catch VoiceError.emptyTranscript {
+            status.phase = .idle
+            status.lastError = nil
+            status.lastTranscript = nil
+            JARVISLogger.info("STT: empty transcript (no speech)")
+            return nil
         } catch let error as VoiceError {
             status.phase = .error
             status.lastError = error.localizedDescription
@@ -261,7 +276,6 @@ public final class VoiceCoordinator: ObservableObject {
         status.phase = .idle
     }
 
-    /// Fish path: merge sentences into larger chunks, prefetch next audio while current plays.
     private func speakWithEngine(
         _ engine: TTSEngineKind,
         text: String,
@@ -284,7 +298,6 @@ public final class VoiceCoordinator: ObservableObject {
             let parts = chunks.isEmpty ? [text] : chunks
             guard !parts.isEmpty else { return }
 
-            // Prefetch pipeline: synthesize next while current plays.
             var nextIndex = 0
             var prefetch: Task<(Data, String), Error> = Task {
                 try await self.fish.synthesize(text: parts[0], configuration: config)
