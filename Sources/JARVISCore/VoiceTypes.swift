@@ -1,26 +1,106 @@
 import Foundation
 import Security
 
-private enum FishAudioCredentialStore {
-    static func apiKey() -> String? {
-        let environmentKey = ProcessInfo.processInfo.environment["FISH_API_KEY"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+public enum FishAPIKeySource: String, Sendable, Equatable {
+    case environment
+    case keychain
+    case missing
+}
 
-        if let environmentKey, !environmentKey.isEmpty {
-            return environmentKey
+/// Secure Fish Audio credential access.
+/// Service: `JARVIS-FISH-API-KEY`. Prefer account `JARVIS`; also probe common accounts.
+public enum FishAudioCredentialStore {
+    public static let service = "JARVIS-FISH-API-KEY"
+    public static let preferredAccount = "JARVIS"
+
+    /// Resolve API key without logging its value.
+    public static func apiKey() -> String? {
+        resolve().key
+    }
+
+    public static func resolve() -> (key: String?, source: FishAPIKeySource) {
+        if let environmentKey = ProcessInfo.processInfo.environment["FISH_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !environmentKey.isEmpty {
+            return (environmentKey, .environment)
         }
 
+        // Preferred account first, then common variants, then any item for this service.
+        var accounts: [String] = [preferredAccount, NSUserName(), ""]
+        let full = NSFullUserName()
+        if !full.isEmpty { accounts.append(full) }
+
+        var seen = Set<String>()
+        for account in accounts {
+            if seen.contains(account) { continue }
+            seen.insert(account)
+            if let key = readKeychain(account: account) {
+                return (key, .keychain)
+            }
+        }
+
+        if let key = readKeychainAnyAccount() {
+            return (key, .keychain)
+        }
+
+        return (nil, .missing)
+    }
+
+    /// Persist key under service `JARVIS-FISH-API-KEY` / account `JARVIS`.
+    /// Never log the key value.
+    @discardableResult
+    public static func saveAPIKey(_ key: String) throws -> Bool {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw VoiceError.notConfigured("[Fish Audio] Cannot save an empty API key.")
+        }
+        guard let data = trimmed.data(using: .utf8) else {
+            throw VoiceError.notConfigured("[Fish Audio] API key encoding failed.")
+        }
+
+        let deleteQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: preferredAccount
+        ]
+        SecItemDelete(deleteQuery as CFDictionary)
+
+        let addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: preferredAccount,
+            kSecAttrLabel as String: "J.A.R.V.I.S. Fish Audio API Key",
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+
+        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw VoiceError.notConfigured("[Fish Audio] Keychain save failed (OSStatus \(status)).")
+        }
+        return true
+    }
+
+    public static func deleteAPIKey() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "JARVIS-FISH-API-KEY",
-            kSecAttrAccount as String: NSUserName(),
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: preferredAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private static func readKeychain(account: String) -> String? {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
+        query[kSecAttrAccount as String] = account
 
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-
         guard status == errSecSuccess,
               let data = result as? Data,
               let key = String(data: data, encoding: .utf8)?
@@ -28,7 +108,26 @@ private enum FishAudioCredentialStore {
               !key.isEmpty else {
             return nil
         }
+        return key
+    }
 
+    /// Last-resort: any generic password for this service (ignore account).
+    private static func readKeychainAnyAccount() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let key = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else {
+            return nil
+        }
         return key
     }
 }
@@ -150,6 +249,10 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
     public var fishAPIKey: String? {
         FishAudioCredentialStore.apiKey()
     }
+
+    public var fishAPIKeySource: FishAPIKeySource {
+        FishAudioCredentialStore.resolve().source
+    }
 }
 
 public struct VoiceMetrics: Codable, Sendable, Equatable {
@@ -194,6 +297,7 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
     public var metrics: VoiceMetrics
     public var microphonePermissionGranted: Bool?
     public var inputLevel: Float
+    public var fishKeySource: String?
     public init(
         phase: VoicePhase = .idle,
         lastTranscript: String? = nil,
@@ -202,7 +306,8 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         usingFallback: Bool = false,
         metrics: VoiceMetrics = VoiceMetrics(),
         microphonePermissionGranted: Bool? = nil,
-        inputLevel: Float = 0
+        inputLevel: Float = 0,
+        fishKeySource: String? = nil
     ) {
         self.phase = phase
         self.lastTranscript = lastTranscript
@@ -212,6 +317,7 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         self.metrics = metrics
         self.microphonePermissionGranted = microphonePermissionGranted
         self.inputLevel = inputLevel
+        self.fishKeySource = fishKeySource
     }
 }
 
@@ -242,9 +348,9 @@ public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
         case .emptyTranscript:
             return "[STT] No speech detected. Hold the mic and speak clearly."
         case .fishAudioUnauthorized:
-            return "[Fish Audio] API key missing or invalid. Save it in macOS Keychain or set FISH_API_KEY."
+            return "[Fish Audio] API key missing or invalid. Save it in Settings (Keychain service JARVIS-FISH-API-KEY) or set FISH_API_KEY."
         case .fishAudioRateLimited:
-            return "[Fish Audio] Rate limited. Falling back if configured."
+            return "[Fish Audio] Rate limited."
         case .fishAudioFailed(let message):
             return "[Fish Audio] \(message)"
         case .kokoroUnavailable(let message):
