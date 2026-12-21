@@ -1,8 +1,8 @@
+import AppKit
 import Foundation
 import JARVISCore
 
 /// OBSERVE → UNDERSTAND → IMAGINE → PLAN → ACT → VERIFY → ADAPT
-/// Serializes computer actions; never claims success without verification.
 public actor AutonomyOrchestrator {
     private let perception: any Perceiving
     private let executor: any ComputerActing
@@ -68,7 +68,6 @@ public actor AutonomyOrchestrator {
         }
     }
 
-    /// Natural-language goal entry used by chat and Computer diagnostics.
     @discardableResult
     public func start(
         goal: String,
@@ -81,7 +80,6 @@ public actor AutonomyOrchestrator {
         var progress = AutonomyTaskProgress(goal: goal, phase: .observing, statusMessage: "Observing…")
         tasks[progress.id] = progress
 
-        // Perception is best-effort for simple app launches (AX may be denied).
         let perceptionStart = ContinuousClock.now
         if let snap = try? await perception.captureSnapshot(maxElements: 80) {
             progress.perception = snap
@@ -93,7 +91,7 @@ public actor AutonomyOrchestrator {
         } else {
             progress.metrics.perceptionMs = elapsedMs(since: perceptionStart)
             progress.phase = .understanding
-            progress.statusMessage = "Perception limited (Accessibility may be off) — continuing with app resolution"
+            progress.statusMessage = "Perception limited — continuing with app resolution"
             tasks[progress.id] = progress
         }
 
@@ -112,14 +110,8 @@ public actor AutonomyOrchestrator {
         let plan = await planning.decompose(goalSpec)
         progress.metrics.planningMs = elapsedMs(since: planStart)
 
-        var actions = mapPlanToActions(
-            plan: plan,
-            perception: progress.perception,
-            goal: goal,
-            intent: intent
-        )
+        var actions = mapPlanToActions(plan: plan, perception: progress.perception, goal: goal, intent: intent)
         actions = actions.map { SafetyPolicy.classifyAction($0) }
-        // Low-risk app opens should not require approval.
         if intent.isLowRisk {
             for i in actions.indices where actions[i].kind == .activateApp {
                 actions[i].requiresApproval = false
@@ -139,7 +131,7 @@ public actor AutonomyOrchestrator {
 
         if !allowExecution {
             progress.phase = .completed
-            progress.statusMessage = "Plan ready (\(actions.count) steps). Computer control execution is disabled — enable it in Settings or say a low-risk open with control enabled."
+            progress.statusMessage = "Plan ready (\(actions.count) steps). Execution not enabled."
             progress.metrics.totalMs = elapsedMs(since: t0)
             progress.updatedAt = .now
             tasks[progress.id] = progress
@@ -166,15 +158,13 @@ public actor AutonomyOrchestrator {
             case "AXTextField", "AXTextArea": type = .textField
             default: type = .uiElement
             }
-            entities.append(
-                WorldEntity(
-                    type: type,
-                    name: el.title ?? el.value ?? el.role,
-                    properties: [WorldProperty(key: "role", value: el.role, provenance: .observed)],
-                    provenance: .observed,
-                    confidence: 0.7
-                )
-            )
+            entities.append(WorldEntity(
+                type: type,
+                name: el.title ?? el.value ?? el.role,
+                properties: [WorldProperty(key: "role", value: el.role, provenance: .observed)],
+                provenance: .observed,
+                confidence: 0.7
+            ))
         }
         let observation = ObservationRecord(
             stepID: UUID(),
@@ -220,14 +210,13 @@ public actor AutonomyOrchestrator {
                 return
             }
 
-            progress.statusMessage = "\(action.description)"
+            progress.statusMessage = action.description
             tasks[taskID] = progress
 
             do {
-                // Resolve app launches through AppLaunchResolver when possible.
                 if action.kind == .activateApp {
                     let bid = AppLaunchResolver.bundleIdentifier(
-                        name: action.elementLabel ?? action.description,
+                        name: action.elementLabel,
                         bundleHint: action.appBundleID
                     )
                     if let bid {
@@ -253,7 +242,6 @@ public actor AutonomyOrchestrator {
                     action.status = .succeeded
                     progress.metrics.actionsVerified += 1
                 } else if action.kind == .activateApp, let bid = action.appBundleID {
-                    // Verify app is running / frontmost
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
                     if !running.isEmpty {
@@ -269,11 +257,8 @@ public actor AutonomyOrchestrator {
                     let changed = newSnap.contentFingerprint != progress.perception?.contentFingerprint
                     action.verified = changed
                     action.status = changed ? .succeeded : .unverified
-                    if !changed {
-                        action.errorMessage = "No UI change detected after action"
-                    } else {
-                        progress.metrics.actionsVerified += 1
-                    }
+                    if !changed { action.errorMessage = "No UI change detected after action" }
+                    else { progress.metrics.actionsVerified += 1 }
                     progress.perception = newSnap
                 } else {
                     action.verified = action.status != .failed
@@ -298,9 +283,7 @@ public actor AutonomyOrchestrator {
         let verified = progress.actions.filter { $0.status == .succeeded }.count
         let failed = progress.actions.contains { $0.status == .failed }
         progress.phase = failed ? .failed : .completed
-        progress.statusMessage = failed
-            ? "Task failed"
-            : "Done — \(verified) step(s) verified"
+        progress.statusMessage = failed ? "Task failed" : "Done — \(verified) step(s) verified"
         progress.metrics.totalMs = elapsedMs(since: t0)
         progress.updatedAt = .now
         tasks[taskID] = progress
@@ -314,12 +297,8 @@ public actor AutonomyOrchestrator {
     ) -> [ComputerAction] {
         var actions: [ComputerAction] = []
 
-        // Primary path: open / launch application
         if let appName = intent.suggestedAppName {
-            let bundle = AppLaunchResolver.bundleIdentifier(
-                name: appName,
-                bundleHint: intent.suggestedBundleID
-            )
+            let bundle = AppLaunchResolver.bundleIdentifier(name: appName, bundleHint: intent.suggestedBundleID)
             actions.append(
                 ComputerAction(
                     kind: .activateApp,
@@ -359,32 +338,6 @@ public actor AutonomyOrchestrator {
             )
         }
 
-        if lower.contains("type ") || lower.contains("search ") {
-            let typed: String
-            if let r = lower.range(of: "type ") {
-                typed = String(goal[r.upperBound...]).trimmingCharacters(in: .whitespaces)
-            } else if let r = lower.range(of: "search ") {
-                typed = String(goal[r.upperBound...]).trimmingCharacters(in: .whitespaces)
-            } else {
-                typed = goal
-            }
-            if let field = perception?.elements.first(where: { $0.role.contains("Text") && $0.isEnabled }),
-               let frame = field.frame {
-                actions.append(
-                    ComputerAction(kind: .click, description: "Focus text field", point: frame.center, expectedOutcome: "Field focused")
-                )
-            }
-            actions.append(
-                ComputerAction(
-                    kind: .typeText,
-                    description: "Type text",
-                    text: typed,
-                    expectedOutcome: "Text entered",
-                    requiresApproval: SafetyPolicy.requiresApproval(for: typed)
-                )
-            )
-        }
-
         actions.append(ComputerAction(kind: .verify, description: "Verify outcome", expectedOutcome: "UI reflects result"))
         return actions
     }
@@ -394,7 +347,3 @@ public actor AutonomyOrchestrator {
         return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
     }
 }
-
-#if canImport(AppKit)
-import AppKit
-#endif
