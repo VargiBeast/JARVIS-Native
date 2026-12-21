@@ -109,7 +109,6 @@ struct PushToTalkButton: View {
             .onReceive(NotificationCenter.default.publisher(for: .jarvisVoiceTranscriptReady)) { note in
                 if let text = note.userInfo?["transcript"] as? String, !text.isEmpty {
                     intelligence.sendMessage(text)
-                    appState.selectedDestination = .conversations
                 }
             }
             .help(voice.status.lastError ?? "Hold to talk · releases on silence")
@@ -146,6 +145,5 @@ struct PushToTalkButton: View {
         }
         guard let transcript = await voice.endListeningAndTranscribe() else { return }
         intelligence.sendMessage(transcript)
-        appState.selectedDestination = .conversations
     }
 }

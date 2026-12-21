@@ -69,6 +69,9 @@ public actor FishAudioService: TextToSpeechSynthesizing {
         switch http.statusCode {
         case 200...299:
             guard !data.isEmpty else { throw VoiceError.fishAudioFailed("Empty audio body") }
+            if let type = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(), type.contains("json") || type.contains("text/") {
+                throw VoiceError.fishAudioFailed("Server returned text instead of audio")
+            }
             return (data, "audio/mpeg")
         case 401, 403:
             throw VoiceError.fishAudioUnauthorized

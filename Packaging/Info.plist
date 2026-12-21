@@ -13,5 +13,7 @@
     <key>NSCameraUsageDescription</key><string>Show a live preview and capture stills for questions or drawings when you start Camera Mode.</string>
     <key>NSMicrophoneUsageDescription</key><string>Record speech when you press the microphone to send a voice request.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe voice requests using on-device Apple Speech when selected or used as a fallback.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Display your upcoming calendar events in JARVIS panels.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Read recent messages from Apple Mail when you ask JARVIS to show your inbox.</string>
 </dict>
 </plist>
