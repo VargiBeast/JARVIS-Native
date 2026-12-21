@@ -13,34 +13,29 @@ struct InputBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Menu {
-                Picker("Performance", selection: $intelligence.performanceProfile) {
-                    ForEach(PerformanceProfile.allCases) { profile in
-                        Text(profile.displayName).tag(profile)
-                    }
-                }
+        HStack(spacing: 14) {
+            Button {
+                isFocused = true
             } label: {
-                Image(systemName: "slider.horizontal.3")
+                Image(systemName: "mic.fill")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(JARVISTheme.Colors.cyanBright)
-                    .frame(width: 40, height: 44)
+                    .frame(width: 42, height: 46)
             }
-            .menuStyle(.borderlessButton)
-            .disabled(intelligence.isGenerating)
-            .help("Performance profile: \(intelligence.performanceProfile.displayName)")
+            .buttonStyle(.plain)
+            .help("Voice input (coming soon)")
 
             ZStack(alignment: .leading) {
                 if draft.isEmpty {
                     Text("Ask J.A.R.V.I.S. anything…")
-                        .font(.system(size: 14.5, weight: .regular))
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(Color(red: 0.78, green: 0.86, blue: 0.96).opacity(0.62))
                         .allowsHitTesting(false)
                 }
 
                 TextField("", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14.5, weight: .regular))
+                    .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
                     .lineLimit(1...4)
                     .focused($isFocused)
@@ -56,7 +51,7 @@ struct InputBar: View {
                     Image(systemName: "stop.fill")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(JARVISTheme.Colors.statusError)
-                        .frame(width: 40, height: 44)
+                        .frame(width: 42, height: 46)
                 }
                 .buttonStyle(.plain)
                 .help("Stop generation")
@@ -66,41 +61,41 @@ struct InputBar: View {
                 Image(systemName: "paperplane.fill")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(canSend ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.textTertiary)
-                    .frame(width: 40, height: 44)
+                    .frame(width: 42, height: 46)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
             .help("Send message")
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 62)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 68)
         .onAppear {
             isFocused = true
         }
         .jarvisGlass(
             cornerRadius: JARVISTheme.Radius.pill,
-            tint: JARVISTheme.Colors.cyan.opacity(0.45),
-            glowIntensity: 1.15
+            tint: JARVISTheme.Colors.cyan.opacity(0.48),
+            glowIntensity: 1.2
         )
         .overlay(
             Capsule()
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            JARVISTheme.Colors.cyanBright.opacity(0.75),
-                            JARVISTheme.Colors.blue.opacity(0.35),
-                            JARVISTheme.Colors.cyan.opacity(0.55),
-                            JARVISTheme.Colors.blue.opacity(0.35),
-                            JARVISTheme.Colors.cyanBright.opacity(0.65)
+                            JARVISTheme.Colors.cyanBright.opacity(0.80),
+                            JARVISTheme.Colors.blue.opacity(0.40),
+                            JARVISTheme.Colors.cyan.opacity(0.60),
+                            JARVISTheme.Colors.blue.opacity(0.40),
+                            JARVISTheme.Colors.cyanBright.opacity(0.72)
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
-                    lineWidth: 1.15
+                    lineWidth: 1.2
                 )
                 .allowsHitTesting(false)
         )
-        .shadow(color: JARVISTheme.Colors.cyan.opacity(0.18), radius: 22, x: 0, y: 4)
+        .shadow(color: JARVISTheme.Colors.cyan.opacity(0.22), radius: 24, x: 0, y: 5)
     }
 
     private func send() {

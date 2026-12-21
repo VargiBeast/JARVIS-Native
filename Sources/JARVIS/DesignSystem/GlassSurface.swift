@@ -39,20 +39,20 @@ struct GlassEffectModifier: ViewModifier {
                     in: .rect(cornerRadius: cornerRadius)
                 )
                 .overlay(specularRim(shape: shape))
-                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.16 * glowIntensity), radius: 14, x: 0, y: 4)
-                .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 8)
+                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.22 * glowIntensity), radius: 16, x: 0, y: 5)
+                .shadow(color: Color.black.opacity(0.48), radius: 20, x: 0, y: 10)
         } else {
             content
                 .background(fallbackBackground(shape: shape))
                 .overlay(specularRim(shape: shape))
-                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.14 * glowIntensity), radius: 14, x: 0, y: 4)
-                .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 8)
+                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.20 * glowIntensity), radius: 16, x: 0, y: 5)
+                .shadow(color: Color.black.opacity(0.48), radius: 20, x: 0, y: 10)
         }
     }
 
     @available(macOS 26.0, *)
     private var glassConfiguration: Glass {
-        let baseTint = (tint ?? Color(red: 0.05, green: 0.18, blue: 0.44)).opacity(0.28)
+        let baseTint = (tint ?? Color(red: 0.06, green: 0.22, blue: 0.52)).opacity(0.36)
         var g = Glass.regular.tint(baseTint)
         if interactive {
             g = g.interactive()
@@ -61,31 +61,45 @@ struct GlassEffectModifier: ViewModifier {
     }
 
     private func fallbackBackground(shape: RoundedRectangle) -> some View {
-        shape
-            .fill(.ultraThinMaterial.opacity(0.48))
-            .background(
-                shape.fill(
+        ZStack {
+            shape
+                .fill(.ultraThinMaterial.opacity(0.55))
+            shape
+                .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.04, green: 0.11, blue: 0.26).opacity(0.66),
-                            Color(red: 0.018, green: 0.048, blue: 0.12).opacity(0.76)
+                            Color.white.opacity(0.09 * glowIntensity),
+                            Color(red: 0.05, green: 0.14, blue: 0.32).opacity(0.72),
+                            Color(red: 0.02, green: 0.06, blue: 0.16).opacity(0.82)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
-            )
+            shape
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.10 * glowIntensity),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: UnitPoint(x: 0.5, y: 0.45)
+                    )
+                )
+                .blendMode(.plusLighter)
+                .allowsHitTesting(false)
+        }
     }
 
     private func specularRim(shape: RoundedRectangle) -> some View {
         let accent = tint ?? JARVISTheme.Colors.cyan
         return ZStack {
-            // Subtle top inner sheen
             shape
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.08 * glowIntensity),
+                            Color.white.opacity(0.12 * glowIntensity),
                             Color.clear,
                             Color.clear
                         ],
@@ -95,27 +109,25 @@ struct GlassEffectModifier: ViewModifier {
                 )
                 .allowsHitTesting(false)
 
-            // Crisp specular glass rim border
             shape
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            accent.opacity(0.50 * glowIntensity),
-                            Color(red: 0.52, green: 0.80, blue: 1.0).opacity(0.24 * glowIntensity),
-                            Color.white.opacity(0.09),
-                            accent.opacity(0.28 * glowIntensity)
+                            accent.opacity(0.72 * glowIntensity),
+                            Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.38 * glowIntensity),
+                            Color.white.opacity(0.14),
+                            accent.opacity(0.42 * glowIntensity)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1.0
+                    lineWidth: 1.15
                 )
                 .allowsHitTesting(false)
         }
     }
 }
 
-/// Convenience for applying Liquid Glass to any view.
 extension View {
     func jarvisGlass(
         cornerRadius: CGFloat = JARVISTheme.Radius.lg,
