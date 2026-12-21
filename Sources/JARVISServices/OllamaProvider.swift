@@ -28,7 +28,7 @@ public enum OllamaProviderError: LocalizedError, Equatable, Sendable {
 }
 
 public struct OllamaProvider: ModelProvider {
-    private let session: URLSession
+    let session: URLSession
 
     public init(session: URLSession = .shared) {
         self.session = session
@@ -42,7 +42,7 @@ public struct OllamaProvider: ModelProvider {
             request.timeoutInterval = 5
             request.cachePolicy = .reloadIgnoringLocalCacheData
 
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, delegate: NoRedirect())
             guard let response = response as? HTTPURLResponse else {
                 throw OllamaProviderError.invalidResponse
             }
@@ -92,7 +92,7 @@ public struct OllamaProvider: ModelProvider {
                 options: ModelGenerationOptions(temperature: 0, numPredict: 1, numContext: 512, numBatch: 256)
             )
             request.httpBody = try JSONEncoder().encode(body)
-            _ = try await session.data(for: request)
+            _ = try await session.data(for: request, delegate: NoRedirect())
         } catch {
             // Warm-up is best-effort; interactive path still works cold.
         }
@@ -107,7 +107,7 @@ public struct OllamaProvider: ModelProvider {
                 let session = self.session
                 let task = Task {
                     do {
-                        let (bytes, response) = try await session.bytes(for: urlRequest)
+                        let (bytes, response) = try await session.bytes(for: urlRequest, delegate: NoRedirect())
                         guard let response = response as? HTTPURLResponse else {
                             throw OllamaProviderError.invalidResponse
                         }

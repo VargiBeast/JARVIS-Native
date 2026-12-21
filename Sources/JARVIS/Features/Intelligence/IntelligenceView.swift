@@ -39,7 +39,13 @@ struct IntelligenceView: View {
                     }
                 }
 
-                Text("Profiles set Ollama generation options. The selected model is never changed automatically.")
+                Picker("Short requests", selection: $intelligence.fastModel) {
+                    Text("Use primary model").tag("")
+                    ForEach(intelligence.providerAvailability.installedModels.filter { !$0.lowercased().contains("cloud") }, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+                Text("Turbo and Fast can route short prompts to a second installed chat model. Complex requests use the primary model.")
                     .font(.system(size: 11))
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
             }

@@ -16,6 +16,8 @@ struct ComputerView: View {
             operation()
         }
     }
+    @State private var suggestion: String?
+    @State private var proposing = false
     @State private var goalDraft = ""
     @State private var allowExecution = false
 
@@ -35,6 +37,25 @@ struct ComputerView: View {
                             .textFieldStyle(.roundedBorder)
                             .lineLimit(2...4)
 
+                        HStack {
+                            Button("Suggest with local model") {
+                                let original = goalDraft
+                                proposing = true
+                                Task {
+                                    defer { proposing = false }
+                                    do {
+                                        let draft = try await core.proposeAction(original)
+                                        guard original == goalDraft else { return }
+                                        goalDraft = draft
+                                        allowExecution = false
+                                        suggestion = "Review the proposed command above. Preview is selected."
+                                    } catch { suggestion = error.localizedDescription }
+                                }
+                            }
+                            .disabled(goalDraft.isEmpty || proposing || waiting || core.isGenerating)
+                            if proposing { ProgressView().controlSize(.small) }
+                            if let suggestion { Text(suggestion).font(.caption) }
+                        }
                         Toggle("Enable computer control for chat and voice", isOn: Binding(
                             get: { core.computerControlEnabledPreference },
                             set: { core.setComputerControlEnabled($0) }

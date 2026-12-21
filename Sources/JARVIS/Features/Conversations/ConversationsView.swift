@@ -162,6 +162,11 @@ struct ConversationsView: View {
                     .fill(JARVISTheme.Colors.borderSubtle)
                     .frame(height: 1)
 
+                if let model = intelligence.lastRoutedModel {
+                    Text(([model] + intelligence.recalledTitles).joined(separator: "  ·  "))
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .lineLimit(2).help("Latest chat model and recalled notes")
+                }
                 let messages = activeMessages
                 ScrollViewReader { proxy in
                     ScrollView {

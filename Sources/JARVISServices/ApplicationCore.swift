@@ -40,7 +40,26 @@ public final class ApplicationCore: ObservableObject {
     private let worldModel: InMemoryWorldModel
     private let liveViewService: LiveViewService
     private let intelligencePipeline: IntelligencePipeline
-    private let modelManager: ModelManager
+    @Published public var fastModel = ""
+    @Published public private(set) var approvedNotes: Set<UUID> = []
+    @Published public private(set) var recalledTitles: [String] = []
+    @Published public private(set) var lastRoutedModel: String?
+
+    public func setRecall(_ id: UUID, enabled: Bool) {
+        if enabled, memories.contains(where: { $0.id == id && $0.tier == .longTerm }) {
+            approvedNotes.insert(id)
+        } else {
+            approvedNotes.remove(id)
+            recalledTitles = []
+        }
+    }
+
+    public func proposeAction(_ goal: String) async throws -> String {
+        guard let ollama = provider as? OllamaProvider else {
+            throw ComputerControlError.unsupported("Local Ollama required")
+        }
+        return try await ollama.propose(goal: goal, configuration: configuration)
+    }
     private var generationCount: UInt64 = 0
     private var availabilityGeneration: UInt64 = 0
     private var activeCancellationID: CancellationID?
@@ -99,7 +118,6 @@ public final class ApplicationCore: ObservableObject {
         }
         self.liveViewService = LiveViewService(capturer: resolvedCapturer, worldModel: sharedWorld)
         self.intelligencePipeline = IntelligencePipeline(worldModel: sharedWorld)
-        self.modelManager = ModelManager(provider: provider, host: configuration.host)
     }
 
     public var activeConversation: Conversation? {
@@ -140,6 +158,7 @@ public final class ApplicationCore: ObservableObject {
 
     public func updateMemory(_ memory: MemoryItem) async {
         do {
+            setRecall(memory.id, enabled: false)
             var updated = memory; updated.updatedAt = .now
             try await memoryEngine.saveMemory(updated)
             memories = try await memoryEngine.loadMemories(tier: nil)
@@ -149,6 +168,8 @@ public final class ApplicationCore: ObservableObject {
 
     public func deleteMemory(id: UUID) async {
         do {
+            setRecall(id, enabled: false)
+            searchRevision += 1
             try await memoryEngine.deleteMemory(id: id)
             memories = try await memoryEngine.loadMemories(tier: nil)
             memorySearchResults.removeAll { $0.id == id }
@@ -268,6 +289,10 @@ public final class ApplicationCore: ObservableObject {
         let updated = ModelConfiguration(host: host, model: model.trimmingCharacters(in: .whitespacesAndNewlines))
         do {
             _ = try updated.validatedBaseURL()
+            guard updated.isLocalEndpoint else {
+                throw EngineError.operationFailed(engine: "Ollama", reason: "Use a loopback address and local model tag.")
+            }
+            fastModel = ""
             cancelActiveGeneration(incrementGeneration: true)
             if assistantState == .thinking { transitionAssistantState(to: .idle) }
             configuration = updated
@@ -310,6 +335,8 @@ public final class ApplicationCore: ObservableObject {
         }
         if approvalID == nil { discardPendingApproval() }
         cancelActiveGeneration(incrementGeneration: true, keepThinking: true)
+        recalledTitles = []
+        lastRoutedModel = nil
         let userMessage = ConversationMessage(role: .user, content: text)
         let assistantMessage = ConversationMessage(role: .assistant, content: "", status: .streaming)
         conversations[conversationIndex].messages.append(userMessage)
@@ -354,17 +381,27 @@ public final class ApplicationCore: ObservableObject {
             return
         }
 
-        if modelAvailability == .missing {
-            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id, error: OllamaProviderError.modelMissing(configuration.model))
+        let route = ChatContext.route(query: text, primary: configuration, fast: fastModel,
+            installed: providerAvailability.installedModels, profile: performanceProfile)
+        guard route.isLocalEndpoint else {
+            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id,
+                error: EngineError.unavailable(engine: "Local Ollama"))
             return
         }
-
-        let history = conversations[conversationIndex].messages
-            .filter { $0.id != assistantMessage.id && $0.status == .complete }
-            .map { ModelRequestMessage(role: $0.role, content: $0.content) }
-        let request = ModelRequest(configuration: configuration, messages: history, options: performanceProfile.options, keepAlive: "24h", think: false)
+        if providerAvailability.availability(of: route.model) == .missing {
+            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id,
+                             error: OllamaProviderError.modelMissing(route.model))
+            return
+        }
+        let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2)),
+            query: text, approved: memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
+        recalledTitles = context.sources.map(\.title)
+        lastRoutedModel = route.model
+        let request = ModelRequest(configuration: route, messages: context.messages,
+                                   options: performanceProfile.options, keepAlive: "24h", think: false)
         let provider = self.provider
         generationTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let stream = await provider.streamChat(request)
             await self?.consume(stream, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
         }
@@ -489,9 +526,7 @@ public final class ApplicationCore: ObservableObject {
     public func startLiveView(target: LiveViewTarget) async {
         liveViewError = nil
         do {
-            await modelManager.refresh()
-            let vision = await modelManager.currentStatus().activeVisionModel
-            await liveViewService.setVisionModel(vision)
+            await liveViewService.setVisionModel("Apple Vision")
             try await liveViewService.start(target: target)
             await refreshLiveViewStatus()
         } catch {
