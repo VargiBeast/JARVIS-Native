@@ -1,32 +1,18 @@
-import JARVISCore
+import Foundation
 import os
 
-public enum JARVISLogCategory: String, Sendable {
-    case application
-    case systemMetrics
-    case generation
-}
+public enum JARVISLogger {
+    private static let logger = Logger(subsystem: "com.jarvis.native", category: "voice")
 
-public struct JARVISLogger: Sendable {
-    private let logger: Logger
-
-    public init(category: JARVISLogCategory) {
-        logger = Logger(subsystem: JARVISIdentity.bundleIdentifier, category: category.rawValue)
+    public static func info(_ message: String) {
+        logger.info("\(message, privacy: .public)")
     }
 
-    public func debug(_ message: String) {
-        logger.debug("\(message, privacy: .private)")
+    public static func error(_ message: String) {
+        logger.error("\(message, privacy: .public)")
     }
 
-    public func info(_ message: String) {
-        logger.info("\(message, privacy: .private)")
-    }
-
-    public func warning(_ message: String) {
-        logger.warning("\(message, privacy: .private)")
-    }
-
-    public func error(_ message: String) {
-        logger.error("\(message, privacy: .private)")
+    public static func debug(_ message: String) {
+        logger.debug("\(message, privacy: .public)")
     }
 }

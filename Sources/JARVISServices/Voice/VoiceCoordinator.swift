@@ -35,6 +35,12 @@ public final class VoiceCoordinator: ObservableObject {
         self.fish = fish
         self.kokoro = kokoro
         self.playback = playback
+        refreshCredentialStatus()
+    }
+
+    public func refreshCredentialStatus() {
+        let source = configuration.fishAPIKeySource
+        status.fishKeySource = source.rawValue
     }
 
     public func refreshMicrophonePermission() async {
@@ -105,6 +111,8 @@ public final class VoiceCoordinator: ObservableObject {
         if status.phase == .processing { status.phase = .idle }
     }
 
+    // MARK: - VAD
+
     private func startVADMonitor() {
         vadTask?.cancel()
         let threshold = configuration.speechRMSThreshold
@@ -149,13 +157,9 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
-    private func isStillListening() -> Bool {
-        status.phase == .listening
-    }
+    private func isStillListening() -> Bool { status.phase == .listening }
 
-    private func publishLevel(_ level: Float) {
-        status.inputLevel = level
-    }
+    private func publishLevel(_ level: Float) { status.inputLevel = level }
 
     private func endListeningAndTranscribeFromVAD() async -> String? {
         vadTask?.cancel()
@@ -196,17 +200,31 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
+    // MARK: - TTS routing
+
+    /// Primary engine only, then *configured* fallbackTTS.
+    /// Does **not** silently cascade to system voice unless fallbackTTS == .system.
     private func runSpeak(_ text: String) async {
         status.phase = .speaking
         status.usingFallback = false
         status.lastError = nil
         status.activeEngine = nil
+        refreshCredentialStatus()
+
         let t0 = ContinuousClock.now
         var firstAudioLogged = false
-
         let primary = configuration.primaryTTS
-        if primary == .fishAudio && !configuration.hasFishAPIKey {
-            status.lastError = "[Fish Audio] FISH_API_KEY not set — using fallback TTS."
+        let fallback = configuration.fallbackTTS
+
+        // Preflight Fish key so the failure reason is explicit before any network call.
+        if primary == .fishAudio {
+            let source = configuration.fishAPIKeySource
+            status.fishKeySource = source.rawValue
+            if source == .missing {
+                JARVISLogger.info("TTS: Fish primary selected but API key missing (env + Keychain)")
+            } else {
+                JARVISLogger.info("TTS: Fish API key available via \(source.rawValue)")
+            }
         }
 
         do {
@@ -216,12 +234,15 @@ public final class VoiceCoordinator: ObservableObject {
             status.activeEngine = primary.displayName
             status.metrics.usedFallback = false
             status.usingFallback = false
+            JARVISLogger.info("TTS engine used: \(primary.displayName) (primary)")
         } catch is CancellationError {
             status.phase = .idle
             return
         } catch {
             let primaryError = error.localizedDescription
-            let fallback = configuration.fallbackTTS
+            JARVISLogger.error("TTS primary \(primary.displayName) failed: \(primaryError)")
+
+            // Only the *configured* fallback — never an implicit third-tier system voice.
             if fallback != primary {
                 do {
                     status.usingFallback = true
@@ -230,32 +251,24 @@ public final class VoiceCoordinator: ObservableObject {
                     status.activeEngine = fallback.displayName
                     status.metrics.usedFallback = true
                     status.lastError = "\(primaryError) → fell back to \(fallback.displayName)"
-                } catch {
-                    do {
-                        try await playback.playSystemSpeech(text)
-                        status.metrics.engineUsed = TTSEngineKind.system.displayName
-                        status.activeEngine = TTSEngineKind.system.displayName
-                        status.metrics.usedFallback = true
-                        status.usingFallback = true
-                        status.lastError = "\(primaryError) → system voice"
-                    } catch {
-                        status.phase = .error
-                        status.lastError = error.localizedDescription
-                        return
-                    }
-                }
-            } else {
-                do {
-                    try await playback.playSystemSpeech(text)
-                    status.metrics.engineUsed = TTSEngineKind.system.displayName
-                    status.activeEngine = TTSEngineKind.system.displayName
-                    status.metrics.usedFallback = true
-                    status.usingFallback = true
+                    JARVISLogger.info("TTS engine used: \(fallback.displayName) (configured fallback)")
+                } catch is CancellationError {
+                    status.phase = .idle
+                    return
                 } catch {
                     status.phase = .error
-                    status.lastError = error.localizedDescription
+                    status.lastError = "\(primaryError) | Fallback \(fallback.displayName) failed: \(error.localizedDescription)"
+                    status.activeEngine = nil
+                    status.metrics.engineUsed = nil
+                    JARVISLogger.error("TTS fallback failed: \(error.localizedDescription)")
                     return
                 }
+            } else {
+                status.phase = .error
+                status.lastError = primaryError
+                status.activeEngine = nil
+                status.metrics.engineUsed = nil
+                return
             }
         }
 
