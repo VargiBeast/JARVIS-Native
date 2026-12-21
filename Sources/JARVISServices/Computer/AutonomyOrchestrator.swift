@@ -33,116 +33,6 @@ public actor AutonomyOrchestrator {
         Array(tasks.values).sorted { $0.createdAt > $1.createdAt }
     }
 
-    public func requestEmergencyStop() {
-        emergencyStop = true
-        for (id, var progress) in tasks where progress.phase == .executing || progress.phase == .verifying {
-            progress.phase = .cancelled
-            progress.statusMessage = "Emergency stop"
-            progress.updatedAt = .now
-            tasks[id] = progress
-        }
-    }
-
-    public func clearEmergencyStop() { emergencyStop = false }
-
-    public func approve(taskID: UUID, actionIDs: [UUID]? = nil) async {
-        guard var task = tasks[taskID] else { return }
-        if let actionIDs {
-            task.approvedActionIDs.formUnion(actionIDs)
-        } else {
-            task.approvedActionIDs.formUnion(task.actions.filter(\.requiresApproval).map(\.id))
-        }
-        task.needsApproval = false
-        task.statusMessage = "Approval granted — continuing"
-        task.updatedAt = .now
-        tasks[taskID] = task
-        await continueExecution(taskID: taskID)
-    }
-
-    public func cancel(taskID: UUID) {
-        if var task = tasks[taskID] {
-            task.phase = .cancelled
-            task.statusMessage = "Cancelled"
-            task.updatedAt = .now
-            tasks[taskID] = task
-        }
-    }
-
-    @discardableResult
-    public func start(
-        goal: String,
-        allowExecution: Bool = false,
-        classified: ClassifiedIntent? = nil
-    ) async -> AutonomyTaskProgress {
-        emergencyStop = false
-        let intent = classified ?? IntentClassifier.classify(goal)
-        let t0 = ContinuousClock.now
-        var progress = AutonomyTaskProgress(goal: goal, phase: .observing, statusMessage: "Observing…")
-        tasks[progress.id] = progress
-
-        let perceptionStart = ContinuousClock.now
-        if let snap = try? await perception.captureSnapshot(maxElements: 80) {
-            progress.perception = snap
-            progress.metrics.perceptionMs = elapsedMs(since: perceptionStart)
-            progress.phase = .understanding
-            progress.statusMessage = "Frontmost: \(snap.frontmostAppName ?? "?") — \(snap.elements.count) UI elements"
-            tasks[progress.id] = progress
-            await integratePerception(snap)
-        } else {
-            progress.metrics.perceptionMs = elapsedMs(since: perceptionStart)
-            progress.phase = .understanding
-            progress.statusMessage = "Perception limited — continuing with app resolution"
-            tasks[progress.id] = progress
-        }
-
-        progress.phase = .imagining
-        progress.statusMessage = "Considering approaches…"
-        tasks[progress.id] = progress
-        let snapshot = await worldModel.snapshot()
-        let simulation = await imagination.simulate(action: goal, baseSnapshot: snapshot)
-        progress.simulationLikelihood = simulation.successLikelihood
-
-        let planStart = ContinuousClock.now
-        progress.phase = .planning
-        progress.statusMessage = "Planning…"
-        tasks[progress.id] = progress
-        let goalSpec = await planning.understandGoal(goal)
-        let plan = await planning.decompose(goalSpec)
-        progress.metrics.planningMs = elapsedMs(since: planStart)
-
-        var actions = mapPlanToActions(plan: plan, perception: progress.perception, goal: goal, intent: intent)
-        actions = actions.map { SafetyPolicy.classifyAction($0) }
-        if intent.isLowRisk {
-            for i in actions.indices where actions[i].kind == .activateApp {
-                actions[i].requiresApproval = false
-            }
-        }
-        progress.actions = actions
-        progress.plan = plan
-
-        if actions.contains(where: { $0.requiresApproval }) {
-            progress.phase = .awaitingApproval
-            progress.needsApproval = true
-            progress.statusMessage = "Approval required before consequential actions."
-            progress.updatedAt = .now
-            tasks[progress.id] = progress
-            return progress
-        }
-
-        if !allowExecution {
-            progress.phase = .completed
-            progress.statusMessage = "Plan ready (\(actions.count) steps). Execution not enabled."
-            progress.metrics.totalMs = elapsedMs(since: t0)
-            progress.updatedAt = .now
-            tasks[progress.id] = progress
-            return progress
-        }
-
-        tasks[progress.id] = progress
-        await continueExecution(taskID: progress.id)
-        return tasks[progress.id] ?? progress
-    }
-
     private func integratePerception(_ snap: PerceptionSnapshot) async {
         var entities: [WorldEntity] = []
         if let name = snap.frontmostAppName {
@@ -158,192 +48,230 @@ public actor AutonomyOrchestrator {
             case "AXTextField", "AXTextArea": type = .textField
             default: type = .uiElement
             }
+            var properties = [WorldProperty(key: "role", value: el.role, provenance: .observed)]
+            if let rect = el.frame {
+                properties.append(WorldProperty(key: "bounds", value: "\(rect.x),\(rect.y),\(rect.width),\(rect.height)", provenance: .observed))
+            }
             entities.append(WorldEntity(
                 type: type,
-                name: el.title ?? el.value ?? el.role,
-                properties: [WorldProperty(key: "role", value: el.role, provenance: .observed)],
+                name: el.title ?? el.role,
+                properties: properties,
                 provenance: .observed,
                 confidence: 0.7
             ))
         }
-        let observation = ObservationRecord(
-            stepID: UUID(),
-            notes: snap.notes + ["fp=\(snap.contentFingerprint)"],
-            observedEntityIDs: entities.map(\.id),
-            snapshot: WorldSnapshot(
-                environments: [WorldEnvironment(kind: .macDesktop, name: "macOS Desktop")],
-                entities: entities,
-                label: "perception"
-            )
-        )
-        try? await worldModel.integrateObservation(observation)
-    }
-
-    private func continueExecution(taskID: UUID) async {
-        guard var progress = tasks[taskID] else { return }
-        if emergencyStop {
-            progress.phase = .cancelled
-            progress.statusMessage = "Emergency stop"
-            tasks[taskID] = progress
-            return
-        }
-
-        progress.phase = .executing
-        progress.statusMessage = "Executing…"
-        tasks[taskID] = progress
-
-        let t0 = ContinuousClock.now
-        var firstActionLogged = false
-
-        for (index, var action) in progress.actions.enumerated() {
-            if emergencyStop {
-                progress.phase = .cancelled
-                progress.statusMessage = "Emergency stop"
-                tasks[taskID] = progress
-                return
-            }
-            if action.requiresApproval && !progress.approvedActionIDs.contains(action.id) {
-                progress.phase = .awaitingApproval
-                progress.needsApproval = true
-                progress.statusMessage = "Waiting for approval: \(action.description)"
-                tasks[taskID] = progress
-                return
-            }
-
-            progress.statusMessage = action.description
-            tasks[taskID] = progress
-
-            do {
-                if action.kind == .activateApp {
-                    let bid = AppLaunchResolver.bundleIdentifier(
-                        name: action.elementLabel,
-                        bundleHint: action.appBundleID
-                    )
-                    if let bid {
-                        action.appBundleID = bid
-                        try AppLaunchResolver.activate(bundleID: bid)
-                        action.status = .unverified
-                    } else {
-                        action = try await executor.execute(action)
-                    }
-                } else {
-                    action = try await executor.execute(action)
-                }
-
-                progress.metrics.actionsAttempted += 1
-                if !firstActionLogged {
-                    progress.metrics.firstActionMs = elapsedMs(since: t0)
-                    firstActionLogged = true
-                }
-
-                progress.phase = .verifying
-                if action.kind == .observe || action.kind == .verify {
-                    action.verified = true
-                    action.status = .succeeded
-                    progress.metrics.actionsVerified += 1
-                } else if action.kind == .activateApp, let bid = action.appBundleID {
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
-                    if !running.isEmpty {
-                        action.verified = true
-                        action.status = .succeeded
-                        progress.metrics.actionsVerified += 1
-                    } else {
-                        action.verified = false
-                        action.status = .unverified
-                        action.errorMessage = "App did not appear as running after launch"
-                    }
-                } else if let newSnap = try? await perception.captureSnapshot(maxElements: 80) {
-                    let changed = newSnap.contentFingerprint != progress.perception?.contentFingerprint
-                    action.verified = changed
-                    action.status = changed ? .succeeded : .unverified
-                    if !changed { action.errorMessage = "No UI change detected after action" }
-                    else { progress.metrics.actionsVerified += 1 }
-                    progress.perception = newSnap
-                } else {
-                    action.verified = action.status != .failed
-                    action.status = action.verified == true ? .succeeded : .unverified
-                }
-            } catch {
-                action.status = .failed
-                action.errorMessage = error.localizedDescription
-                progress.actions[index] = action
-                progress.phase = .failed
-                progress.statusMessage = "Failed: \(error.localizedDescription)"
-                progress.updatedAt = .now
-                tasks[taskID] = progress
-                return
-            }
-
-            progress.actions[index] = action
-            progress.phase = .executing
-            tasks[taskID] = progress
-        }
-
-        let verified = progress.actions.filter { $0.status == .succeeded }.count
-        let failed = progress.actions.contains { $0.status == .failed }
-        progress.phase = failed ? .failed : .completed
-        progress.statusMessage = failed ? "Task failed" : "Done — \(verified) step(s) verified"
-        progress.metrics.totalMs = elapsedMs(since: t0)
-        progress.updatedAt = .now
-        tasks[taskID] = progress
-    }
-
-    private func mapPlanToActions(
-        plan: ExecutionPlan,
-        perception: PerceptionSnapshot?,
-        goal: String,
-        intent: ClassifiedIntent
-    ) -> [ComputerAction] {
-        var actions: [ComputerAction] = []
-
-        if let appName = intent.suggestedAppName {
-            let bundle = AppLaunchResolver.bundleIdentifier(name: appName, bundleHint: intent.suggestedBundleID)
-            actions.append(
-                ComputerAction(
-                    kind: .activateApp,
-                    description: "Open \(appName)",
-                    appBundleID: bundle,
-                    elementLabel: appName,
-                    expectedOutcome: "\(appName) is active",
-                    requiresApproval: !intent.isLowRisk
-                )
-            )
-            actions.append(
-                ComputerAction(
-                    kind: .verify,
-                    description: "Verify \(appName) is running",
-                    expectedOutcome: "Application running"
-                )
-            )
-            return actions
-        }
-
-        actions.append(ComputerAction(kind: .observe, description: "Observe current UI", expectedOutcome: "Fresh perception"))
-
-        let lower = goal.lowercased()
-        if let button = perception?.elements.first(where: { el in
-            el.role == "AXButton" && el.isEnabled &&
-            (el.title.map { lower.contains($0.lowercased()) } ?? false)
-        }), let frame = button.frame {
-            actions.append(
-                ComputerAction(
-                    kind: .click,
-                    description: "Click '\(button.title ?? "button")'",
-                    point: frame.center,
-                    elementRole: button.role,
-                    elementLabel: button.title,
-                    expectedOutcome: "Button activated"
-                )
-            )
-        }
-
-        actions.append(ComputerAction(kind: .verify, description: "Verify outcome", expectedOutcome: "UI reflects result"))
-        return actions
+        try? await worldModel.replaceDesktopEntities(entities, source: "accessibility")
+        await worldModel.recordHistorySnapshot(label: "accessibility")
     }
 
     private func elapsedMs(since start: ContinuousClock.Instant) -> Double {
         let d = start.duration(to: .now)
         return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+    }
+    private var pending: (id: UUID, prediction: DesktopPrediction, deadline: ContinuousClock.Instant)?
+    private var activeID: UUID?
+
+    public func requestEmergencyStop() {
+        emergencyStop = true
+        if let activeID { cancel(taskID: activeID) }
+    }
+
+    public func clearEmergencyStop() { emergencyStop = false }
+
+    public func cancel(taskID: UUID) {
+        guard activeID == taskID, var task = tasks[taskID] else { return }
+        _ = finish(&task, .cancelled, "Stopped. No further actions will be attempted.")
+    }
+
+    private func finish(_ task: inout AutonomyTaskProgress, _ phase: AutonomyPhase,
+                        _ message: String) -> AutonomyTaskProgress {
+        task.phase = phase
+        task.statusMessage = message
+        task.updatedAt = .now
+        task.needsApproval = false
+        tasks[task.id] = task
+        if activeID == task.id { activeID = nil; pending = nil }
+        return task
+    }
+
+    private func check(_ id: UUID) throws {
+        guard !Task.isCancelled, !emergencyStop, activeID == id else { throw CancellationError() }
+    }
+
+    public func approve(taskID: UUID, actionIDs: [UUID]? = nil) async {
+        guard let permit = pending, permit.id == taskID, activeID == taskID,
+              var task = tasks[taskID], task.phase == .awaitingApproval,
+              let action = task.actions.first, actionIDs?.contains(action.id) ?? true else { return }
+        pending = nil
+        guard ContinuousClock.now < permit.deadline else {
+            _ = finish(&task, .failed, "Approval expired. Observe the target again.")
+            return
+        }
+        task.approvedActionIDs.insert(action.id)
+        task.needsApproval = false
+        _ = await execute(task, prediction: permit.prediction, start: .now)
+    }
+
+    @discardableResult
+    public func start(goal: String, allowExecution: Bool = false,
+                      classified: ClassifiedIntent? = nil) async -> AutonomyTaskProgress {
+        // Reclassify the original text at the trust boundary, including model proposals.
+        let intent = IntentClassifier.classify(goal)
+        let start = ContinuousClock.now
+        var task = AutonomyTaskProgress(goal: goal, phase: .observing, statusMessage: "Observing…")
+        guard !emergencyStop, !Task.isCancelled else {
+            return finish(&task, .cancelled, "Computer control stopped. Reset in Computer.")
+        }
+        if let activeID { cancel(taskID: activeID) }
+        for old in allTasks().dropFirst(29) { tasks[old.id] = nil }
+        activeID = task.id
+        tasks[task.id] = task
+        do {
+            let launch = intent.isLowRisk && intent.suggestedBundleID != nil
+            let observing = intent.intent == .screenObservation
+            let pressing = intent.goalSummary.hasPrefix("click ") || intent.goalSummary.hasPrefix("press ")
+            guard launch || observing || pressing else {
+                return finish(&task, .failed, "No safe, verifiable action for this goal. Try one app or named button.")
+            }
+            if !launch || perception.isAccessibilityTrusted() {
+                task.perception = try await perception.captureSnapshot(maxElements: 80)
+                try check(task.id)
+                if let snapshot = task.perception { await integratePerception(snapshot) }
+            }
+            try check(task.id)
+            task.metrics.perceptionMs = elapsedMs(since: start)
+            let planStart = ContinuousClock.now
+            let prediction: DesktopPrediction
+            var action: ComputerAction
+            if launch, let bundle = intent.suggestedBundleID, let app = intent.suggestedAppName {
+                prediction = .foreground(bundle: bundle)
+                action = ComputerAction(kind: .activateApp, description: "Open \(app)", appBundleID: bundle,
+                    elementLabel: app, expectedOutcome: "\(app) is frontmost")
+            } else if observing {
+                prediction = .observation
+                action = ComputerAction(kind: .observe, description: "Read Accessibility summary",
+                                        expectedOutcome: "Fresh desktop snapshot")
+            } else {
+                let label = String(intent.goalSummary.dropFirst(6))
+                guard let snapshot = task.perception, let target = DesktopPrediction.button(label: label, in: snapshot),
+                      case let .disabledButton(bundle, window, title, frame) = target else {
+                    return finish(&task, .failed, "No unique enabled button with a known window and frame. Refocus and retry.")
+                }
+                prediction = target
+                action = ComputerAction(kind: .click, description: "Press “\(title)” in \(bundle) · \(window)",
+                    point: frame.center, appBundleID: bundle, elementRole: "AXButton", elementLabel: title,
+                    expectedOutcome: "The same button becomes disabled", requiresApproval: true)
+            }
+            action = SafetyPolicy.classifyAction(action)
+            task.actions = [action]
+            task.phase = .imagining
+            tasks[task.id] = task
+            let world = await worldModel.snapshot()
+            let simulation = await imagination.simulate(action: action.description, baseSnapshot: world,
+                                                       targetEntityName: action.elementLabel)
+            task.simulationLikelihood = simulation.successLikelihood
+            let source = task.perception ?? PerceptionSnapshot()
+            let projected = prediction.project(from: source)
+            guard prediction.matches(projected) else {
+                return finish(&task, .failed, "Insufficient evidence for this plan.")
+            }
+            let spec = await planning.understandGoal(goal)
+            task.plan = await planning.decompose(spec)
+            try check(task.id)
+            task.metrics.planningMs = elapsedMs(since: planStart)
+            if observing, let snapshot = task.perception {
+                task.actions[0].verified = true
+                task.actions[0].status = .succeeded
+                task.metrics.actionsVerified = 1
+                task.metrics.totalMs = elapsedMs(since: start)
+                let buttons = snapshot.elements.filter { $0.role == "AXButton" && $0.isEnabled }.compactMap(\.title)
+                let names = buttons.prefix(6).joined(separator: ", ")
+                return finish(&task, .completed, "\(snapshot.frontmostAppName ?? "Unknown app") · \(snapshot.elements.count) accessible elements" +
+                              (names.isEmpty ? "" : "\nButtons: \(names)"))
+            }
+            guard allowExecution else {
+                return finish(&task, .completed, "Plan ready. Execution not enabled. \(action.description)")
+            }
+            if action.requiresApproval {
+                task.phase = .awaitingApproval
+                task.needsApproval = true
+                task.statusMessage = "\(action.description). Approval expires in 30 seconds."
+                pending = (task.id, prediction, ContinuousClock.now.advanced(by: .seconds(30)))
+                tasks[task.id] = task
+                return task
+            }
+            return await execute(task, prediction: prediction, start: start)
+        } catch is CancellationError {
+            return finish(&task, .cancelled, "Stopped.")
+        } catch {
+            return finish(&task, .failed, error.localizedDescription)
+        }
+    }
+
+    private func execute(_ initial: AutonomyTaskProgress, prediction: DesktopPrediction,
+                         start: ContinuousClock.Instant) async -> AutonomyTaskProgress {
+        var task = initial
+        var action = task.actions[0]
+        task.phase = .executing
+        tasks[task.id] = task
+        do {
+            try check(task.id)
+            if action.requiresApproval {
+                guard task.approvedActionIDs.contains(action.id) else {
+                    throw ComputerControlError.needsApproval(action.description)
+                }
+                let fresh = try await perception.captureSnapshot(maxElements: 80)
+                guard let label = action.elementLabel, DesktopPrediction.button(label: label, in: fresh) == prediction else {
+                    throw ComputerControlError.verificationFailed("Target changed. Replan and approve the new target.")
+                }
+            }
+            try check(task.id)
+            action.status = .running
+            task.metrics.actionsAttempted = 1
+            task.metrics.firstActionMs = elapsedMs(since: start)
+            action = try await executor.execute(action)
+            try check(task.id)
+            guard action.status != .failed && action.status != .blockedBySafety else {
+                throw ComputerControlError.executionFailed(action.errorMessage ?? "Action rejected")
+            }
+            // Retry observations only. Replaying an input could duplicate a side effect.
+            for delay in [100, 250, 500, 900] {
+                task.phase = delay == 100 ? .verifying : .recovering
+                tasks[task.id] = task
+                try await Task.sleep(for: .milliseconds(delay))
+                try check(task.id)
+                let observed: PerceptionSnapshot
+                if action.kind == .activateApp, !perception.isAccessibilityTrusted(),
+                   perception is AccessibilityPerceptionService {
+                    observed = PerceptionSnapshot(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+                } else {
+                    guard let snap = try? await perception.captureSnapshot(maxElements: 80) else { continue }
+                    observed = snap
+                }
+                try check(task.id)
+                task.perception = observed
+                guard prediction.matches(observed) else { continue }
+                await integratePerception(observed)
+                try check(task.id)
+                action.status = .succeeded
+                action.verified = true
+                task.actions[0] = action
+                task.metrics.actionsVerified = 1
+                task.metrics.totalMs = elapsedMs(since: start)
+                return finish(&task, .completed, action.expectedOutcome)
+            }
+            try check(task.id)
+            throw ComputerControlError.verificationFailed("Input sent once. Could not confirm that \(action.expectedOutcome). Check before retrying.")
+        } catch is CancellationError {
+            return finish(&task, .cancelled, "Stopped. Check any input already sent.")
+        } catch {
+            if activeID != task.id { return finish(&task, .cancelled, "Stopped.") }
+            action.status = task.metrics.actionsAttempted == 0 || action.status != .unverified ? .failed : .unverified
+            action.verified = false
+            action.errorMessage = error.localizedDescription
+            task.actions[0] = action
+            task.metrics.totalMs = elapsedMs(since: start)
+            return finish(&task, .failed, error.localizedDescription)
+        }
     }
 }

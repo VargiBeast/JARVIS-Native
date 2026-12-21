@@ -37,12 +37,6 @@ public struct AccessibilityPerceptionService: Perceiving {
 
         if let pid = front?.processIdentifier {
             let appElement = AXUIElementCreateApplication(pid)
-            windowTitle = copyStringAttribute(appElement, kAXFocusedWindowAttribute as String)
-                .flatMap { windowRef -> String? in
-                    // windowRef is an AXUIElement via attribute — handled below
-                    nil
-                }
-
             if let focusedWindow = copyElementAttribute(appElement, kAXFocusedWindowAttribute as String) {
                 windowTitle = copyStringAttribute(focusedWindow, kAXTitleAttribute as String)
                 collectElements(
@@ -93,9 +87,10 @@ public struct AccessibilityPerceptionService: Perceiving {
 
         let role = copyStringAttribute(element, kAXRoleAttribute as String) ?? "unknown"
         let title = copyStringAttribute(element, kAXTitleAttribute as String)
-        let value = copyStringAttribute(element, kAXValueAttribute as String)
+        let value: String? = nil // Never collect field values or document contents.
         let desc = copyStringAttribute(element, kAXDescriptionAttribute as String)
-        let enabled = copyBoolAttribute(element, kAXEnabledAttribute as String) ?? true
+        let enabled = copyBoolAttribute(element, kAXEnabledAttribute as String)
+        if role == "AXButton", enabled == nil { return }
         let frame = copyFrame(element)
 
         // Keep interactive / labeled nodes.
@@ -111,7 +106,7 @@ public struct AccessibilityPerceptionService: Perceiving {
                     title: title,
                     value: value,
                     description: desc,
-                    isEnabled: enabled,
+                    isEnabled: enabled ?? false,
                     frame: frame,
                     appName: appName
                 )
@@ -122,6 +117,27 @@ public struct AccessibilityPerceptionService: Perceiving {
         for child in children {
             if elements.count >= max { break }
             collectElements(from: child, appName: appName, into: &elements, max: max, depth: depth + 1)
+        }
+    }
+
+    func pressVerifiedButton(_ action: ComputerAction) throws {
+        guard AXIsProcessTrusted(), let point = action.point, let bundle = action.appBundleID,
+              let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == bundle else {
+            throw ComputerControlError.permissionDenied("Target application changed or Accessibility unavailable")
+        }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit, copyStringAttribute(hit, kAXRoleAttribute as String) == "AXButton",
+              copyStringAttribute(hit, kAXTitleAttribute as String) == action.elementLabel,
+              copyBoolAttribute(hit, kAXEnabledAttribute as String) == true,
+              copyFrame(hit)?.center == point else { throw ComputerControlError.elementNotFound("Button moved or obscured") }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(hit, &pid) == .success, pid == app.processIdentifier else {
+            throw ComputerControlError.executionFailed("Button owner changed")
+        }
+        try Task.checkCancellation()
+        guard AXUIElementPerformAction(hit, kAXPressAction as CFString) == .success else {
+            throw ComputerControlError.executionFailed("Accessibility press rejected")
         }
     }
 
@@ -148,7 +164,7 @@ public struct AccessibilityPerceptionService: Perceiving {
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard err == .success, let value else { return nil }
-        // AXUIElement is a CFType
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
@@ -164,7 +180,7 @@ public struct AccessibilityPerceptionService: Perceiving {
         var sizeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posValue) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
-              let posValue, let sizeValue
+              let posValue, let sizeValue, CFGetTypeID(posValue) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID()
         else { return nil }
 
         var point = CGPoint.zero

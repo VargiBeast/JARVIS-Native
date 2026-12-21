@@ -6,6 +6,17 @@ public actor InMemoryWorldModel {
     private var environments: [UUID: WorldEnvironment] = [:]
     private var entities: [UUID: WorldEntity] = [:]
     private var relations: [UUID: WorldRelation] = [:]
+    private var desktopIDs: [String: [UUID]] = [:]
+
+    public func replaceDesktopEntities(_ observed: [WorldEntity], source: String) throws {
+        guard observed.allSatisfy({ $0.provenance == .observed }) else {
+            throw EngineError.invalidResponse(engine: "Desktop", reason: "Expected observed state")
+        }
+        for id in desktopIDs[source] ?? [] { removeEntity(id: id) }
+        for entity in observed { try upsertEntity(entity) }
+        desktopIDs[source] = observed.map(\.id)
+    }
+
     private var history: [WorldSnapshot] = []
 
     public init() {}

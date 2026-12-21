@@ -23,7 +23,17 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var intelligenceTask: IntelligenceTaskState?
     @Published public private(set) var liveViewError: String?
     @Published public private(set) var autonomyProgress: AutonomyTaskProgress?
-    @Published public var computerControlEnabledPreference: Bool = UserDefaults.standard.object(forKey: "jarvis.computerControlEnabled") == nil ? true : UserDefaults.standard.bool(forKey: "jarvis.computerControlEnabled")
+    @Published public private(set) var computerControlEnabledPreference = UserDefaults.standard.bool(forKey: "jarvis.computerControlEnabled")
+    @Published public private(set) var emergencyStopped = false
+    @Published public private(set) var activity: [ActivityItem] = []
+    private let orchestrator: AutonomyOrchestrator
+
+    private func record(_ title: String, detail: String? = nil) {
+        activity.insert(ActivityItem(title: title, detail: detail, occurredAt: .now), at: 0)
+        activity = Array(activity.prefix(100))
+    }
+
+    public func sharedAutonomyOrchestrator() -> AutonomyOrchestrator { orchestrator }
 
     private let provider: any ModelProvider
     private let memoryEngine: any MemoryEngine
@@ -72,6 +82,7 @@ public final class ApplicationCore: ObservableObject {
         self.memoryEngine = memoryEngine
         let sharedWorld = worldModel ?? InMemoryWorldModel()
         self.worldModel = sharedWorld
+        self.orchestrator = AutonomyOrchestrator(worldModel: sharedWorld)
         let resolvedCapturer: any ScreenCapturing
         if let capturer {
             resolvedCapturer = capturer
@@ -110,6 +121,7 @@ public final class ApplicationCore: ObservableObject {
                 conversations = restored
                 activeConversationID = restored[0].id
             }
+            record("Local memory opened")
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
         } catch { memoryStarted = false; memoryError = error.localizedDescription }
@@ -177,7 +189,7 @@ public final class ApplicationCore: ObservableObject {
 
     public func deleteConversation(_ conversationID: UUID) async {
         do {
-            if activeConversationID == conversationID { stopGeneration() }
+            if activeConversationID == conversationID { discardPendingApproval(); stopGeneration() }
             await flushMemoryWrites()
             try await memoryEngine.deleteConversation(id: conversationID)
             searchRevision += 1
@@ -248,6 +260,7 @@ public final class ApplicationCore: ObservableObject {
         }
         providerAvailability = result
         backendStatus = result.backendStatus
+        record("Ollama", detail: result.backendStatus.title)
         modelAvailability = result.availability(of: configuration.model)
     }
 
@@ -267,6 +280,7 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func createConversation() {
+        discardPendingApproval()
         cancelActiveGeneration(incrementGeneration: true)
         let conversation = Conversation()
         conversations.insert(conversation, at: 0)
@@ -279,15 +293,22 @@ public final class ApplicationCore: ObservableObject {
     public func selectConversation(_ id: UUID) {
         guard conversations.contains(where: { $0.id == id }) else { return }
         cancelActiveGeneration(incrementGeneration: true)
+        discardPendingApproval()
         activeConversationID = id
         lastError = nil
         if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
-    public func sendMessage(_ rawText: String) {
+    public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let conversationIndex = conversationIndex(activeConversationID) else { return }
 
+        if ["stop", "cancel", "emergency stop"].contains(text.lowercased()), isGenerating || autonomyProgress?.needsApproval == true || text.lowercased() == "emergency stop" {
+            stopGeneration()
+            Task { await emergencyStopComputerControl() }
+            return
+        }
+        if approvalID == nil { discardPendingApproval() }
         cancelActiveGeneration(incrementGeneration: true, keepThinking: true)
         let userMessage = ConversationMessage(role: .user, content: text)
         let assistantMessage = ConversationMessage(role: .assistant, content: "", status: .streaming)
@@ -317,18 +338,18 @@ public final class ApplicationCore: ObservableObject {
         persist(conversations[conversationIndex])
 
         let classified = IntentClassifier.classify(text)
-        let lower = text.lowercased()
 
-        if lower == "approve" || lower == "yes" || lower == "confirm" {
+
+        if let approvalID, approvalID == autonomyProgress?.id, autonomyProgress?.needsApproval == true {
             generationTask = Task { [weak self] in
                 await self?.handleAutonomyApproval(generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }
             return
         }
 
-        if classified.intent == .computerControl || classified.intent == .screenObservation {
+        if computerPreview != nil || classified.intent == .computerControl || classified.intent == .screenObservation {
             generationTask = Task { [weak self] in
-                await self?.runComputerCapability(text: text, intent: classified, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
+                await self?.runComputerCapability(text: text, preview: computerPreview == true, intent: classified, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }
             return
         }
@@ -357,6 +378,7 @@ public final class ApplicationCore: ObservableObject {
 
     private func runComputerCapability(
         text: String,
+        preview: Bool,
         intent: ClassifiedIntent,
         generation: UInt64,
         cancellationID: CancellationID,
@@ -366,7 +388,7 @@ public final class ApplicationCore: ObservableObject {
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.understanding, detail: intent.reason)
         }
-        let allowExecution = computerControlEnabledPreference && (intent.isLowRisk || intent.intent == .screenObservation)
+        let allowExecution = computerControlEnabledPreference && !preview
         let orch = sharedAutonomyOrchestrator()
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.planning, detail: "")
@@ -378,7 +400,7 @@ public final class ApplicationCore: ObservableObject {
         if !computerControlEnabledPreference && intent.intent == .computerControl {
             reply = "Computer control is disabled in Settings, so I only planned this.\n\n" + reply
         }
-        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed)
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed || progress.phase == .cancelled)
     }
 
     private func handleAutonomyApproval(
@@ -387,17 +409,18 @@ public final class ApplicationCore: ObservableObject {
         assistantMessageID: UUID
     ) async {
         guard isCurrent(generation, cancellationID) else { return }
-        guard let id = autonomyProgress?.id else {
+        guard computerControlEnabledPreference, !emergencyStopped, autonomyProgress?.needsApproval == true, let id = autonomyProgress?.id else {
             finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: "There is no pending computer-control task to approve.", failed: false)
             return
         }
         let orch = sharedAutonomyOrchestrator()
         await orch.approve(taskID: id)
         let progress = await orch.progress(id: id)
+        guard isCurrent(generation, cancellationID) else { return }
         autonomyProgress = progress
         let intent = IntentClassifier.classify(progress?.goal ?? "")
         let reply = AutonomyChatPresenter.finalMessage(for: progress ?? AutonomyTaskProgress(goal: "", phase: .failed, statusMessage: "Missing task"), intent: intent)
-        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress?.phase == .failed)
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress?.phase == .failed || progress?.phase == .cancelled)
     }
 
     private func finishComputerReply(
@@ -419,6 +442,7 @@ public final class ApplicationCore: ObservableObject {
         activeCancellationID = nil
         activeAssistantMessageID = nil
         generationTask = nil
+        record("Computer", detail: autonomyProgress?.phase.rawValue)
         transitionAssistantState(to: failed ? .error : .idle)
         if let conversationIndex = conversationIndex(activeConversationID) {
             let conversation = conversations[conversationIndex]
@@ -426,14 +450,33 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
+    private func discardPendingApproval() {
+        guard let task = autonomyProgress, task.needsApproval else { return }
+        autonomyProgress = nil
+        Task { [orchestrator] in await orchestrator.cancel(taskID: task.id) }
+    }
+
+    public func resetEmergencyStop() async {
+        await orchestrator.clearEmergencyStop()
+        emergencyStopped = false
+        record("Computer stop reset")
+    }
+
     public func emergencyStopComputerControl() async {
+        emergencyStopped = true
+        stopGeneration()
+        record("Emergency stop")
         let orch = sharedAutonomyOrchestrator()
         await orch.requestEmergencyStop()
         if let id = autonomyProgress?.id { autonomyProgress = await orch.progress(id: id) }
-        stopGeneration()
     }
 
     public func setComputerControlEnabled(_ enabled: Bool) {
+        if !enabled {
+            discardPendingApproval()
+            stopGeneration()
+            Task { await emergencyStopComputerControl() }
+        }
         computerControlEnabledPreference = enabled
         UserDefaults.standard.set(enabled, forKey: "jarvis.computerControlEnabled")
     }
@@ -562,6 +605,7 @@ public final class ApplicationCore: ObservableObject {
             $0.tokensPerSecond = metrics?.tokensPerSecond
             $0.modelLoadDurationSeconds = metrics?.loadDurationSeconds
         }
+        record(failure == nil ? "Response completed" : "Response failed", detail: String(format: "%.2f s", liveElapsedSeconds))
         lastError = failure
         transitionAssistantState(to: failure == nil ? .idle : .error)
         isGenerating = false

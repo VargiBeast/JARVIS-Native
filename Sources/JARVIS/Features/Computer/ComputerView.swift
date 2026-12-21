@@ -2,43 +2,20 @@ import SwiftUI
 import JARVISCore
 import JARVISServices
 
-@MainActor
-final class AutonomySession: ObservableObject {
-    @Published var progress: AutonomyTaskProgress?
-    @Published var isRunning = false
-    @Published var lastError: String?
-
-    private let orchestrator = AutonomyOrchestrator()
-
-    func run(goal: String, allowExecution: Bool) async {
-        isRunning = true
-        lastError = nil
-        let result = await orchestrator.start(goal: goal, allowExecution: allowExecution)
-        progress = result
-        if result.phase == .failed {
-            lastError = result.statusMessage
-        }
-        isRunning = false
-    }
-
-    func approve() async {
-        guard let id = progress?.id else { return }
-        isRunning = true
-        await orchestrator.approve(taskID: id)
-        progress = await orchestrator.progress(id: id)
-        isRunning = false
-    }
-
-    func emergencyStop() async {
-        await orchestrator.requestEmergencyStop()
-        if let id = progress?.id {
-            progress = await orchestrator.progress(id: id)
-        }
-    }
-}
-
 struct ComputerView: View {
-    @StateObject private var session = AutonomySession()
+    @EnvironmentObject private var core: ApplicationCore
+    @State private var countdown: Task<Void, Never>?
+    @State private var waiting = false
+
+    private func schedule(_ operation: @escaping @MainActor () -> Void) {
+        waiting = true
+        countdown = Task { @MainActor in
+            defer { waiting = false }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !core.emergencyStopped, !core.isGenerating else { return }
+            operation()
+        }
+    }
     @State private var goalDraft = ""
     @State private var allowExecution = false
 
@@ -58,10 +35,15 @@ struct ComputerView: View {
                             .textFieldStyle(.roundedBorder)
                             .lineLimit(2...4)
 
-                        Toggle("Allow real computer control (requires Accessibility)", isOn: $allowExecution)
+                        Toggle("Enable computer control for chat and voice", isOn: Binding(
+                            get: { core.computerControlEnabledPreference },
+                            set: { core.setComputerControlEnabled($0) }
+                        ))
+                        Toggle("Allow execution here (app launches run immediately)", isOn: $allowExecution)
+                            .disabled(!core.computerControlEnabledPreference)
                             .font(.system(size: 12))
 
-                        Text("Dry-run is the default: observe → imagine → plan without moving the mouse.")
+                        Text("Switch to the target window within three seconds of Run or Approve. Preview reads Accessibility without sending input.")
                             .font(.system(size: 11))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
@@ -69,29 +51,37 @@ struct ComputerView: View {
                             Button {
                                 let goal = goalDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !goal.isEmpty else { return }
-                                Task { await session.run(goal: goal, allowExecution: allowExecution) }
+                                let preview = !allowExecution || !core.computerControlEnabledPreference
+                                schedule { core.sendMessage(goal, computerPreview: preview) }
                             } label: {
-                                if session.isRunning { ProgressView().controlSize(.small) }
+                                if waiting { Text("Switch windows…") } else if core.isGenerating { ProgressView().controlSize(.small) }
                                 else { Label("Run pipeline", systemImage: "play.fill") }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(session.isRunning || goalDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(core.isGenerating || waiting || core.emergencyStopped || goalDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                             Button("Emergency stop") {
-                                Task { await session.emergencyStop() }
+                                countdown?.cancel()
+                                Task { await core.emergencyStopComputerControl() }
                             }
                             .buttonStyle(.bordered)
                             .tint(JARVISTheme.Colors.statusError)
 
-                            if session.progress?.needsApproval == true {
+                            if core.emergencyStopped {
+                                Button("Reset stop") { Task { await core.resetEmergencyStop() } }
+                            } else if let task = core.autonomyProgress, task.needsApproval, core.computerControlEnabledPreference {
                                 Button("Approve") {
-                                    Task { await session.approve() }
+                                    schedule {
+                                        guard core.autonomyProgress?.id == task.id else { return }
+                                        core.sendMessage("Approve reviewed action", approvalID: task.id)
+                                    }
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .disabled(waiting || core.isGenerating)
                             }
                         }
 
-                        if let err = session.lastError {
+                        if let err = core.lastError {
                             Text(err)
                                 .font(.system(size: 11))
                                 .foregroundStyle(JARVISTheme.Colors.statusError)
@@ -99,7 +89,7 @@ struct ComputerView: View {
                     }
                 }
 
-                if let progress = session.progress {
+                if let progress = core.autonomyProgress {
                     statusPanel(progress)
                     actionsPanel(progress)
                 }
@@ -110,6 +100,7 @@ struct ComputerView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .onDisappear { countdown?.cancel() }
     }
 
     private var header: some View {
@@ -141,9 +132,13 @@ struct ComputerView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
                 if let likelihood = progress.simulationLikelihood {
-                    Text("Imagination likelihood: \(String(format: "%.0f%%", likelihood * 100))")
+                    Text("Simulation heuristic · \(String(format: "%.0f%%", likelihood * 100))")
                         .font(.system(size: 11))
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                }
+                if let observe = progress.metrics.perceptionMs, let plan = progress.metrics.planningMs {
+                    Text(String(format: "Observe %.0f ms  ·  Plan %.0f ms", observe, plan))
+                        .font(.system(size: 11, design: .monospaced))
                 }
                 if let title = progress.perception?.focusedWindowTitle {
                     Text("Window: \(title)")

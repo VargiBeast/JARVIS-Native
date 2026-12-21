@@ -102,7 +102,7 @@ struct LiveViewPanel: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(alignment: .bottomLeading) {
                         if let obs = intelligence.liveViewStatus.lastObservation {
-                            Text("\(obs.width)×\(obs.height)")
+                            Text(obs.summary ?? "\(obs.width)×\(obs.height)")
                                 .font(.system(size: 10, weight: .semibold).monospaced())
                                 .foregroundStyle(.white.opacity(0.9))
                                 .padding(.horizontal, 8)
@@ -119,7 +119,7 @@ struct LiveViewPanel: View {
                     Text(obs.detectedAppName ?? obs.target.displayName)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                    Text("\(obs.width)×\(obs.height)")
+                    Text(obs.summary ?? "\(obs.width)×\(obs.height)")
                         .font(.system(size: 11.5, weight: .medium).monospaced())
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }

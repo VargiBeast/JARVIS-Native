@@ -285,7 +285,7 @@ public enum SafetyPolicy {
             a.requiresApproval = true
             a.isReversible = false
         }
-        if action.kind == .typeText, let t = action.text, t.count > 500 {
+        if ![.observe, .verify, .wait, .activateApp].contains(action.kind) {
             a.requiresApproval = true
         }
         return a

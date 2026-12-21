@@ -39,13 +39,6 @@ public struct ClassifiedIntent: Codable, Sendable, Equatable {
 /// Deterministic first-pass classifier. LLM can refine later; this routes clearly actionable requests
 /// without requiring a separate Computer UI.
 public enum IntentClassifier {
-    private static let computerVerbs = [
-        "open", "launch", "start", "quit", "close", "click", "press", "type",
-        "scroll", "search", "find", "switch to", "go to", "show me",
-        "look at", "what's on", "whats on", "on my screen", "on the screen",
-        "move", "drag", "select", "organize", "rename", "create folder"
-    ]
-
     private static let knownApps: [(name: String, bundle: String, aliases: [String])] = [
         ("Google Chrome", "com.google.Chrome", ["chrome", "google chrome"]),
         ("Safari", "com.apple.Safari", ["safari"]),
@@ -71,77 +64,42 @@ public enum IntentClassifier {
 
     public static func classify(_ text: String) -> ClassifiedIntent {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-
-        let mentionsScreen = lower.contains("screen") || lower.contains("look at") || lower.contains("what's on") || lower.contains("whats on")
-        let hasComputerVerb = computerVerbs.contains { lower.contains($0) }
-        let (appName, bundle) = resolveApp(in: lower)
-
-        let lowRiskOpen = appName != nil && (
-            lower.hasPrefix("open ") || lower.hasPrefix("launch ") || lower.hasPrefix("start ") ||
-            lower.contains(" open ") || lower == "open \(appName!.lowercased())"
-        )
-
-        if SafetyPolicy.requiresApproval(for: trimmed) {
-            return ClassifiedIntent(
-                intent: hasComputerVerb || appName != nil ? .computerControl : .conversation,
-                confidence: hasComputerVerb ? 0.85 : 0.55,
-                goalSummary: trimmed,
-                suggestedAppName: appName,
-                suggestedBundleID: bundle,
-                isLowRisk: false,
-                reason: "Sensitive language detected"
-            )
+        var command = trimmed.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+        for prefix in ["can you ", "could you ", "would you ", "please "] where command.hasPrefix(prefix) {
+            command.removeFirst(prefix.count)
         }
-
-        if mentionsScreen && !hasComputerVerb && appName == nil {
-            return ClassifiedIntent(
-                intent: .screenObservation,
-                confidence: 0.8,
-                goalSummary: trimmed,
-                isLowRisk: true,
-                reason: "Screen observation request"
-            )
+        if command.hasSuffix(" please") { command.removeLast(7) }
+        for prefix in ["open ", "launch ", "start ", "switch to "] where command.hasPrefix(prefix) {
+            let target = String(command.dropFirst(prefix.count))
+            let (app, bundle) = resolveApp(in: target)
+            let exact = knownApps.contains { $0.bundle == bundle && $0.aliases.contains(target) }
+            return ClassifiedIntent(intent: .computerControl, confidence: exact ? 1 : 0.6,
+                goalSummary: command, suggestedAppName: app, suggestedBundleID: bundle,
+                isLowRisk: exact && !SafetyPolicy.requiresApproval(for: command),
+                reason: exact ? "Application activation" : "Ambiguous or compound goal")
         }
-
-        if appName != nil || hasComputerVerb {
-            return ClassifiedIntent(
-                intent: .computerControl,
-                confidence: appName != nil ? 0.92 : 0.75,
-                goalSummary: trimmed,
-                suggestedAppName: appName,
-                suggestedBundleID: bundle,
-                isLowRisk: lowRiskOpen || (!SafetyPolicy.requiresApproval(for: trimmed) && !lower.contains("delete")),
-                reason: appName != nil ? "Application control: \(appName!)" : "Computer interaction verbs"
-            )
+        if command.hasPrefix("click ") || command.hasPrefix("press ") {
+            return ClassifiedIntent(intent: .computerControl, confidence: 0.9,
+                goalSummary: command, isLowRisk: false, reason: "Button requires review")
         }
-
-        return ClassifiedIntent(
-            intent: .conversation,
-            confidence: 0.7,
-            goalSummary: trimmed,
-            isLowRisk: true,
-            reason: "General conversation"
-        )
+        if ["look at my screen", "look at what's on my screen", "what's on my screen",
+            "whats on my screen", "what is on my screen", "describe my screen",
+            "show my screen", "read my screen"].contains(command) {
+            return ClassifiedIntent(intent: .screenObservation, confidence: 1,
+                goalSummary: command, reason: "Accessibility summary")
+        }
+        let sensitive = SafetyPolicy.requiresApproval(for: trimmed)
+        let unsupported = ["delete ", "remove ", "send ", "type ", "quit ", "close ", "scroll ",
+            "drag ", "rename ", "create folder "].contains { command.hasPrefix($0) }
+        return ClassifiedIntent(intent: unsupported ? .computerControl : .conversation,
+            confidence: 0.8, goalSummary: trimmed, isLowRisk: !sensitive && !unsupported,
+            reason: unsupported ? "No verified tool available" : "General conversation")
     }
 
     public static func resolveApp(in lowercasedText: String) -> (String?, String?) {
-        for entry in knownApps {
-            for alias in entry.aliases + [entry.name.lowercased()] {
-                if lowercasedText.contains(alias) {
-                    return (entry.name, entry.bundle)
-                }
-            }
-        }
-        // "open <Something>" heuristic — capitalize as display name; bundle unknown
-        if lowercasedText.hasPrefix("open ") {
-            let rest = String(lowercasedText.dropFirst(5))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
-            if !rest.isEmpty, rest.count < 40, !rest.contains(" the ") {
-                let name = rest.split(separator: " ").map { $0.capitalized }.joined(separator: " ")
-                return (name, nil)
-            }
+        let target = lowercasedText.hasPrefix("open ") ? String(lowercasedText.dropFirst(5)) : lowercasedText
+        for entry in knownApps where entry.aliases.contains(where: { target == $0 || target.hasPrefix($0 + " and ") }) {
+            return (entry.name, entry.bundle)
         }
         return (nil, nil)
     }

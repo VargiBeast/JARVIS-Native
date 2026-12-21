@@ -15,9 +15,9 @@ public actor ComputerActionExecutor: ComputerActing {
 
     public func execute(_ action: ComputerAction) async throws -> ComputerAction {
         var result = SafetyPolicy.classifyAction(action)
-        if result.requiresApproval && result.status == .pending {
-            // Caller must set status to approved path; block if still pending approval gate.
-            // Orchestrator sets needsApproval before calling execute.
+        try Task.checkCancellation()
+        guard !result.requiresApproval || result.status == .running else {
+            throw ComputerControlError.needsApproval(result.description)
         }
         result.status = .running
 
@@ -26,7 +26,7 @@ public actor ComputerActionExecutor: ComputerActing {
             case .moveMouse:
                 try moveMouse(result.point)
             case .click:
-                try click(result.point, count: 1)
+                try AccessibilityPerceptionService().pressVerifiedButton(result)
             case .doubleClick:
                 try click(result.point, count: 2)
             case .typeText:
@@ -180,7 +180,7 @@ public actor ComputerActionExecutor: ComputerActing {
             }
             throw ComputerControlError.executionFailed("App not running: \(bundleID)")
         }
-        _ = app.activate(options: [.activateIgnoringOtherApps])
+        _ = app.activate(options: [])
     }
 }
 
