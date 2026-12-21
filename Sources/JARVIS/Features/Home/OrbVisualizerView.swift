@@ -97,7 +97,9 @@ struct OrbVisualizerView: View {
 
 struct EarthSceneView: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     var accent: NSColor
+    var sphereOnly = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -114,13 +116,13 @@ struct EarthSceneView: NSViewRepresentable {
         view.allowsCameraControl = false
         view.autoenablesDefaultLighting = false
         view.antialiasingMode = .multisampling4X
-        view.preferredFramesPerSecond = 60
+        view.preferredFramesPerSecond = 30
         return view
     }
 
     func updateNSView(_ nsView: SCNView, context: Context) {
-        nsView.isPlaying = !reduceMotion
-        nsView.scene?.isPaused = reduceMotion
+        nsView.isPlaying = !reduceMotion && phase == .active
+        nsView.scene?.isPaused = reduceMotion || phase != .active
         let c = context.coordinator
         guard c.lastAccent != accent else { return }
         c.lastAccent = accent
@@ -233,6 +235,13 @@ struct EarthSceneView: NSViewRepresentable {
 
         let earthNode = SCNNode(geometry: earth)
         earthGroup.addChildNode(earthNode)
+
+        if sphereOnly {
+            cameraNode.camera?.fieldOfView = 23.2
+            cameraNode.look(at: SCNVector3(0, centerY, 0))
+            earthNode.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 105)))
+            return scene
+        }
 
         // Tight razor-crisp Fresnel atmospheric corona (no milky haze over continents!)
         let atmo = SCNSphere(radius: earthRadius * 1.068)

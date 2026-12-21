@@ -21,3 +21,16 @@ The previous ConversationsView line numbers corresponded to a lazy message list 
 The SceneKit Earth uses the bundled 8192×4096 texture. Reduce Motion pauses the scene and repeated redraws skip identical material updates. Activity uses session events, Skills links to actual capabilities, and the floating window shares the current conversation. The older design and migration documents are historical context.
 
 The reference-style Home uses bundled Projection and Twilight artwork. The idle mountain image is a source picker, never a captured frame. Settings can switch Home to the rotating SceneKit Earth. Native rendering remains unverified.
+
+### Dashboard motion verification on macOS
+
+Run from the repository root on the development branch.
+
+```sh
+swift --version
+swift build
+swift test
+swift run JARVIS
+```
+
+Check that Earth rotates behind the stationary title and the orbital trails pass behind the globe. Hover over the quick actions and verify the input buttons remain clickable. Start listening and vary speech volume to check the mint highlights. Check processing and playback, then return to idle. Switch apps and back to verify rotation resumes. Enable Reduce Motion under System Settings → Accessibility → Display and confirm the static projection replaces the rotating Earth and the control arcs stop. Resize the window and check globe alignment at both sizes.

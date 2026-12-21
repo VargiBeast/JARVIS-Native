@@ -6,6 +6,8 @@ struct InputBar: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
     @FocusState private var isFocused: Bool
 
@@ -134,6 +136,16 @@ struct InputBar: View {
     private var controlRing: some View {
         Circle().fill(.blue.opacity(0.16))
             .overlay(Circle().stroke(.cyan.opacity(0.7), lineWidth: 1))
+            .overlay {
+                if !reduced && scenePhase == .active {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24)) { tick in
+                        let seconds = tick.date.timeIntervalSinceReferenceDate
+                        Circle().trim(from: 0, to: 0.18)
+                            .stroke(.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(seconds.truncatingRemainder(dividingBy: 5) * 72))
+                    }.allowsHitTesting(false)
+                }
+            }
             .shadow(color: .blue, radius: 6)
     }
 
