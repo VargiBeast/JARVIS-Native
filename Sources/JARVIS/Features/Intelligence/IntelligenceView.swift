@@ -78,13 +78,13 @@ struct IntelligenceView: View {
                     .disabled(intelligence.backendStatus == .connecting)
                 }
 
-                Text(intelligence.backendStatus.detail)
+                Text(intelligence.providerAvailability.errorMessage ?? (intelligence.configuration.usesGemini ? "Google Gemini API" : intelligence.backendStatus.detail))
                     .font(.system(size: 12))
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
 
                 Divider().overlay(JARVISTheme.Colors.borderSubtle)
 
-                LabeledContent("Configured model", value: intelligence.configuration.model)
+                LabeledContent("Configured model", value: intelligence.configuration.displayName)
                     .font(.system(size: 12))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
 
@@ -92,7 +92,7 @@ struct IntelligenceView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(modelStatusColor)
 
-                if intelligence.backendStatus.isConnected {
+                if intelligence.backendStatus.isConnected && !intelligence.configuration.usesGemini {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("INSTALLED LOCAL MODELS")
                             .font(.system(size: 9.5, weight: .semibold))

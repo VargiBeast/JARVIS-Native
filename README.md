@@ -19,17 +19,17 @@ Use macOS 14 or later with Xcode 16 or newer and Swift 6. Xcode 26 supplies the 
 
 The separate Python project is not required to run this package. Optional speech helpers use independently installed dependencies.
 
-## Use Gemini on the free tier
+## Switch models
 
-Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) for a project without paid billing. Close any running JARVIS app. On your Mac, run these commands from the checkout using the default zsh shell.
+Click the model name in the top bar to switch between installed Ollama models and **Gemini 3.1 Flash-Lite**. Use the refresh button there after installing another local model. J.A.R.V.I.S. remembers the last local model across launches and starts with that model.
 
-~~~zsh
+For Gemini, create a key in [Google AI Studio](https://aistudio.google.com/apikey) with paid billing disabled. Paste it in **Settings → AI Provider → Gemini API key**, click **Save key**, then choose Gemini from the top bar. The key lives in macOS Keychain. An existing GEMINI_API_KEY launch environment setting also works when no Keychain key is available.
+
+Gemini receives the current chat and recent turns. Start a new conversation to keep older turns local. Camera stills require the separate session toggle in Camera. Switching models cancels the current reply or camera inference. OCR continues on-device, and drawing uses your local image server.
+
+To rebuild and open the app on your Mac:
+
+~~~sh
 bash scripts/package-mac.sh
-app="$(ls -td .build/preview.*/JARVIS.app | head -1)"
-read -rs 'GEMINI_API_KEY?Gemini API key: '
-export GEMINI_API_KEY
-"$app/Contents/MacOS/JARVIS"
-unset GEMINI_API_KEY
+open "$(ls -td .build/preview.*/JARVIS.app | head -1)"
 ~~~
-
-In JARVIS, open **Settings → AI Provider → Use Gemini 3.1 Flash-Lite**. Choose Gemini each time you launch the app. Use a new conversation if you want to avoid sending existing conversation history. JARVIS excludes saved memory notes from Gemini requests. For visual questions, open Camera, activate the camera and enable **Allow Gemini camera requests this session**. Google receives the selected still and relevant camera conversation. Local OCR and drawing still use Apple Vision and your local image server. Use Ollama in Settings to return to local chat. Model-assisted desktop planning requires local Ollama.

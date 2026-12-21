@@ -213,85 +213,29 @@ private struct CosmicBackdropView: View {
 // MARK: - Top Status Bar
 
 private struct TopStatusBar: View {
-    @EnvironmentObject private var intelligence: ApplicationCore
-
     var body: some View {
-        ZStack {
-            // Centered Liquid Glass connectivity pill
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(backendIndicatorColor)
-                    .frame(width: 8, height: 8)
-                    .shadow(
-                        color: backendIndicatorColor.opacity(0.8),
-                        radius: 5
-                    )
-
-                Text(intelligence.backendStatus.isConnected ? "Online" : intelligence.backendStatus.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(JARVISTheme.Colors.textPrimary)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.22))
-                    .frame(width: 1, height: 12)
-
-                Text(intelligence.modelAvailability == .installed ? (intelligence.isGenerating ? "Thinking…" : "Ready to assist") : intelligence.backendStatus.isConnected ? "Check model" : intelligence.backendStatus.detail)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
+        HStack(spacing: 16) {
+            HStack(spacing: 10) {
+                MiniOrbEmblem(size: 36)
+                Text(JARVISIdentity.displayName)
+                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                    .tracking(1.6)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 7)
-            .jarvisGlass(
-                cornerRadius: JARVISTheme.Radius.pill,
-                tint: JARVISTheme.Colors.cyan.opacity(0.55),
-                glowIntensity: 0.85
-            )
-
-            // Left brand + Right telemetry clock
-            HStack {
-                // Leave room for macOS window traffic lights
-                HStack(spacing: 11) {
-                    MiniOrbEmblem(size: 36)
-
-                    Text(JARVISIdentity.displayName)
-                        .font(.system(size: 15.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                        .tracking(1.6)
-                }
-                .padding(.leading, 90)
-
-                Spacer()
-
-                TimelineView(.periodic(from: .now, by: 15)) { context in
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock").foregroundStyle(.secondary)
-                        Text(context.date.formatted(date: .omitted, time: .shortened))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.88))
-                            .monospacedDigit()
-
-                        Text(context.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(JARVISTheme.Colors.textSecondary)
-                        Image(systemName: "waveform").foregroundStyle(.cyan)
-                    }
-                }
-                .padding(.trailing, 24)
+            .padding(.leading, 90)
+            Spacer(minLength: 4)
+            ModelSwitcher().layoutPriority(1)
+            Spacer(minLength: 4)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Label(context.date.formatted(date: .omitted, time: .shortened), systemImage: "clock")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
+            .padding(.trailing, 24)
         }
     }
-
-    private var backendIndicatorColor: Color {
-        switch intelligence.backendStatus {
-        case .connected:
-            JARVISTheme.Colors.statusOnline
-        case .disconnected, .unavailable:
-            JARVISTheme.Colors.statusError
-        case .notConfigured, .connecting:
-            JARVISTheme.Colors.cyanBright
-        }
-    }
-
 }
 
 // MARK: - Shared Mini Orb Emblem

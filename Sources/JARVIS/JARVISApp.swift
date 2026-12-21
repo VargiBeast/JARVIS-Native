@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
+import JARVISCore
 import JARVISServices
 
 @main
 struct JARVISApp: App {
     @NSApplicationDelegateAdaptor(JARVISApplicationDelegate.self) private var applicationDelegate
     @StateObject private var appState = AppState()
-    @StateObject private var intelligence = ApplicationCore()
+    @StateObject private var intelligence = ApplicationCore(configuration: JARVISApp.savedLocalModel())
     @StateObject private var voice = VoiceCoordinator()
 
     var body: some Scene {
@@ -24,6 +25,10 @@ struct JARVISApp: App {
                     }
                 }
                 .task { await intelligence.initializeMemory() }
+                .onChange(of: intelligence.localConfiguration) { _, local in
+                    UserDefaults.standard.set(local.host, forKey: "jarvis.ollama.host")
+                    UserDefaults.standard.set(local.model, forKey: "jarvis.ollama.model")
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 740)
@@ -40,6 +45,14 @@ struct JARVISApp: App {
                 .task { await intelligence.initializeMemory() }
         }
         .windowResizability(.contentSize)
+    }
+
+    private static func savedLocalModel() -> ModelConfiguration {
+        let defaults = UserDefaults.standard
+        guard let host = defaults.string(forKey: "jarvis.ollama.host"),
+              let model = defaults.string(forKey: "jarvis.ollama.model") else { return ModelConfiguration() }
+        let selection = ModelConfiguration(host: host, model: model)
+        return selection.isLocalEndpoint ? selection : ModelConfiguration()
     }
 
     @MainActor

@@ -32,6 +32,8 @@ struct FloatingHUD: View {
                     Text(String(format: "%.1f s", core.liveElapsedSeconds)).font(.caption.monospacedDigit())
                 }
             }
+            Label(core.configuration.displayName, systemImage: core.configuration.usesGemini ? "cloud" : "cpu")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             if core.autonomyProgress?.needsApproval == true {
                 Text("Review pending in Computer").foregroundStyle(.orange)
             }

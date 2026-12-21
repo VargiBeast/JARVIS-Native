@@ -6,23 +6,25 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Navigation destinations
-            VStack(spacing: 2) {
-                ForEach(NavigationDestination.allCases) { destination in
-                    SidebarItem(
-                        destination: destination,
-                        isSelected: appState.selectedDestination == destination
-                    ) {
-                        withAnimation(JARVISTheme.Animation.quick) {
-                            appState.selectedDestination = destination
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(NavigationDestination.allCases) { destination in
+                        SidebarItem(
+                            destination: destination,
+                            isSelected: appState.selectedDestination == destination
+                        ) {
+                            withAnimation(JARVISTheme.Animation.quick) {
+                                appState.selectedDestination = destination
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 4)
+                .padding(.top, 12)
             }
-            .padding(.horizontal, 4)
-            .padding(.top, 12)
+            .scrollIndicators(.hidden)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 8).frame(height: 8)
 
             // Bottom separator inside floating glass sidebar
             Rectangle()
@@ -50,7 +52,7 @@ struct SidebarView: View {
                         Text("\(JARVISIdentity.displayName) v\(JARVISIdentity.version)")
                             .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                        Text("Smarter. Faster. Closer.")
+                        Text("Native for macOS")
                             .font(.system(size: 10.5, weight: .regular))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary.opacity(0.78))
                     }
