@@ -215,6 +215,6 @@ import Testing
 
 @Test func jarvisIdentityProvidesStableApplicationValues() {
     #expect(JARVISIdentity.displayName == "J.A.R.V.I.S.")
-    #expect(JARVISIdentity.version == "0.1.0")
+    #expect(JARVISIdentity.version == "5.0")
     #expect(JARVISIdentity.bundleIdentifier == "com.vargibeast.JARVIS")
 }
