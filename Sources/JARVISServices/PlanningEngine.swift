@@ -138,3 +138,26 @@ public actor PlanningEngine {
         return cancelled
     }
 }
+
+extension PlanningEngine {
+    func desktopPlan(_ goal: GoalSpecification, action: ComputerAction, needsInput: Bool) -> ExecutionPlan {
+        let observation = PlanStep(kind: .observe, title: "Inspect desktop", status: .succeeded)
+        var steps = [observation]
+        if needsInput {
+            steps.append(PlanStep(kind: .act, title: action.description, dependsOn: [observation.id],
+                                  expectedOutcome: action.expectedOutcome, requiresConfirmation: action.requiresApproval,
+                                  isReversible: action.isReversible))
+        }
+        steps.append(PlanStep(kind: .verify, title: action.expectedOutcome,
+                              dependsOn: [steps.last?.id ?? observation.id]))
+        return ExecutionPlan(goalID: goal.id, title: action.description, steps: steps)
+    }
+
+    func reviewAfterMismatch(_ plan: ExecutionPlan, action: ComputerAction) -> ExecutionPlan {
+        let inspect = PlanStep(kind: .observe, title: "Inspect the current window without repeating input")
+        let ask = PlanStep(kind: .waitForUser, title: "Confirm the observed outcome",
+                           detail: action.expectedOutcome, dependsOn: [inspect.id], requiresConfirmation: true)
+        return ExecutionPlan(goalID: plan.goalID, title: "Review unverified outcome",
+                             steps: [inspect, ask], status: .unverified)
+    }
+}

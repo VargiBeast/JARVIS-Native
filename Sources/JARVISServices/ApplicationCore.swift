@@ -66,7 +66,6 @@ public final class ApplicationCore: ObservableObject {
     private var activeAssistantMessageID: UUID?
     private var generationTask: Task<Void, Never>?
     private var pendingContent = ""
-    private let logger = JARVISLogger(category: .generation)
     private var submittedAt: ContinuousClock.Instant?
     private var firstTokenAt: ContinuousClock.Instant?
     private var timerTask: Task<Void, Never>?
@@ -352,7 +351,10 @@ public final class ApplicationCore: ObservableObject {
             Task { await emergencyStopComputerControl() }
             return
         }
-        if approvalID == nil { discardPendingApproval() }
+        if let approvalID {
+            guard approvalID == autonomyProgress?.id, autonomyProgress?.needsApproval == true,
+                  computerControlEnabledPreference, !emergencyStopped else { return }
+        } else { discardPendingApproval() }
         cancelActiveGeneration(incrementGeneration: true, keepThinking: true)
         recalledTitles = []
         lastRoutedModel = nil
@@ -361,7 +363,7 @@ public final class ApplicationCore: ObservableObject {
         conversations[conversationIndex].messages.append(userMessage)
         conversations[conversationIndex].messages.append(assistantMessage)
         conversations[conversationIndex].updatedAt = .now
-        if conversations[conversationIndex].messages.filter({ $0.role == .user }).count == 1 {
+        if conversations[conversationIndex].messages.count == 2 {
             conversations[conversationIndex].title = String(text.prefix(48))
         }
 
@@ -384,7 +386,6 @@ public final class ApplicationCore: ObservableObject {
         persist(conversations[conversationIndex])
 
         let classified = IntentClassifier.classify(text)
-
 
         if let approvalID, approvalID == autonomyProgress?.id, autonomyProgress?.needsApproval == true {
             generationTask = Task { [weak self] in
@@ -412,7 +413,7 @@ public final class ApplicationCore: ObservableObject {
                              error: OllamaProviderError.modelMissing(route.model))
             return
         }
-        let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2)),
+        let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2).suffix(40)),
             query: text, approved: memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
         recalledTitles = context.sources.map(\.title)
         lastRoutedModel = route.model
@@ -452,9 +453,21 @@ public final class ApplicationCore: ObservableObject {
         let progress = await orch.start(goal: text, allowExecution: allowExecution, classified: intent)
         guard isCurrent(generation, cancellationID) else { return }
         autonomyProgress = progress
+        if progress.needsApproval {
+            Task { [weak self, orch] in
+                try? await Task.sleep(for: .seconds(30))
+                guard let self, self.autonomyProgress?.id == progress.id,
+                      self.autonomyProgress?.needsApproval == true else { return }
+                await orch.cancel(taskID: progress.id)
+                guard self.autonomyProgress?.id == progress.id else { return }
+                self.autonomyProgress?.needsApproval = false
+                self.autonomyProgress?.phase = .cancelled
+                self.autonomyProgress?.statusMessage = "Approval expired. Run again to review."
+            }
+        }
         var reply = AutonomyChatPresenter.finalMessage(for: progress, intent: intent)
-        if !computerControlEnabledPreference && intent.intent == .computerControl {
-            reply = "Computer control is disabled in Settings, so I only planned this.\n\n" + reply
+        if !computerControlEnabledPreference && intent.intent == .computerControl && progress.phase == .completed {
+            reply = "Computer control is disabled in Computer, so I only planned this.\n\n" + reply
         }
         finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed || progress.phase == .cancelled)
     }
@@ -470,6 +483,7 @@ public final class ApplicationCore: ObservableObject {
             return
         }
         let orch = sharedAutonomyOrchestrator()
+        autonomyProgress?.needsApproval = false
         await orch.approve(taskID: id)
         let progress = await orch.progress(id: id)
         guard isCurrent(generation, cancellationID) else { return }
@@ -697,6 +711,7 @@ public final class ApplicationCore: ObservableObject {
 
     private func cancelActiveGeneration(incrementGeneration: Bool, keepThinking: Bool = false) {
         if let cancellationID = activeCancellationID {
+            record("Response stopped")
             flushPending(generation: generationCount, cancellationID: cancellationID)
             if let submittedAt { liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt) }
             if let activeAssistantMessageID {

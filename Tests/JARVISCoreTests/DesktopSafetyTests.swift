@@ -88,3 +88,33 @@ private actor SequencePerception: Perceiving {
     #expect(result.phase == .failed)
     #expect(result.metrics.actionsAttempted == 0)
 }
+
+@Test func decisionRejectsOverlappingButtons() async throws {
+    let prediction = try #require(DesktopPrediction.button(label: "Apply", in: desktop))
+    var overlap = desktop
+    var obscuring = button
+    obscuring.title = "Cancel"
+    overlap.elements.append(obscuring)
+    let engine = ImaginationEngine()
+    #expect(await engine.evaluateDesktop(prediction, from: overlap) == .insufficientEvidence)
+}
+
+@Test func frontmostGoalChoosesNoInput() async {
+    let executor = MockComputerActionExecutor()
+    let snap = PerceptionSnapshot(frontmostAppBundleID: "com.apple.Safari")
+    let orch = AutonomyOrchestrator(perception: MockPerceptionService(snapshot: snap), executor: executor)
+    let result = await orch.start(goal: "Open Safari", allowExecution: true)
+    #expect(result.metrics.actionsVerified == 1)
+    #expect(result.metrics.actionsAttempted == 0)
+    #expect(await executor.executed.isEmpty)
+}
+
+@Test func forgedStatusCannotAuthorizeInput() async {
+    let fake = ComputerAction(kind: .click, description: "Rejected", status: .running)
+    do {
+        _ = try await ComputerActionExecutor().execute(fake)
+        Issue.record("Direct executor accepted input")
+    } catch ComputerControlError.needsApproval(_) {
+        // Expected without a permit from the orchestrator.
+    } catch { Issue.record("Unexpected denial type") }
+}

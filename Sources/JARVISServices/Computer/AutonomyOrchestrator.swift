@@ -2,6 +2,11 @@ import AppKit
 import Foundation
 import JARVISCore
 
+struct AuthorizedDesktopAction: Sendable {
+    let action: ComputerAction
+    fileprivate init(_ action: ComputerAction) { self.action = action }
+}
+
 /// OBSERVE → UNDERSTAND → IMAGINE → PLAN → ACT → VERIFY → ADAPT
 public actor AutonomyOrchestrator {
     private let perception: any Perceiving
@@ -86,6 +91,12 @@ public actor AutonomyOrchestrator {
     private func finish(_ task: inout AutonomyTaskProgress, _ phase: AutonomyPhase,
                         _ message: String) -> AutonomyTaskProgress {
         task.phase = phase
+        if var plan = task.plan {
+            if phase == .cancelled { plan.status = .cancelled }
+            if phase == .failed && task.metrics.actionsAttempted == 0 { plan.status = .failed }
+            if phase == .completed && task.metrics.actionsVerified > 0 { plan.status = .completed }
+            task.plan = plan
+        }
         task.statusMessage = message
         task.updatedAt = .now
         task.needsApproval = false
@@ -171,14 +182,22 @@ public actor AutonomyOrchestrator {
                                                        targetEntityName: action.elementLabel)
             task.simulationLikelihood = simulation.successLikelihood
             let source = task.perception ?? PerceptionSnapshot()
-            let projected = prediction.project(from: source)
-            guard prediction.matches(projected) else {
+            let choice = await imagination.evaluateDesktop(prediction, from: source)
+            try check(task.id)
+            guard choice != .insufficientEvidence else {
                 return finish(&task, .failed, "Insufficient evidence for this plan.")
             }
             let spec = await planning.understandGoal(goal)
-            task.plan = await planning.decompose(spec)
+            task.plan = await planning.desktopPlan(spec, action: action, needsInput: choice == .act)
             try check(task.id)
             task.metrics.planningMs = elapsedMs(since: planStart)
+            if launch && choice == .alreadySatisfied && allowExecution {
+                task.actions[0].verified = true
+                task.actions[0].status = .succeeded
+                task.metrics.actionsVerified = 1
+                task.metrics.totalMs = elapsedMs(since: start)
+                return finish(&task, .completed, "Already frontmost. No input sent.")
+            }
             if observing, let snapshot = task.perception {
                 task.actions[0].verified = true
                 task.actions[0].status = .succeeded
@@ -229,7 +248,11 @@ public actor AutonomyOrchestrator {
             action.status = .running
             task.metrics.actionsAttempted = 1
             task.metrics.firstActionMs = elapsedMs(since: start)
-            action = try await executor.execute(action)
+            if let real = executor as? ComputerActionExecutor {
+                action = try await real.executeAuthorized(AuthorizedDesktopAction(action))
+            } else {
+                action = try await executor.execute(action)
+            }
             try check(task.id)
             guard action.status != .failed && action.status != .blockedBySafety else {
                 throw ComputerControlError.executionFailed(action.errorMessage ?? "Action rejected")
@@ -261,6 +284,10 @@ public actor AutonomyOrchestrator {
                 return finish(&task, .completed, action.expectedOutcome)
             }
             try check(task.id)
+            if let plan = task.plan {
+                task.plan = await planning.reviewAfterMismatch(plan, action: action)
+                try check(task.id)
+            }
             throw ComputerControlError.verificationFailed("Input sent once. Could not confirm that \(action.expectedOutcome). Check before retrying.")
         } catch is CancellationError {
             return finish(&task, .cancelled, "Stopped. Check any input already sent.")

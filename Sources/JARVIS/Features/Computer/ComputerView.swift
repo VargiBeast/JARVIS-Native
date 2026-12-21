@@ -152,6 +152,11 @@ struct ComputerView: View {
                 Text(progress.statusMessage)
                     .font(.system(size: 13))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
+                if let plan = progress.plan, plan.status == .unverified {
+                    ForEach(plan.steps) { step in
+                        Label(step.title, systemImage: "eye").font(.caption)
+                    }
+                }
                 if let likelihood = progress.simulationLikelihood {
                     Text("Simulation heuristic · \(String(format: "%.0f%%", likelihood * 100))")
                         .font(.system(size: 11))
