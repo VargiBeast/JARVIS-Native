@@ -10,14 +10,18 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
+        guard audioWAV.count > 44 else {
+            throw VoiceError.transcriptionFailed("Audio payload too small (\(audioWAV.count) bytes).")
+        }
+
         let status = await withCheckedContinuation { (cont: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) }
         }
         guard status == .authorized else {
-            throw VoiceError.transcriptionFailed("Speech recognition not authorized.")
+            throw VoiceError.transcriptionFailed("Speech recognition not authorized. Enable in System Settings → Privacy & Security → Speech Recognition.")
         }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
-            throw VoiceError.transcriptionFailed("SFSpeechRecognizer unavailable.")
+            throw VoiceError.transcriptionFailed("SFSpeechRecognizer unavailable for en-US.")
         }
 
         let url = FileManager.default.temporaryDirectory
@@ -27,20 +31,28 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
 
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
-        request.requiresOnDeviceRecognition = true
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
+            var settled = false
             recognizer.recognitionTask(with: request) { result, error in
+                if settled { return }
                 if let error {
+                    settled = true
                     continuation.resume(throwing: VoiceError.transcriptionFailed(error.localizedDescription))
                     return
                 }
-                guard let result, result.isFinal else { return }
-                let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                if text.isEmpty {
-                    continuation.resume(throwing: VoiceError.emptyTranscript)
-                } else {
-                    continuation.resume(returning: text)
+                guard let result else { return }
+                if result.isFinal {
+                    settled = true
+                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if text.isEmpty {
+                        continuation.resume(throwing: VoiceError.emptyTranscript)
+                    } else {
+                        continuation.resume(returning: text)
+                    }
                 }
             }
         }
@@ -51,6 +63,10 @@ public struct MLXWhisperSpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
+        guard audioWAV.count > 44 else {
+            throw VoiceError.transcriptionFailed("Audio payload too small (\(audioWAV.count) bytes).")
+        }
+
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("jarvis-mlx-\(UUID().uuidString).wav")
         try audioWAV.write(to: url)
@@ -67,9 +83,15 @@ public struct MLXWhisperSpeechRecognitionService: SpeechRecognizing {
 
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
             throw VoiceError.transcriptionFailed("MLX Whisper not available (\(cmd)). Install mlx-whisper or switch STT to Apple Speech.")
+        }
+
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                process.waitUntilExit()
+                cont.resume()
+            }
         }
 
         if process.terminationStatus != 0 {
@@ -103,9 +125,14 @@ public struct MLXWhisperSpeechRecognitionService: SpeechRecognizing {
         process.standardError = Pipe()
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
             return nil
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                process.waitUntilExit()
+                cont.resume()
+            }
         }
         guard process.terminationStatus == 0 else { return nil }
         let txtURL = url.deletingPathExtension().appendingPathExtension("txt")
@@ -135,7 +162,11 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
                 return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
             }
         case .appleSpeech:
-            return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
+            do {
+                return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
+            } catch {
+                return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
+            }
         }
     }
 }

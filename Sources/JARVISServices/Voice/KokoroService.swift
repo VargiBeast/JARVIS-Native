@@ -19,26 +19,30 @@ public actor KokoroService: TextToSpeechSynthesizing {
         } else if let env = ProcessInfo.processInfo.environment["KOKORO_PYTHON"], !env.isEmpty {
             python = env
         } else {
-            python = "python3"
+            python = resolvePython()
         }
 
         let voice = configuration.kokoroVoice.isEmpty ? "bm_george" : configuration.kokoroVoice
         let script = """
-        import sys
+        import sys, os, shutil
         text = sys.argv[1]
         voice = sys.argv[2]
         out = sys.argv[3]
+        errors = []
         try:
             from mlx_audio.tts.generate import generate_audio
-            generate_audio(text=text, model='mlx-community/Kokoro-82M-bf16', voice=voice, file_prefix=out.replace('.wav',''))
-            import os, shutil
+            prefix = out[:-4] if out.endswith('.wav') else out
+            generate_audio(text=text, model='mlx-community/Kokoro-82M-bf16', voice=voice, file_prefix=prefix)
             if not os.path.exists(out):
-                alt = out.replace('.wav', '-1.wav')
+                alt = prefix + '-1.wav'
                 if os.path.exists(alt):
                     shutil.move(alt, out)
             if not os.path.exists(out):
-                raise RuntimeError('mlx-audio produced no wav')
-        except Exception:
+                raise RuntimeError('mlx-audio produced no wav at ' + out)
+            sys.exit(0)
+        except Exception as e:
+            errors.append('mlx-audio: ' + str(e))
+        try:
             from kokoro import KPipeline
             import soundfile as sf
             import numpy as np
@@ -48,6 +52,11 @@ public actor KokoroService: TextToSpeechSynthesizing {
             if not chunks:
                 raise RuntimeError('Kokoro returned no audio')
             sf.write(out, np.concatenate(chunks), 24000)
+            sys.exit(0)
+        except Exception as e:
+            errors.append('kokoro: ' + str(e))
+        sys.stderr.write('; '.join(errors))
+        sys.exit(1)
         """
 
         let process = Process()
@@ -62,17 +71,48 @@ public actor KokoroService: TextToSpeechSynthesizing {
 
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
-            throw VoiceError.kokoroUnavailable("Failed to launch Python (\(python)). Install Kokoro in a venv and set KOKORO_PYTHON.")
+            throw VoiceError.kokoroUnavailable(
+                "Failed to launch \(python). Create a venv, install kokoro or mlx-audio, set KOKORO_PYTHON."
+            )
+        }
+
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                process.waitUntilExit()
+                cont.resume()
+            }
         }
 
         if process.terminationStatus != 0 || !FileManager.default.fileExists(atPath: outURL.path) {
             let err = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw VoiceError.kokoroUnavailable(err.isEmpty ? "exit \(process.terminationStatus)" : err)
+            let trimmedErr = err.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw VoiceError.kokoroUnavailable(
+                trimmedErr.isEmpty
+                    ? "exit \(process.terminationStatus). Install: pip install kokoro soundfile numpy"
+                    : trimmedErr
+            )
         }
 
         let data = try Data(contentsOf: outURL)
+        guard !data.isEmpty else {
+            throw VoiceError.kokoroUnavailable("Empty WAV from Kokoro")
+        }
         return (data, "audio/wav")
+    }
+
+    private func resolvePython() -> String {
+        let candidates = [
+            NSHomeDirectory() + "/.venv/jarvis-kokoro/bin/python",
+            NSHomeDirectory() + "/jarvis-kokoro/bin/python",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "python3"
+        ]
+        for path in candidates {
+            if path == "python3" { return path }
+            if FileManager.default.isExecutableFile(atPath: path) { return path }
+        }
+        return "python3"
     }
 }

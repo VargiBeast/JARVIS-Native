@@ -33,18 +33,35 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(parts, ["Done."])
     }
 
+    func testDefaultFishVoiceID() {
+        let config = VoiceConfiguration()
+        XCTAssertEqual(config.fishVoiceID, JARVISVoiceIDs.fishPrimary)
+        XCTAssertEqual(JARVISVoiceIDs.fishPrimary, "05b36da8574341d0803391491850db20")
+    }
+
     func testVoiceConfigurationDefaults() {
         let config = VoiceConfiguration()
         XCTAssertEqual(config.fishModel, "s3-pro")
         XCTAssertTrue(config.autoSpeakEnabled)
         XCTAssertEqual(config.primaryTTS, .fishAudio)
         XCTAssertEqual(config.fallbackTTS, .kokoro)
+        XCTAssertEqual(config.primarySTT, .appleSpeech)
+        XCTAssertGreaterThan(config.silenceTimeoutMs, 0)
+        XCTAssertGreaterThan(config.maxRecordingMs, config.silenceTimeoutMs)
     }
 
-    func testVoiceErrorMessages() {
-        XCTAssertFalse(VoiceError.microphonePermissionDenied.localizedDescription.isEmpty)
-        XCTAssertFalse(VoiceError.fishAudioUnauthorized.localizedDescription.isEmpty)
-        XCTAssertFalse(VoiceError.emptyTranscript.localizedDescription.isEmpty)
+    func testProviderSelectionOrder() {
+        XCTAssertEqual(TTSEngineKind.fishAudio.displayName, "Fish Audio S3 Pro")
+        XCTAssertEqual(TTSEngineKind.kokoro.displayName, "Kokoro (local)")
+        XCTAssertEqual(TTSEngineKind.system.displayName, "System (AVSpeech)")
+    }
+
+    func testVoiceErrorMessagesIdentifyComponent() {
+        XCTAssertTrue(VoiceError.microphonePermissionDenied.localizedDescription.contains("Microphone"))
+        XCTAssertTrue(VoiceError.fishAudioUnauthorized.localizedDescription.contains("Fish"))
+        XCTAssertTrue(VoiceError.emptyTranscript.localizedDescription.contains("STT"))
+        XCTAssertTrue(VoiceError.kokoroUnavailable("x").localizedDescription.contains("Kokoro"))
+        XCTAssertTrue(VoiceError.recordingFailed("x").localizedDescription.contains("Recording"))
     }
 
     func testVoicePhaseEquatable() {
@@ -56,5 +73,11 @@ final class VoiceTests: XCTestCase {
         XCTAssertTrue(AssistantState.idle.canTransition(to: .listening))
         XCTAssertTrue(AssistantState.thinking.canTransition(to: .speaking))
         XCTAssertTrue(AssistantState.speaking.canTransition(to: .listening))
+    }
+
+    func testFromEnvironmentPreservesDefaultVoice() {
+        let config = VoiceConfiguration.fromEnvironment()
+        XCTAssertFalse(config.fishVoiceID.isEmpty)
+        XCTAssertEqual(config.fishVoiceID, JARVISVoiceIDs.fishPrimary)
     }
 }
