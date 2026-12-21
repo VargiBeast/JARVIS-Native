@@ -2,6 +2,7 @@ public enum NavigationDestination: String, CaseIterable, Identifiable, Hashable,
     case home
     case conversations
     case computer
+    case camera
     case memory
     case activity
     case skills
@@ -15,6 +16,7 @@ public enum NavigationDestination: String, CaseIterable, Identifiable, Hashable,
         case .home: "Home"
         case .conversations: "Conversations"
         case .computer: "Computer"
+        case .camera: "Camera"
         case .memory: "Memory"
         case .activity: "Activity"
         case .skills: "Skills"
@@ -28,6 +30,7 @@ public enum NavigationDestination: String, CaseIterable, Identifiable, Hashable,
         case .home: "Your AI command center"
         case .conversations: "Chat with J.A.R.V.I.S."
         case .computer: "Control your Mac"
+        case .camera: "See and draw"
         case .memory: "Your knowledge base"
         case .activity: "Live system activity"
         case .skills: "Specialized capabilities"
@@ -41,6 +44,7 @@ public enum NavigationDestination: String, CaseIterable, Identifiable, Hashable,
         case .home: "house.fill"
         case .conversations: "bubble.left.and.bubble.right.fill"
         case .computer: "desktopcomputer"
+        case .camera: "camera.fill"
         case .memory: "cylinder.fill"
         case .activity: "waveform.path.ecg"
         case .skills: "star.fill"

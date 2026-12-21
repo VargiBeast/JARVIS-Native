@@ -69,6 +69,7 @@ private struct QuickActionTile<Icon: View>: View {
     let title: String
     let action: () -> Void
     @ViewBuilder var icon: () -> Icon
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var isHovered = false
 
     var body: some View {
@@ -111,6 +112,8 @@ private struct QuickActionTile<Icon: View>: View {
             )
         }
         .buttonStyle(.plain)
+        .offset(y: isHovered && !reduced ? -2 : 0)
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }

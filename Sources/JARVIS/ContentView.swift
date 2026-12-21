@@ -33,7 +33,7 @@ struct ContentView: View {
                         destinationView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        InputBar()
+                        if appState.selectedDestination != .camera { InputBar() }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -71,6 +71,7 @@ struct ContentView: View {
         case .home: HomeView()
         case .conversations: ConversationsView()
         case .computer: ComputerView()
+        case .camera: CameraView()
         case .memory: MemoryView()
         case .activity: ActivityView()
         case .skills: SkillsView()
@@ -297,6 +298,8 @@ private struct TopStatusBar: View {
 
 struct MiniOrbEmblem: View {
     var size: CGFloat = 28
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ZStack {
@@ -317,18 +320,23 @@ struct MiniOrbEmblem: View {
                 .frame(width: size * 0.72, height: size * 0.72)
                 .blur(radius: 1.2)
 
+            TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduced || phase != .active)) { tick in
+                let angle = reduced ? 0 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12) * 30
+                ZStack {
             // Inner segmented ring
             Circle()
                 .trim(from: 0.05, to: 0.42)
                 .stroke(JARVISTheme.Colors.cyanBright.opacity(0.95), lineWidth: 1.2)
                 .frame(width: size * 0.84, height: size * 0.84)
-                .rotationEffect(.degrees(-25))
+                .rotationEffect(.degrees(angle - 25))
 
             Circle()
                 .trim(from: 0.55, to: 0.90)
                 .stroke(JARVISTheme.Colors.blueElectric.opacity(0.9), lineWidth: 1.2)
                 .frame(width: size * 0.84, height: size * 0.84)
-                .rotationEffect(.degrees(15))
+                .rotationEffect(.degrees(15 - angle * 2))
+                }
+            }
 
             // Outer glowing ring
             Circle()
@@ -355,5 +363,6 @@ struct MiniOrbEmblem: View {
     ContentView()
         .environmentObject(AppState())
         .environmentObject(ApplicationCore())
+        .environmentObject(VoiceCoordinator())
         .frame(width: 1440, height: 900)
 }
