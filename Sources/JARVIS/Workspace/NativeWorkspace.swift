@@ -136,7 +136,13 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     private func calendarRows() async throws -> [WorkspaceRow] {
-        guard try await eventStore.requestFullAccessToEvents() else {
+        let allowed: Bool = try await withCheckedThrowingContinuation { continuation in
+            eventStore.requestFullAccessToEvents { granted, error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume(returning: granted) }
+            }
+        }
+        guard allowed else {
             throw WorkspaceFailure("Allow Calendar access in System Settings → Privacy & Security.")
         }
         let now = Date(), end = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(604800)

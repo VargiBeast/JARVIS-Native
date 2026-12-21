@@ -112,41 +112,60 @@ private struct ReactiveCore: View {
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || scenePhase != .active)) { timeline in
+            let time: Double = reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
             Canvas { context, size in
-                let d = min(size.width, size.height)
-                let c = CGPoint(x: size.width / 2, y: size.height / 2)
-                let t = reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                let amp = Double(min(1, max(0, level))) * 0.75
-                let pulse = active ? 0.06 + amp : 0.02
-                let cyan = Color(red: 0.24, green: 0.88, blue: 1)
-                for ring in 0..<4 {
-                    let r = d * (0.18 + Double(ring) * 0.053) * (1 + pulse * 0.08)
-                    let rect = CGRect(x: c.x-r, y: c.y-r, width: 2*r, height: 2*r)
-                    context.stroke(Path(ellipseIn: rect), with: .color(cyan.opacity(0.18 + Double(ring % 2) * 0.25)), lineWidth: 0.8)
-                }
-                for i in 0..<96 {
-                    let angle = Double(i) * 2 * .pi / 96 + t * (thinking ? 0.14 : 0.035)
-                    let wave = abs(sin(Double(i) * 0.73 + t * 5))
-                    let inner = d * 0.30
-                    let outer = inner + d * (0.017 + wave * (0.028 + pulse * 0.045))
-                    var path = Path()
-                    path.move(to: CGPoint(x: c.x+cos(angle)*inner, y: c.y+sin(angle)*inner))
-                    path.addLine(to: CGPoint(x: c.x+cos(angle)*outer, y: c.y+sin(angle)*outer))
-                    context.stroke(path, with: .color(cyan.opacity(i % 8 == 0 ? 0.95 : 0.36 + pulse * 0.45)), lineWidth: i % 8 == 0 ? 1.8 : 0.8)
-                }
-                for i in 0..<145 {
-                    let a = Double(i) * 2.399963 + t * 0.022
-                    let r = d * (0.365 + Double((i * 37) % 100) / 100 * 0.10)
-                    let x = c.x+cos(a)*r, y = c.y+sin(a)*r
-                    let dot = i % 13 == 0 ? 2.2 : 1.1
-                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: dot, height: dot)), with: .color(cyan.opacity(0.14 + Double(i % 7) * 0.055)))
-                }
+                draw(context: context, size: size, time: time)
             }
-            .overlay {
-                Circle().fill(RadialGradient(colors: [.white, .cyan, .blue.opacity(0.55), .clear], center: .center, startRadius: 2, endRadius: 49))
-                    .frame(width: 100 + CGFloat(level) * 45, height: 100 + CGFloat(level) * 45)
-                    .shadow(color: .cyan.opacity(active ? 0.9 : 0.5), radius: active ? 24 : 14)
-            }
+            .overlay { glowingCenter }
+        }
+    }
+
+    private var glowingCenter: some View {
+        let diameter: CGFloat = 100 + CGFloat(level) * 45
+        return Circle()
+            .fill(RadialGradient(colors: [Color.white, Color.cyan, Color.blue.opacity(0.55), Color.clear],
+                                 center: .center, startRadius: 2, endRadius: 49))
+            .frame(width: diameter, height: diameter)
+            .shadow(color: Color.cyan.opacity(active ? 0.9 : 0.5), radius: active ? 24 : 14)
+    }
+
+    private func draw(context: GraphicsContext, size: CGSize, time: Double) {
+        let d: Double = Double(min(size.width, size.height))
+        let cx = Double(size.width) / 2
+        let cy = Double(size.height) / 2
+        let amp: Double = Double(min(Float(1), max(Float(0), level))) * 0.75
+        let pulse: Double = active ? 0.06 + amp : 0.02
+        let cyan = Color(red: 0.24, green: 0.88, blue: 1.0)
+        for ring in 0..<4 {
+            let factor: Double = 0.18 + Double(ring) * 0.053
+            let r: Double = d * factor * (1 + pulse * 0.08)
+            let rect = CGRect(x: cx-r, y: cy-r, width: 2*r, height: 2*r)
+            let opacity: Double = 0.18 + Double(ring % 2) * 0.25
+            context.stroke(Path(ellipseIn: rect), with: .color(cyan.opacity(opacity)), lineWidth: 0.8)
+        }
+        let speed: Double = thinking ? 0.14 : 0.035
+        for i in 0..<96 {
+            let angle: Double = Double(i) * Double.pi / 48 + time * speed
+            let wave: Double = abs(sin(Double(i) * 0.73 + time * 5))
+            let inner: Double = d * 0.30
+            let extensionFactor: Double = 0.017 + wave * (0.028 + pulse * 0.045)
+            let outer: Double = inner + d * extensionFactor
+            let cosAngle = cos(angle), sinAngle = sin(angle)
+            var path = Path()
+            path.move(to: CGPoint(x: cx + cosAngle * inner, y: cy + sinAngle * inner))
+            path.addLine(to: CGPoint(x: cx + cosAngle * outer, y: cy + sinAngle * outer))
+            let opacity: Double = i % 8 == 0 ? 0.95 : 0.36 + pulse * 0.45
+            let thickness: CGFloat = i % 8 == 0 ? 1.8 : 0.8
+            context.stroke(path, with: .color(cyan.opacity(opacity)), lineWidth: thickness)
+        }
+        for i in 0..<145 {
+            let a: Double = Double(i) * 2.399963 + time * 0.022
+            let r: Double = d * (0.365 + Double((i * 37) % 100) * 0.001)
+            let x = cx + cos(a) * r
+            let y = cy + sin(a) * r
+            let dot: Double = i % 13 == 0 ? 2.2 : 1.1
+            let opacity: Double = 0.14 + Double(i % 7) * 0.055
+            context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: dot, height: dot)), with: .color(cyan.opacity(opacity)))
         }
     }
 }
