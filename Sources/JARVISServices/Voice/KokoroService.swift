@@ -22,6 +22,13 @@ public actor KokoroService: TextToSpeechSynthesizing {
             python = resolvePython()
         }
 
+        // Fast preflight: is this Python even executable?
+        if python != "python3", !FileManager.default.isExecutableFile(atPath: python) {
+            throw VoiceError.kokoroUnavailable(
+                "Python not found at \(python). Create a venv and set KOKORO_PYTHON. See docs/VOICE.md."
+            )
+        }
+
         let voice = configuration.kokoroVoice.isEmpty ? "bm_george" : configuration.kokoroVoice
         let script = """
         import sys, os, shutil
@@ -55,7 +62,14 @@ public actor KokoroService: TextToSpeechSynthesizing {
             sys.exit(0)
         except Exception as e:
             errors.append('kokoro: ' + str(e))
-        sys.stderr.write('; '.join(errors))
+        sys.stderr.write(
+            'Kokoro unavailable. Install into a dedicated venv:\n'
+            '  python3 -m venv ~/.venv/jarvis-kokoro\n'
+            '  source ~/.venv/jarvis-kokoro/bin/activate\n'
+            '  pip install kokoro soundfile numpy\n'
+            '  export KOKORO_PYTHON=$HOME/.venv/jarvis-kokoro/bin/python\n'
+            'Errors: ' + '; '.join(errors)
+        )
         sys.exit(1)
         """
 
@@ -89,7 +103,7 @@ public actor KokoroService: TextToSpeechSynthesizing {
             let trimmedErr = err.trimmingCharacters(in: .whitespacesAndNewlines)
             throw VoiceError.kokoroUnavailable(
                 trimmedErr.isEmpty
-                    ? "exit \(process.terminationStatus). Install: pip install kokoro soundfile numpy"
+                    ? "exit \(process.terminationStatus). Install: pip install kokoro soundfile numpy && export KOKORO_PYTHON=…"
                     : trimmedErr
             )
         }

@@ -1,48 +1,54 @@
-# J.A.R.V.I.S. Native — Voice System
+# J.A.R.V.I.S. Native — Voice
 
-## TTS routing
+## Continuous TTS
 
-1. **Primary:** Fish Audio S3 Pro (`primaryTTS = .fishAudio`)
-2. **Configured fallback only:** Kokoro by default (`fallbackTTS`)
-3. **System (AVSpeech)** is used **only** if you set Fallback TTS to System — never as a silent third tier.
+Fish responses are split into merged sentence chunks. While chunk *N* plays, chunk *N+1* is synthesized in parallel (prefetch pipeline). Playback uses an ordered queue so chunks play back-to-back without waiting for the next network round-trip after the first audio starts.
 
-When Fish fails, the UI shows the real `[Fish Audio] …` error. If Kokoro also fails, speech stops and both errors are shown — Apple does not speak automatically.
+## Fish Audio model
 
-## Fish Audio API key
+Official free tier (Dec 2026 docs): **`s3-pro-free`**
 
-### Preferred: Keychain (Settings)
+- Replaces deprecated `s2.1-pro-free` (that id is now billed as paid `s2.1-pro` → HTTP 402 without credit).
+- Paid production: `s3-pro`.
+- Default in this app: `s3-pro-free`.
+- Sent as the HTTP **`model`** header on `POST /v1/tts`.
 
-1. Open **Settings → VOICE**
-2. Paste the API key into **Fish Audio API key**
-3. Click **Save to Keychain**
+Voice reference_id: `05b36da8574341d0803391491850db20`
 
-Stored as:
-- Service: `JARVIS-FISH-API-KEY`
-- Account: `JARVIS`
+### API key
 
-The app also probes other account names and any item under that service so older installs still resolve.
+Settings → VOICE → paste key → **Save to Keychain**  
+Service `JARVIS-FISH-API-KEY` / account `JARVIS`  
+Or: `export FISH_API_KEY=…` before `swift run`
 
-### Alternative: environment
+Never commit the key.
+
+## Microphone
+
+- Permission: System Settings → Privacy & Security → **Microphone**
+- Speech Recognition (Apple STT): enable for the app
+- Hold the mic button; release or wait for silence (VAD) to stop
+- Logs: `Mic recording started (…)`, `Mic captured N frames → … byte WAV`
+
+### Manual check
+
+1. `swift run`
+2. Hold mic, speak clearly, release
+3. Status should move Listening → Transcribing → Thinking
+4. If error: read the `[Recording]` / `[STT]` / `[Microphone]` message in the status chip
+
+## Kokoro fallback
+
+Only used when configured as `fallbackTTS` (default). Not an automatic path to system speech.
 
 ```bash
-export FISH_API_KEY="your_key"
-cd ~/JARVIS-Native && swift run
+python3 -m venv ~/.venv/jarvis-kokoro
+source ~/.venv/jarvis-kokoro/bin/activate
+pip install kokoro soundfile numpy
+export KOKORO_PYTHON="$HOME/.venv/jarvis-kokoro/bin/python"
 ```
 
-### Verify
-
-After a spoken reply, the status chip should show **Fish Audio S3 Pro** (not System).
-Console (Console.app / Xcode): `TTS engine used: Fish Audio S3 Pro (primary)`.
-
-Settings pill:
-- `Fish key (Keychain)` or `Fish key (env)` = key resolved
-- `Fish key missing` = Fish cannot run
-
-## Selected voice
-
-`reference_id` = `05b36da8574341d0803391491850db20`
-
-## Build
+## Build / test
 
 ```bash
 cd ~/JARVIS-Native

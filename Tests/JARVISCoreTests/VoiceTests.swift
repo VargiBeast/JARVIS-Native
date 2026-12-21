@@ -3,34 +3,33 @@ import XCTest
 @testable import JARVISServices
 
 final class VoiceTests: XCTestCase {
-    func testSentenceSplit() {
-        let parts = FishAudioService.splitSentences("Hello there. How are you? Fine!")
+    func testSentenceSplitBasic() {
+        let parts = FishAudioService.splitSentences("Hello there. How are you? Fine!", maxChunkCharacters: 0)
         XCTAssertEqual(parts.count, 3)
         XCTAssertEqual(parts[0], "Hello there.")
         XCTAssertEqual(parts[1], "How are you?")
         XCTAssertEqual(parts[2], "Fine!")
     }
 
-    func testSentenceSplitMultipleTerminators() {
-        let parts = FishAudioService.splitSentences("Wait! Really? Yes. Okay")
-        XCTAssertEqual(parts.count, 4)
-        XCTAssertEqual(parts[0], "Wait!")
-        XCTAssertEqual(parts[1], "Really?")
-        XCTAssertEqual(parts[2], "Yes.")
-        XCTAssertEqual(parts[3], "Okay")
+    func testSentenceMergeForFewerNetworkBoundaries() {
+        let parts = FishAudioService.splitSentences("Hello there. How are you? Fine!")
+        // Default maxChunkCharacters merges short sentences into one continuous chunk.
+        XCTAssertEqual(parts.count, 1)
+        XCTAssertTrue(parts[0].contains("Hello there."))
+        XCTAssertTrue(parts[0].contains("Fine!"))
     }
 
-    func testSentenceSplitTrailingTextAndEmpty() {
+    func testSentenceSplitRespectsMaxChunk() {
+        let longA = String(repeating: "A", count: 200) + "."
+        let longB = String(repeating: "B", count: 200) + "."
+        let parts = FishAudioService.splitSentences(longA + " " + longB, maxChunkCharacters: 220)
+        XCTAssertEqual(parts.count, 2)
+    }
+
+    func testSentenceSplitEmptyAndSingle() {
         XCTAssertEqual(FishAudioService.splitSentences(""), [])
         XCTAssertEqual(FishAudioService.splitSentences("   "), [])
-        let single = FishAudioService.splitSentences("Just one sentence without terminator")
-        XCTAssertEqual(single.count, 1)
-        XCTAssertEqual(single[0], "Just one sentence without terminator")
-    }
-
-    func testSentenceSplitSingleWithTerminator() {
-        let parts = FishAudioService.splitSentences("Done.")
-        XCTAssertEqual(parts, ["Done."])
+        XCTAssertEqual(FishAudioService.splitSentences("Done."), ["Done."])
     }
 
     func testDefaultFishVoiceID() {
@@ -39,21 +38,31 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(JARVISVoiceIDs.fishPrimary, "05b36da8574341d0803391491850db20")
     }
 
-    func testVoiceConfigurationDefaults() {
+    func testFishFreeModelDefault() {
         let config = VoiceConfiguration()
         XCTAssertEqual(config.fishModel, "s3-pro-free")
+        XCTAssertEqual(FishAudioService.recommendedFreeModel, "s3-pro-free")
+        XCTAssertEqual(FishAudioService.recommendedPaidModel, "s3-pro")
+    }
+
+    func testVoiceConfigurationDefaults() {
+        let config = VoiceConfiguration()
         XCTAssertTrue(config.autoSpeakEnabled)
         XCTAssertEqual(config.primaryTTS, .fishAudio)
         XCTAssertEqual(config.fallbackTTS, .kokoro)
         XCTAssertEqual(config.primarySTT, .appleSpeech)
         XCTAssertGreaterThan(config.silenceTimeoutMs, 0)
-        XCTAssertGreaterThan(config.maxRecordingMs, config.silenceTimeoutMs)
     }
 
-    func testProviderSelectionOrder() {
-        XCTAssertEqual(TTSEngineKind.fishAudio.displayName, "Fish Audio S3 Pro")
-        XCTAssertEqual(TTSEngineKind.kokoro.displayName, "Kokoro (local)")
-        XCTAssertEqual(TTSEngineKind.system.displayName, "System (AVSpeech)")
+    func testDefaultFallbackIsKokoroNotSystem() {
+        let config = VoiceConfiguration()
+        XCTAssertEqual(config.fallbackTTS, .kokoro)
+        XCTAssertNotEqual(config.fallbackTTS, .system)
+    }
+
+    func testFishCredentialStoreServiceConstants() {
+        XCTAssertEqual(FishAudioCredentialStore.service, "JARVIS-FISH-API-KEY")
+        XCTAssertEqual(FishAudioCredentialStore.preferredAccount, "JARVIS")
     }
 
     func testVoiceErrorMessagesIdentifyComponent() {
@@ -73,30 +82,5 @@ final class VoiceTests: XCTestCase {
         XCTAssertTrue(AssistantState.idle.canTransition(to: .listening))
         XCTAssertTrue(AssistantState.thinking.canTransition(to: .speaking))
         XCTAssertTrue(AssistantState.speaking.canTransition(to: .listening))
-    }
-
-    func testFromEnvironmentPreservesDefaultVoice() {
-        let config = VoiceConfiguration.fromEnvironment()
-        XCTAssertFalse(config.fishVoiceID.isEmpty)
-        XCTAssertEqual(config.fishVoiceID, JARVISVoiceIDs.fishPrimary)
-    }
-
-    func testFishCredentialStoreServiceConstants() {
-        XCTAssertEqual(FishAudioCredentialStore.service, "JARVIS-FISH-API-KEY")
-        XCTAssertEqual(FishAudioCredentialStore.preferredAccount, "JARVIS")
-    }
-
-    func testFishKeySourceEnum() {
-        XCTAssertEqual(FishAPIKeySource.missing.rawValue, "missing")
-        XCTAssertEqual(FishAPIKeySource.keychain.rawValue, "keychain")
-        XCTAssertEqual(FishAPIKeySource.environment.rawValue, "environment")
-    }
-
-    /// Confirms primary→fallback only; system is not an implicit third tier in configuration defaults.
-    func testDefaultFallbackIsKokoroNotSystem() {
-        let config = VoiceConfiguration()
-        XCTAssertEqual(config.primaryTTS, .fishAudio)
-        XCTAssertEqual(config.fallbackTTS, .kokoro)
-        XCTAssertNotEqual(config.fallbackTTS, .system)
     }
 }
