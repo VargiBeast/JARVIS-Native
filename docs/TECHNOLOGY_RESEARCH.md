@@ -1,59 +1,29 @@
-# TECHNOLOGY RESEARCH — J.A.R.V.I.S. Native on Apple Silicon
+# Architecture decision for Apple Silicon
 
-**Date:** 2026-12-21  
-**Hardware assumption:** Mac Studio M2 Max (unified memory; exact config to be confirmed by user diagnostic).  
-**macOS target:** 14+
+**Keep the application, policy, planning and data model in Swift.** Keep Ollama behind ModelProvider and permit narrowly scoped optional voice helpers. The existing application already has a hybrid deployment when Whisper CLI, MLX Whisper or Kokoro is selected. The project does not require embedding a second interpreter or owning another inference runtime to use those integrations.
 
-## 1. Programming Languages
+## Language comparison
 
-| Language | Role | Verdict | Rationale |
-|----------|------|---------|-----------|
-| Swift | Primary | **Keep** | Native macOS integration, SwiftUI, actors, Accessibility, CGEvent, ScreenCaptureKit. Lowest overhead. |
-| Python | Optional ML research | Defer | Useful for prototyping but adds process overhead. Not needed for production path. |
-| Rust | Performance-critical | Defer | No current bottleneck justifies FFI cost. |
-| C++ | Inference kernels | Via existing runtimes | Already used inside Ollama / llama.cpp / MLX. |
+| Architecture | macOS, UI and automation | Apple Silicon, AI, vision and voice | Concurrency, safety and long-running operation | Development, distribution and debugging |
+|---|---|---|---|---|
+| Swift application with Apple frameworks | Direct SwiftUI, AppKit, Accessibility, ScreenCaptureKit and Keychain. Keep consent on MainActor. | Native ARM64. Vision locates text. Speech and AVFoundation cover recognition, capture and synthesis. Core ML or MLX Swift could run supported models. | Actor isolation and value semantics help protect session state. ARC cycles, CF casts, callback lifetime and UI actor blocking still need review. | One package, debugger and signing workflow. Native APIs are SDK-dependent. Fewer model conversion tools than Python. |
+| Swift with Python worker | Use a typed process boundary. Keep all UI and permissions in Swift. | Fast experiments with MLX, transformer libraries, computer vision and Kokoro. Native tensor kernels perform most heavy computation. | Conventional CPython builds serialize Python bytecode under the GIL. Processes isolate interpreter failure but add startup, copies, cancellation and process cleanup costs. | Fast library adoption. Virtual environments, architecture-specific wheels, model caches, child logs and notarization complicate deployment. Useful for optional adapters. |
+| Swift with Rust library | Swift keeps AX, window ownership and UI. A C ABI or generated bindings must communicate ownership and cancellation. | ARM64 native. Candidate for a profiled CPU-bound indexer or audio transform. ML, vision and voice still need backends or framework bridges. | Ownership and Send/Sync help with long-lived parallel workers. Unsafe foreign calls, panic boundaries and mismatched executors remain risks. | Cargo plus SwiftPM, binary slices and mixed stack traces. No measured bottleneck here requiring a Rust component. |
+| Swift with C++ runtime | Keep the application in Swift. Prefer a narrow API for tensor or audio work. | llama.cpp offers GGUF and Apple GPU acceleration. whisper.cpp supplies existing local speech recognition. OpenCV could help when Vision lacks an operator. | Mature parallel kernels. Buffer lifetime, exceptions, pointer safety and callback shutdown require explicit contracts. In-process inference shares the app crash domain. | Swift C++ interoperability reduces wrapper code. CMake, ABI constraints, sanitizers, shader resources and multiple toolchains add work. A CLI is adequate today. |
+| Swift with Objective-C or Objective-C++ | Direct Cocoa interop, useful for legacy delegate or exception boundaries. SwiftUI composition stays Swift. | Native compilation, same Apple frameworks. Objective-C++ can bridge a C++ vision or speech SDK. No inherent acceleration over Swift for an identical framework call. | ARC and GCD support services. Nullability, dynamic dispatch, manual CF lifetime and missing actor checks cross the boundary. | Excellent Xcode support, more headers and bridging contracts. Add a small adapter only when a required SDK cannot be expressed cleanly in Swift. |
 
-**Decision:** Remain Swift-first. Hybrid only if measured benefit exceeds maintenance cost.
+The strongest present benefits are access to existing speech models and independent restart of inference. Those benefits already exist through process boundaries. A second language for the action loop would duplicate authority, make stop propagation harder to audit and add overhead to a workflow dominated by waiting for other apps.
 
-## 2. Local Inference Engines (Apple Silicon, late 2026)
+## Runtime evidence and implications
 
-| Engine | Status on Mac | Strengths | Weaknesses | Recommendation |
-|--------|---------------|-----------|------------|----------------|
-| Ollama (v0.40+) | Mature | Easy model management, OpenAI-compatible API, now uses MLX for supported architectures by default | HTTP process boundary | **Current production path** — keep |
-| MLX / mlx-swift | Excellent | Purpose-built for unified memory, Neural Accelerator use on M3+, lower latency, in-process possible | Model format specific, still evolving Swift bindings | **Future in-process path** for latency-critical chat |
-| llama.cpp (Metal) | Excellent | Widest model support (GGUF), mature | Slightly behind MLX on large models | Fallback |
-| Core ML | Good for smaller models | ANE utilization, app-store friendly | Poor for long-context LLM generation | Not primary for chat |
-| oMLX / Splash / Genie | Specialized | High throughput for agents | Additional dependency | Monitor |
+- [Ollama chat](https://docs.ollama.com/api/chat) streams message fragments and returns nanosecond load and evaluation counters. [Structured outputs](https://docs.ollama.com/capabilities/structured-outputs) accept a JSON schema. Schema conformance only checks shape. ToolProposal decodes and allowlists a draft. The model sees the supplied goal only. An external daemon adds HTTP and JSON cost but handles model lifecycle. Inspect the installed version, quantization, resident models and memory pressure before attributing a delay to HTTP.
+- [MLX](https://github.com/ml-explore/mlx) documents lazy evaluation and shared CPU/GPU memory. [MLX Swift](https://github.com/ml-explore/mlx-swift) offers Swift bindings. An in-process implementation could reduce serialization and improve cancellation control. Synchronize lazy work before measuring and account for tokenization, weights, KV cache, shader packaging, peak app memory and crash isolation. No evidence establishes a faster path on the target Mac.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) supports local GGUF inference and multiple backends. A comparable server run isolates HTTP from runtime effects. In-process C++ adds lifetime and cancellation obligations. [Swift interop](https://www.swift.org/documentation/cxx-interop/) documents supported types and ownership caveats.
+- [Core ML](https://developer.apple.com/documentation/coreml) supports deployment of converted models. [Compute units](https://developer.apple.com/documentation/coreml/mlcomputeunits) constrain eligible CPU, GPU and Neural Engine execution. Eligibility does not guarantee placement. Verify with Instruments. [Metal](https://developer.apple.com/metal/) targets GPU workloads. [Accelerate](https://developer.apple.com/accelerate/) provides vector DSP and image processing. Profile PCM conversion and image processing first. Shared memory also means simultaneous GPU rendering and inference can compete.
+- [Vision text regions](https://developer.apple.com/documentation/vision/vndetecttextrectanglesrequest) give spatial evidence without retaining recognized text. AX identifies actionable controls. OCR, screenshot semantics and deterministic control identities solve different problems. Screen changes alone cannot establish success.
+- [Speech](https://developer.apple.com/documentation/speech) availability varies by locale and device. Require on-device support for the Apple path. [AVSpeechSynthesizer](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer) avoids cloud credentials. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) is the existing optional local CLI. Measure word errors, silence handling, first audible output and interruption on the same recorded clips. Fish requires consent, network access and potentially billing. Kokoro needs a trusted Python installation with cached weights.
+- [Python threading](https://docs.python.org/3/library/threading.html) describes the GIL and free-threaded alternatives. [Rust FFI](https://doc.rust-lang.org/nomicon/ffi.html) explains unsafe boundaries, callbacks and resource ownership. Neither language automatically improves an external model call.
 
-**Sources:** Ollama release notes (MLX default for supported models Sep 2026+), Apple ML research on MLX, community benchmarks (M4/M5 Max ~90-145 tok/s on mid-size models with 4-bit).
+## Decision gate
 
-**Decision:** Stay with Ollama HTTP for reliability and model ecosystem. Plan optional in-process MLX provider for TTFT-sensitive paths once mlx-swift bindings are production-stable. No paid APIs without explicit approval.
-
-## 3. Model Ecosystem Recommendations (roles)
-
-- **General / Fast response:** Qwen3-8B or Gemma-4-E2B class (4-bit) via Ollama — good balance.
-- **Complex reasoning / Coding:** Larger Qwen3 / DeepSeek-class when memory allows; route only when intent classifier detects complexity.
-- **Vision / Screen understanding:** Keep ScreenCaptureKit + optional VLM (Qwen-VL class) for semantic understanding; AX remains primary for structured UI.
-- **Embeddings / Rerank:** Local small models or Apple's Accelerate/CoreML where possible.
-- **Speech:** Current Whisper CLI + Fish/Kokoro is acceptable; monitor native Speech framework improvements.
-
-## 4. Visual / UI Technologies
-
-- SwiftUI + Liquid Glass materials (macOS 26 / Tahoe style) — already used via custom GlassSurface.
-- Reference image is a high-fidelity dark holographic dashboard with central globe, status cards, live view, and quick actions. Closest native implementation: continue custom glass panels + OrbVisualizerView, refine spacing, typography, and glow to match reference more closely.
-- Avoid heavy custom Metal for UI unless needed for the globe animation.
-
-## 5. Rejected or Deferred
-
-- Full rewrite in another language: no measured benefit.
-- Immediate switch away from Ollama: unnecessary disruption.
-- Cloud APIs by default: violates local-first and requires user approval for cost/privacy.
-
-## 6. Next Engineering Actions
-
-1. User runs consolidated diagnostic (chip, memory, Ollama version, model list).
-2. Measure current chat TTFT and voice latency on actual Mac.
-3. Prototype optional MLX in-process path behind feature flag if benchmarks show clear win.
-4. Refine UI to reference image fidelity.
-
-**Verification status:** Research based on public 2026 sources. Actual Mac performance NOT YET MEASURED.
+No engine migration or new runtime prototype is recommended from this evidence. First capture the [baseline](PERFORMANCE.md). If profiling identifies a material host-side bottleneck, compare equivalent model family, quantization, prompt template, sampling, context, output limit and residency under the same power mode. Record model-specific differences and cold versus warm distributions, memory pressure, task accuracy, cancellation and UI frame times. Require a repeatable improvement at equal quality and a signed offline package before replacing a provider. No target runtime benchmark or model download was performed on Linux.

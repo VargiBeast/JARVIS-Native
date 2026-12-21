@@ -1,3 +1,5 @@
+> Historical design record from before this development pass. For current behavior, limits and verification use the [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md) and [verification record](VERIFICATION.md).
+
 # Technical Decisions — J.A.R.V.I.S. Native
 
 ## TD-001: Swift is the primary language and intelligence layer

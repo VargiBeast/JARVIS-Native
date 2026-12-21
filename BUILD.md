@@ -1,57 +1,69 @@
-# Building J.A.R.V.I.S. Native on macOS
+# Build and verify on macOS
 
-**Environment note:** This repository was authored from a Linux environment. No Xcode build was performed. You must build on an Apple Silicon Mac with Xcode 15+ (macOS 14+ SDK).
+Use macOS 14+, Swift 6 and the full Xcode 16+ toolchain. Xcode 26 is preferred for native Liquid Glass. The fallback uses SwiftUI materials. No Swift or Xcode installation was attempted on Linux.
 
-## Requirements
+## Obtain the development branch
 
-- macOS 14 Sonoma or later
-- Xcode 15 or later
-- Apple Silicon recommended
+~~~bash
+git clone --branch codex/development --single-branch https://github.com/VargiBeast/JARVIS-Native.git JARVIS-Native-review
+cd JARVIS-Native-review
+git status --short --branch
+git rev-parse HEAD
+~~~
 
-## Option A — Open as Swift Package (fastest)
+Alternatively unzip the delivered archive and enter its JARVIS-Native folder. Git commands only apply to the checkout. Before running the app, quit any existing instance and use a disposable macOS account or back up the existing database. Launch applies a schema migration and 30-day unsaved conversation retention.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/VargiBeast/JARVIS-Native.git
-   cd JARVIS-Native
-   ```
-2. Open in Xcode:
-   ```bash
-   open Package.swift
-   ```
-3. Select the **JARVIS** scheme and a **My Mac** destination.
-4. Press **⌘R** to build and run.
+~~~bash
+db="$HOME/Library/Application Support/JARVIS/jarvis.sqlite"
+if test -f "$db"; then
+  umask 077
+  backup="$(mktemp -d "$HOME/JARVIS-backup.XXXXXXXX")"
+  sqlite3 "$db" ".backup '$backup/jarvis.sqlite'"
+  sqlite3 "$backup/jarvis.sqlite" 'PRAGMA quick_check;'
+fi
+~~~
 
-SwiftPM will produce a command-line style executable that launches the SwiftUI window.
+## Automated checks
 
-## Option B — Create a proper .app target (recommended for later packaging)
+~~~bash
+bash scripts/verify-mac.sh
+~~~
 
-1. In Xcode: **File → New → Project → macOS → App**.
-2. Product Name: `JARVIS`, Interface: SwiftUI, Language: Swift.
-3. Delete the default `ContentView.swift` / `App` files Xcode created.
-4. Add all files under `Sources/JARVIS/` to the new app target (drag into the project navigator, check the app target).
-5. Set minimum deployment to macOS 14.
-6. Build and run (⌘R).
+The script stops on the first failure. Run the individual commands below to collect independent failures. Check that the filtered run actually names both original tests and that both XCTest and Swift Testing summaries appear in full runs.
 
-Later phases will convert this into a full signed `.app` bundle with entitlements for Accessibility, Screen Recording, and Microphone.
+~~~bash
+sw_vers
+xcodebuild -version
+swift --version
+swift package describe
+swift build -Xswiftc -strict-concurrency=complete
+swift test --filter 'emptyModelResponseIsReportedAsFailure|applicationCoreReportsProviderErrorsAndMissingModels'
+swift test
+swift test -c release
+swift test --sanitize=thread
+python3 -B scripts/test_benchmark.py -v
+python3 scripts/check_sqlite.py
+bash scripts/package-mac.sh
+~~~
 
-## What you should see
+The legacy import tests expect /usr/bin/sqlite3. Check all warnings, particularly ConversationsView list and bubble closures, actor-bound callbacks and availability. The packaging script prints a unique .build/preview…/JARVIS.app path. Open that exact bundle with Finder or the following command from the repository.
 
-- Dark window with permanent left sidebar (Home selected).
-- Central holographic Earth / energy orb (visual only).
-- Right-side Live View panel marked **Not implemented**.
-- Bottom input bar (disabled — visual foundation only).
-- Clicking sidebar items switches between Home and the other placeholder screens.
+~~~bash
+app="$(ls -dt .build/preview.*/JARVIS.app | head -1)"
+codesign --verify --strict --verbose=2 "$app"
+plutil -lint "$app/Contents/Info.plist"
+open "$app"
+~~~
 
-## What is intentionally not present
+The bundle supplies microphone and speech usage strings and SwiftPM resources. It is ad hoc signed for development only. Rebuilds may require regranting permissions. Do not issue a release based on these checks alone.
 
-- No Python process
-- No Ollama / model calls
-- No real screen capture
-- No voice recognition or TTS
-- No message sending
+## Acceptance checklist
 
-## Troubleshooting
-
-- If the window is blank, ensure the scheme is **JARVIS** and the destination is **My Mac**.
-- If Swift version errors appear, use Xcode 15.2+ with Swift 5.9+.
+1. Verify Home at 1440×900 and a smaller window. Check scrolling, globe texture, Reduce Motion, live metrics, activity timestamps, contrast, keyboard focus and Shift-Command-J. Confirm the HUD hides output by default and shares conversation state.
+2. Run ollama list and ollama ps. Configure a loopback endpoint and an installed chat tag. Verify a missing tag, an unused local port, recovery after correcting the endpoint, and optional short routing. Submit a long reply, cancel it, start a new one and switch conversations. Confirm partial text, stopped timer, no stale chunks, no replay and final metrics after restart.
+3. Create a synthetic note from a completed reply. Confirm no recall until approval. Test a matching and unrelated prompt. Edit it and verify revocation. Relaunch and verify note persistence with recall off. Delete the note and search for it. Import a disposable legacy fixture twice. Confirm unchanged thread counts, FTS deletion, saved-thread retention and an interrupted turn reopening as cancelled.
+4. Deny and then grant microphone access. Test press, release, silence, short taps, long speech, interruption and cancellation. Test on-device Apple Speech, missing CLI, system voice and cached Kokoro when available. Leave Fish disabled unless intentionally testing an authorized account. Verify no old answer plays after a failed turn.
+5. Deny Screen Recording, then choose a disposable window. Verify preview, layout counts, pause, resume, stop and closing that source. Confirm no switch to another window or entire display. Navigate away and verify capture stops.
+6. Preview Open Calculator with control off. Enable it explicitly and verify Calculator becomes frontmost. Repeat with Calculator already foreground via the three-second Computer switch window. Test a missing app, a negated instruction, unsupported compound goal and an ordinary conversation mentioning Safari. No unrelated input should occur.
+7. Use a harmless disposable test window with one Apply button that disables itself. Grant Accessibility only to the tested app. Switch to the target during both countdowns. Check preview, approval expiry, wrong window, moved or obscured button, approval replay, emergency stop and explicit reset. A failed verification must never repeat the press. Test Suggest with local model and confirm it only edits the draft.
+8. Follow [performance protocol](docs/PERFORMANCE.md). Inspect the database after quitting with sqlite3 "$db" 'PRAGMA user_version; PRAGMA quick_check; PRAGMA foreign_key_check;'. Expect 2, ok and no foreign-key rows. Record exact build, suite counts, permission failures and timings. Redact personal content.
