@@ -1,4 +1,5 @@
 import Foundation
+import Vision
 import JARVISCore
 
 /// Continuous screen observation with throttling, change detection, World Model sync.
@@ -7,9 +8,10 @@ public actor LiveViewService {
     private let worldModel: InMemoryWorldModel
     private var status: LiveViewStatus
     private var loopTask: Task<Void, Never>?
+    private var revision = 0
+    private var capturing: Int?
     private var lastHash: String?
     private var minimumInterval: Double
-    private var visionModelName: String?
 
     public init(
         capturer: any ScreenCapturing,
@@ -25,7 +27,6 @@ public actor LiveViewService {
     public func currentStatus() -> LiveViewStatus { status }
 
     public func setVisionModel(_ name: String?) {
-        visionModelName = name
         status.activeVisionModel = name
     }
 
@@ -34,8 +35,11 @@ public actor LiveViewService {
     }
 
     public func start(target: LiveViewTarget) async throws {
+        stop()
+        let session = revision
         status.state = .requestingPermission
         let permitted = await capturer.requestPermission()
+        guard session == revision, !Task.isCancelled else { throw CancellationError() }
         guard permitted else {
             status.state = .permissionDenied
             status.lastError = ScreenCaptureError.permissionDenied.localizedDescription
@@ -50,6 +54,8 @@ public actor LiveViewService {
 
     public func pause() {
         guard status.state == .active else { return }
+        revision += 1
+        status.isProcessingVision = false
         status.state = .paused
         loopTask?.cancel()
         loopTask = nil
@@ -62,6 +68,11 @@ public actor LiveViewService {
     }
 
     public func stop() {
+        revision += 1
+        lastHash = nil
+        status.lastError = nil
+        status.target = nil
+        status.lastObservation = nil
         status.state = .stopping
         loopTask?.cancel()
         loopTask = nil
@@ -72,28 +83,46 @@ public actor LiveViewService {
 
     private func startLoop() {
         loopTask?.cancel()
-        loopTask = Task { [minimumInterval] in
+        loopTask = Task { [weak self, minimumInterval] in
             while !Task.isCancelled {
-                await self.captureOnce()
-                let state = await self.readState()
-                if state != .active { break }
-                try? await Task.sleep(nanoseconds: UInt64(minimumInterval * 1_000_000_000))
+                do { try await Task.sleep(for: .seconds(minimumInterval)) } catch { return }
+                guard await self?.readState() == .active else { return }
+                await self?.captureOnce()
             }
         }
     }
 
-    private func readState() -> LiveViewState {
-        status.state
+    private func readState() -> LiveViewState { status.state }
+
+    // Keep spatial counts only. No text, pixels or window titles go to a model.
+    private static func layout(_ data: Data) async -> String? {
+        let request = VNDetectTextRectanglesRequest()
+        request.reportCharacterBoxes = false
+        do {
+            try VNImageRequestHandler(data: data, options: [:]).perform([request])
+            let boxes = request.results ?? []
+            let left = boxes.filter { $0.boundingBox.midX < 0.5 }.count
+            return "\(boxes.count) text regions · \(left) left · \(boxes.count - left) right"
+        } catch { return nil }
     }
 
     public func captureOnce() async {
         guard status.state == .active || status.state == .paused else { return }
-        guard let target = status.target else { return }
+        guard let target = status.target, capturing != revision else { return }
+        let session = revision
+        capturing = session
+        defer { if capturing == session { capturing = nil } }
         do {
             let (data, width, height, hash) = try await capturer.captureFrame(target: target)
+            guard session == revision, !Task.isCancelled else { return }
             status.framesCaptured += 1
             let changed = (lastHash == nil) || (lastHash != hash)
-            lastHash = hash
+            if !changed, var previous = status.lastObservation {
+                previous.capturedAt = .now
+                previous.changeFromPrevious = false
+                status.lastObservation = previous
+                return
+            }
 
             status.lastFramePNG = data
 
@@ -109,29 +138,36 @@ public actor LiveViewService {
 
             if changed {
                 status.isProcessingVision = true
-                observation.summary = "\(width)x\(height)"
+                status.visionInvocations += 1
+                let summary = await Self.layout(data)
+                guard session == revision else { return }
+                observation.summary = summary ?? "\(width)×\(height) · layout unavailable"
                 observation.detectedAppName = target.applicationName
                 observation.detectedWindowTitle = target.kind == .applicationWindow ? target.displayName : nil
-                observation.visionModel = visionModelName
-                status.visionInvocations += 1
+                observation.visionModel = summary == nil ? nil : "Apple Vision"
                 try await syncWorldModel(observation)
+                guard session == revision else { return }
+                lastHash = hash
                 status.isProcessingVision = false
             }
 
             status.lastObservation = observation
             status.lastError = nil
         } catch is CancellationError {
-            status.lastError = ScreenCaptureError.cancelled.localizedDescription
+            guard session == revision else { return }
+            status.isProcessingVision = false
         } catch {
+            guard session == revision else { return }
+            status.lastFramePNG = nil
+            status.lastObservation = nil
             status.lastError = error.localizedDescription
-            if status.state == .active {
-                status.state = .failed
-            }
+            status.state = .failed
             status.isProcessingVision = false
         }
     }
 
     private func syncWorldModel(_ observation: ScreenObservation) async throws {
+        var observed: [WorldEntity] = []
         if let appName = observation.detectedAppName, !appName.isEmpty {
             let app = WorldEntity(
                 type: .application,
@@ -143,7 +179,7 @@ public actor LiveViewService {
                 provenance: .observed,
                 confidence: 0.85
             )
-            try await worldModel.upsertEntity(app)
+            observed.append(app)
         }
         if let title = observation.detectedWindowTitle, !title.isEmpty {
             let window = WorldEntity(
@@ -157,8 +193,9 @@ public actor LiveViewService {
                 provenance: .observed,
                 confidence: 0.8
             )
-            try await worldModel.upsertEntity(window)
+            observed.append(window)
         }
+        try await worldModel.replaceDesktopEntities(observed, source: "live")
         await worldModel.recordHistorySnapshot(label: "live-view-\(observation.id.uuidString.prefix(8))")
     }
 }

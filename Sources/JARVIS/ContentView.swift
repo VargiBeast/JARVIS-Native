@@ -6,23 +6,30 @@ struct ContentView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
 
+    @AppStorage("rotatingEarth") private var rotatingEarth = false
+
     var body: some View {
         ZStack {
             // 1. Deep space midnight navy background + atmospheric flares + subtle orbital arcs
             CosmicBackdropView()
+            if appState.selectedDestination == .home && !rotatingEarth {
+                Projection(active: intelligence.isGenerating)
+            }
 
             // 2. Main shell matching reference layout:
             //    Top bar full width, Sidebar tall floating on left,
             //    Destination view + bottom InputBar sharing right workspace.
             VStack(spacing: 0) {
                 TopStatusBar()
-                    .frame(height: 52)
+                    .frame(height: 72)
 
-                HStack(alignment: .top, spacing: 14) {
-                    SidebarView()
-                        .frame(width: 242)
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(spacing: 8) {
+                        SidebarView()
+                        SignalBars(active: intelligence.isGenerating).frame(height: 24)
+                    }.frame(width: 204)
 
-                    VStack(spacing: 12) {
+                    VStack(spacing: 9) {
                         destinationView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -30,7 +37,7 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .padding(.bottom, 14)
             }
         }
@@ -54,6 +61,7 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .top)
                 .allowsHitTesting(false)
         )
+        .frame(minWidth: 1050, minHeight: 650)
         .preferredColorScheme(.dark)
     }
 
@@ -218,7 +226,7 @@ private struct TopStatusBar: View {
                         radius: 5
                     )
 
-                Text(intelligence.backendStatus.title)
+                Text(intelligence.backendStatus.isConnected ? "Online" : intelligence.backendStatus.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary)
 
@@ -226,7 +234,7 @@ private struct TopStatusBar: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 1, height: 12)
 
-                Text(intelligence.backendStatus.detail)
+                Text(intelligence.modelAvailability == .installed ? (intelligence.isGenerating ? "Thinking…" : "Ready to assist") : intelligence.backendStatus.isConnected ? "Check model" : intelligence.backendStatus.detail)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
             }
@@ -242,19 +250,20 @@ private struct TopStatusBar: View {
             HStack {
                 // Leave room for macOS window traffic lights
                 HStack(spacing: 11) {
-                    MiniOrbEmblem(size: 30)
+                    MiniOrbEmblem(size: 36)
 
                     Text(JARVISIdentity.displayName)
                         .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(JARVISTheme.Colors.textPrimary)
                         .tracking(1.6)
                 }
-                .padding(.leading, 72)
+                .padding(.leading, 90)
 
                 Spacer()
 
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     HStack(spacing: 12) {
+                        Image(systemName: "clock").foregroundStyle(.secondary)
                         Text(context.date.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.88))
@@ -263,9 +272,10 @@ private struct TopStatusBar: View {
                         Text(context.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
                             .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                        Image(systemName: "waveform").foregroundStyle(.cyan)
                     }
                 }
-                .padding(.trailing, 18)
+                .padding(.trailing, 24)
             }
         }
     }

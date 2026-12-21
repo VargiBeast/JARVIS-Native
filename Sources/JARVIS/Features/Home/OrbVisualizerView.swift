@@ -96,6 +96,7 @@ struct OrbVisualizerView: View {
 // MARK: - SceneKit Earth
 
 struct EarthSceneView: NSViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var accent: NSColor
 
     func makeCoordinator() -> Coordinator {
@@ -109,7 +110,7 @@ struct EarthSceneView: NSViewRepresentable {
         view.wantsLayer = true
         view.layer?.isOpaque = false
         view.layer?.backgroundColor = NSColor.clear.cgColor
-        view.isPlaying = true
+        view.isPlaying = !reduceMotion
         view.allowsCameraControl = false
         view.autoenablesDefaultLighting = false
         view.antialiasingMode = .multisampling4X
@@ -118,7 +119,11 @@ struct EarthSceneView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: SCNView, context: Context) {
+        nsView.isPlaying = !reduceMotion
+        nsView.scene?.isPaused = reduceMotion
         let c = context.coordinator
+        guard c.lastAccent != accent else { return }
+        c.lastAccent = accent
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0.45
         for mat in c.ringMaterials {
@@ -135,6 +140,7 @@ struct EarthSceneView: NSViewRepresentable {
     }
 
     final class Coordinator {
+        var lastAccent: NSColor?
         var ringMaterials: [SCNMaterial] = []
         var beamMaterials: [SCNMaterial] = []
         var atmoMaterial: SCNMaterial?
@@ -502,11 +508,14 @@ struct EarthSceneView: NSViewRepresentable {
     }
 
     private func loadEarthTexture() -> NSImage? {
-        if let url = Bundle.module.url(forResource: "earth-day", withExtension: "jpg"),
+        let packaged = Bundle.main.url(forResource: "JARVIS_JARVIS", withExtension: "bundle")
+            .flatMap { Bundle(url: $0) }
+        let resources = packaged ?? Bundle.module
+        if let url = resources.url(forResource: "earth-day", withExtension: "jpg"),
            let img = NSImage(contentsOf: url) {
             return img
         }
-        if let url = Bundle.module.url(forResource: "earth-day", withExtension: "jpg", subdirectory: "Earth"),
+        if let url = resources.url(forResource: "earth-day", withExtension: "jpg", subdirectory: "Earth"),
            let img = NSImage(contentsOf: url) {
             return img
         }

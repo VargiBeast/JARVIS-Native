@@ -36,10 +36,6 @@ public struct WhisperCLISpeechRecognitionService: SpeechRecognizing {
         try audioWAV.write(to: wavURL)
         defer { try? FileManager.default.removeItem(at: wavURL) }
 
-        if VoiceConfiguration.voiceDebugEnabled {
-            try? audioWAV.write(to: URL(fileURLWithPath: "/tmp/jarvis-last.wav"))
-        }
-
         let lang = configuration.whisperLanguage.isEmpty ? "no" : configuration.whisperLanguage
         let process = Process()
         process.executableURL = URL(fileURLWithPath: cli)
@@ -50,43 +46,12 @@ public struct WhisperCLISpeechRecognitionService: SpeechRecognizing {
             "-l", lang,
             "--no-timestamps"
         ]
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-
-        do {
-            try process.run()
-        } catch {
-            throw VoiceError.transcriptionFailed("Failed to launch whisper-cli: \(error.localizedDescription)")
+        let outData = try await VoiceProcess.run(process)
+        guard process.terminationStatus == 0 else {
+            throw VoiceError.transcriptionFailed("whisper-cli exit \(process.terminationStatus)")
         }
-
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                process.waitUntilExit()
-                cont.resume()
-            }
-        }
-
-        let outData = stdout.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-        let outText = String(data: outData, encoding: .utf8) ?? ""
-        let errText = String(data: errData, encoding: .utf8) ?? ""
-
-        if process.terminationStatus != 0 {
-            let msg = errText.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw VoiceError.transcriptionFailed(
-                msg.isEmpty ? "whisper-cli exit \(process.terminationStatus)" : msg
-            )
-        }
-
-        let text = parseWhisperOutput(outText)
-        if text.isEmpty {
-            // Some builds print only to stderr progress + empty transcript.
-            let alt = parseWhisperOutput(errText)
-            if alt.isEmpty { throw VoiceError.emptyTranscript }
-            return alt
-        }
+        let text = parseWhisperOutput(String(decoding: outData, as: UTF8.self))
+        if text.isEmpty { throw VoiceError.emptyTranscript }
         return text
     }
 
@@ -135,9 +100,34 @@ private final class SpeechTaskBox: @unchecked Sendable {
     private var _task: SFSpeechRecognitionTask?
     private var _settled = false
 
-    var task: SFSpeechRecognitionTask? {
-        get { lock.lock(); defer { lock.unlock() }; return _task }
-        set { lock.lock(); _task = newValue; lock.unlock() }
+    private var continuation: CheckedContinuation<String, Error>?
+
+    func install(_ continuation: CheckedContinuation<String, Error>) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !_settled else { return false }
+        self.continuation = continuation
+        return true
+    }
+
+    func attach(_ task: SFSpeechRecognitionTask) {
+        lock.lock()
+        if _settled { lock.unlock(); task.cancel(); return }
+        _task = task
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        guard !_settled else { lock.unlock(); return }
+        _settled = true
+        let pending = continuation
+        let running = _task
+        continuation = nil
+        _task = nil
+        lock.unlock()
+        running?.cancel()
+        pending?.resume(throwing: CancellationError())
     }
 
     func markSettled() -> Bool {
@@ -145,6 +135,8 @@ private final class SpeechTaskBox: @unchecked Sendable {
         defer { lock.unlock() }
         if _settled { return false }
         _settled = true
+        _task = nil
+        continuation = nil
         return true
     }
 }
@@ -191,22 +183,10 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
         try audioWAV.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
 
-        do {
-            return try await runRecognition(
-                recognizer: recognizer,
-                url: url,
-                onDeviceOnly: recognizer.supportsOnDeviceRecognition
-            )
-        } catch VoiceError.emptyTranscript {
-            throw VoiceError.emptyTranscript
-        } catch {
-            if recognizer.supportsOnDeviceRecognition {
-                if let text = try? await runRecognition(recognizer: recognizer, url: url, onDeviceOnly: false) {
-                    return text
-                }
-            }
-            throw error
+        guard recognizer.supportsOnDeviceRecognition else {
+            throw VoiceError.transcriptionFailed("On-device recognition unavailable for this locale.")
         }
+        return try await runRecognition(recognizer: recognizer, url: url, onDeviceOnly: true)
     }
 
     private final class UncheckedRecognizerBox: @unchecked Sendable {
@@ -244,36 +224,41 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
         request.requiresOnDeviceRecognition = onDeviceOnly
         let box = SpeechTaskBox()
 
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
-            box.task = recognizerBox.recognizer.recognitionTask(with: request) { result, error in
-                if let error {
-                    guard box.markSettled() else { return }
-                    box.task = nil
-                    let ns = error as NSError
-                    let msg = error.localizedDescription.lowercased()
-                    if msg.contains("no speech") || msg.contains("no match")
-                        || (ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203)) {
-                        continuation.resume(throwing: VoiceError.emptyTranscript)
-                    } else {
-                        continuation.resume(
-                            throwing: VoiceError.transcriptionFailed(error.localizedDescription)
-                        )
-                    }
+        return try await withTaskCancellationHandler {
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+                guard box.install(continuation) else {
+                    continuation.resume(throwing: CancellationError())
                     return
                 }
-                if let result, result.isFinal {
-                    guard box.markSettled() else { return }
-                    box.task = nil
-                    let transcript = result.bestTranscription.formattedString
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if transcript.isEmpty {
-                        continuation.resume(throwing: VoiceError.emptyTranscript)
-                    } else {
-                        continuation.resume(returning: transcript)
+                let task = recognizerBox.recognizer.recognitionTask(with: request) { result, error in
+                    if let error {
+                        guard box.markSettled() else { return }
+                        let ns = error as NSError
+                        let msg = error.localizedDescription.lowercased()
+                        if msg.contains("no speech") || msg.contains("no match")
+                            || (ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203)) {
+                            continuation.resume(throwing: VoiceError.emptyTranscript)
+                        } else {
+                            continuation.resume(
+                                throwing: VoiceError.transcriptionFailed(error.localizedDescription)
+                            )
+                        }
+                        return
+                    }
+                    if let result, result.isFinal {
+                        guard box.markSettled() else { return }
+                        let transcript = result.bestTranscription.formattedString
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if transcript.isEmpty {
+                            continuation.resume(throwing: VoiceError.emptyTranscript)
+                        } else {
+                            continuation.resume(returning: transcript)
+                        }
                     }
                 }
+                box.attach(task)
             }
-        }
+        } onCancel: { box.cancel() }
     }
 }
 
@@ -295,31 +280,14 @@ public struct MLXWhisperSpeechRecognitionService: SpeechRecognizing {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [cmd, url.path, "--model", "mlx-community/whisper-large-v3-turbo", "--output-format", "txt"]
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        do { try process.run() } catch {
-            throw VoiceError.transcriptionFailed("MLX Whisper not available (\(cmd)).")
-        }
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                process.waitUntilExit()
-                cont.resume()
-            }
-        }
+        process.currentDirectoryURL = url.deletingLastPathComponent()
+        let txtURL = url.deletingPathExtension().appendingPathExtension("txt")
+        defer { try? FileManager.default.removeItem(at: txtURL) }
+        _ = try await VoiceProcess.run(process)
         if process.terminationStatus != 0 {
             throw VoiceError.transcriptionFailed("mlx_whisper exit \(process.terminationStatus)")
         }
-        let txtURL = url.deletingPathExtension().appendingPathExtension("txt")
-        if let text = try? String(contentsOf: txtURL, encoding: .utf8) {
-            try? FileManager.default.removeItem(at: txtURL)
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { throw VoiceError.emptyTranscript }
-            return trimmed
-        }
-        let out = String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let out = try String(contentsOf: txtURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         if out.isEmpty { throw VoiceError.emptyTranscript }
         return out
     }
@@ -339,7 +307,8 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
         case .whisperCLI:
             do {
                 return try await whisper.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch VoiceError.emptyTranscript {
+            } catch is CancellationError { throw CancellationError() }
+            catch VoiceError.emptyTranscript {
                 throw VoiceError.emptyTranscript
             } catch {
                 JARVISLogger.info("Whisper CLI failed, falling back to Apple Speech: \(error.localizedDescription)")
@@ -348,7 +317,8 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
         case .appleSpeech:
             do {
                 return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch VoiceError.emptyTranscript {
+            } catch is CancellationError { throw CancellationError() }
+            catch VoiceError.emptyTranscript {
                 throw VoiceError.emptyTranscript
             } catch {
                 return try await whisper.transcribe(audioWAV: audioWAV, configuration: configuration)
@@ -356,7 +326,8 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
         case .mlxWhisper:
             do {
                 return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch VoiceError.emptyTranscript {
+            } catch is CancellationError { throw CancellationError() }
+            catch VoiceError.emptyTranscript {
                 throw VoiceError.emptyTranscript
             } catch {
                 return try await whisper.transcribe(audioWAV: audioWAV, configuration: configuration)

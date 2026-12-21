@@ -5,6 +5,7 @@ import JARVISServices
 struct SettingsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
+    @AppStorage("rotatingEarth") private var rotatingEarth = false
     @State private var host = "http://localhost:11434"
     @State private var model = "qwen3.5:9b"
     @State private var isApplying = false
@@ -12,16 +13,18 @@ struct SettingsView: View {
     @State private var fishVoiceID = JARVISVoiceIDs.fishPrimary
     @State private var fishAPIKeyDraft = ""
     @State private var keySaveMessage: String?
+    @State private var confirmRemoval = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Toggle("Use rotating 3D Earth on Home", isOn: $rotatingEarth)
                 sectionHeader("OLLAMA CONNECTION")
                 GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {
                         configurationField("Host URL", text: $host)
                         configurationField("Model name", text: $model)
-                        Text("M2 Max 32GB sweet spot: qwen3.5:9b (fast dense). Prefer MLX/NVFP4 tags when Ollama lists them.")
+                        Text("Use a loopback URL and an installed local tag from ollama list.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
                         HStack {
@@ -74,6 +77,18 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
 
+                        Toggle("Allow Fish Audio this session", isOn: $voice.allowCloudSpeech)
+                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. When disabled, Fish selections use macOS speech.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let ms = voice.status.metrics.transcriptionMs {
+                            Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
+                        }
+                        if let ms = voice.status.metrics.timeToFirstAudioMs {
+                            Text(String(format: "First audio buffer %.0f ms", ms)).monospacedDigit()
+                        }
+                        if let ms = voice.status.metrics.playbackMs {
+                            Text(String(format: "Playback service %.0f ms", ms)).monospacedDigit()
+                        }
                         Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
                             ForEach(STTEngineKind.allCases) { engine in
                                 Text(engine.displayName).tag(engine)
@@ -112,6 +127,17 @@ struct SettingsView: View {
                                 .buttonStyle(.borderedProminent)
                                 .disabled(fishAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
+                                Button("Remove saved key", role: .destructive) { confirmRemoval = true }
+                                    .confirmationDialog("Remove this app’s saved Fish key?", isPresented: $confirmRemoval) {
+                                        Button("Remove from Keychain", role: .destructive) {
+                                            voice.allowCloudSpeech = false
+                                            FishAudioCredentialStore.deleteAPIKey()
+                                            voice.refreshCredentialStatus()
+                                            keySaveMessage = voice.configuration.hasFishAPIKey
+                                                ? "A key is still available. Check Keychain and environment overrides."
+                                                : "No Fish key is available."
+                                        }
+                                    }
                                 Button("Clear draft") {
                                     fishAPIKeyDraft = ""
                                 }

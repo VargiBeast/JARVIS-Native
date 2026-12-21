@@ -69,3 +69,29 @@ import JARVISServices
     #expect(status.state == .inactive)
     #expect(status.isProcessingVision == false)
 }
+
+@Test func stopClearsCaptureAndObservation() async throws {
+    let service = LiveViewService(capturer: MockScreenCaptureService())
+    try await service.start(target: LiveViewTarget(kind: .display, displayName: "Test"))
+    await service.captureOnce()
+    let active = await service.currentStatus()
+    #expect(active.lastFramePNG != nil)
+    await service.stop()
+    let stopped = await service.currentStatus()
+    #expect(stopped.lastObservation == nil)
+    #expect(stopped.lastFramePNG == nil)
+    #expect(stopped.target == nil)
+}
+
+@Test func liveViewDoesNotAccumulateEntitiesPerFrame() async throws {
+    let world = InMemoryWorldModel()
+    let target = LiveViewTarget(kind: .applicationWindow, displayName: "Test", applicationName: "Notes")
+    let service = LiveViewService(capturer: MockScreenCaptureService(), worldModel: world)
+    for _ in 0..<3 {
+        try await service.start(target: target)
+        await service.captureOnce()
+        await service.stop()
+    }
+    let applications = await world.entities(ofType: .application)
+    #expect(applications.count == 1)
+}

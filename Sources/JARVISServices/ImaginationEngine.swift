@@ -15,7 +15,7 @@ public actor ImaginationEngine {
                 entityID: entity.id,
                 label: entity.name,
                 role: entity.type.rawValue,
-                attributes: Dictionary(uniqueKeysWithValues: entity.properties.map { ($0.key, $0.value) })
+                attributes: Dictionary(entity.properties.map { ($0.key, $0.value) }, uniquingKeysWith: { _, last in last })
             )
         }
 
@@ -114,5 +114,26 @@ public actor ImaginationEngine {
         outcomes: [SimulationOutcome]
     ) -> SimulationOutcome? {
         outcomes.max { $0.successLikelihood < $1.successLikelihood }
+    }
+}
+
+extension ImaginationEngine {
+    public enum DesktopChoice: Sendable, Equatable { case alreadySatisfied, act, insufficientEvidence }
+
+    /// Prefer a no-input plan when observation already meets the goal. Reject projections
+    /// with another enabled button covering the press point, even for a different label.
+    public func evaluateDesktop(_ prediction: DesktopPrediction, from snapshot: PerceptionSnapshot) -> DesktopChoice {
+        if prediction.matches(snapshot) { return .alreadySatisfied }
+        if case let .disabledButton(_, _, label, frame) = prediction {
+            guard DesktopPrediction.button(label: label, in: snapshot) == prediction else { return .insufficientEvidence }
+            let point = frame.center
+            let covering = snapshot.elements.filter { element in
+                guard element.isEnabled, element.role == "AXButton", let box = element.frame else { return false }
+                return box.x <= point.x && point.x < box.x + box.width &&
+                    box.y <= point.y && point.y < box.y + box.height
+            }
+            guard covering.count == 1 else { return .insufficientEvidence }
+        }
+        return prediction.matches(prediction.project(from: snapshot)) ? .act : .insufficientEvidence
     }
 }

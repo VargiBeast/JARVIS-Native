@@ -1,3 +1,5 @@
+> Historical design record from before this development pass. For current behavior, limits and verification use the [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md) and [verification record](VERIFICATION.md).
+
 # COMPLETE ARCHITECTURE AUDIT — J.A.R.V.I.S. Native
 
 **Date:** 2026-12-21  

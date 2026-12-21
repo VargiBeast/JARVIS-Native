@@ -4,3 +4,14 @@
 .env
 .env.*
 secrets/
+.swiftpm/
+DerivedData/
+*.db
+*.sqlite*
+*.p12
+*.pem
+*.key
+*.xcresult
+*.trace
+__pycache__/
+*.pyc

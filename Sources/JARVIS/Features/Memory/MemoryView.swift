@@ -4,6 +4,7 @@ import JARVISServices
 
 struct MemoryView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
+    @State private var deleting: MemoryItem?
     @State private var title = ""
     @State private var content = ""
     @State private var tier: MemoryTier = .longTerm
@@ -127,6 +128,8 @@ struct MemoryView: View {
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }
 
+                Text("Allow individual long-term notes for related local chat and voice requests this session. Editing or deleting a note revokes recall. Prior replies may still contain details.")
+                    .font(.callout).foregroundStyle(.secondary)
                 ForEach(MemoryTier.allCases, id: \.self) { tier in
                     memorySection(tier)
                 }
@@ -134,6 +137,13 @@ struct MemoryView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .confirmationDialog("Delete this note permanently?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), presenting: deleting) { item in
+            Button("Delete note", role: .destructive) {
+                Task { await intelligence.deleteMemory(id: item.id) }
+            }
         }
         .fileImporter(
             isPresented: $showingImporter,
@@ -147,8 +157,8 @@ struct MemoryView: View {
                     importMessage = "The selected database could not be accessed."
                     return
                 }
-                defer { url.stopAccessingSecurityScopedResource() }
                 Task {
+                    defer { url.stopAccessingSecurityScopedResource() }
                     if let imported = await intelligence.importLegacyDatabase(at: url) {
                         importMessage = "Imported \(imported.importedConversations) conversations and \(imported.importedMessages) messages; skipped \(imported.skippedDuplicates) duplicates."
                     }
@@ -178,6 +188,12 @@ struct MemoryView: View {
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 } else {
                     ForEach(items) { memory in
+                        if tier == .longTerm {
+                            Toggle("Allow recall · " + memory.title, isOn: Binding(
+                                get: { intelligence.approvedNotes.contains(memory.id) },
+                                set: { intelligence.setRecall(memory.id, enabled: $0) }
+                            ))
+                        }
                         MemoryRowView(
                             memory: memory,
                             isEditing: Binding(
@@ -199,7 +215,7 @@ struct MemoryView: View {
                                 Task { await intelligence.updateMemory(updated) }
                             },
                             onDelete: {
-                                Task { await intelligence.deleteMemory(id: memory.id) }
+                                deleting = memory
                             }
                         )
                     }

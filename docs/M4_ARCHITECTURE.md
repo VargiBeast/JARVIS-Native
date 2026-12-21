@@ -1,3 +1,5 @@
+> Historical design record from before this development pass. For current behavior, limits and verification use the [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md) and [verification record](VERIFICATION.md).
+
 # M4 Intelligence Architecture
 
 M4 adds a structured cognitive pipeline on top of the M3 foundation (SQLite memory, Ollama integration, task lifecycle).

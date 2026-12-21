@@ -7,7 +7,7 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Navigation destinations
-            VStack(spacing: 5) {
+            VStack(spacing: 2) {
                 ForEach(NavigationDestination.allCases) { destination in
                     SidebarItem(
                         destination: destination,
@@ -19,7 +19,7 @@ struct SidebarView: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 4)
             .padding(.top, 12)
 
             Spacer(minLength: 8)
@@ -39,7 +39,7 @@ struct SidebarView: View {
                 )
                 .frame(height: 1)
                 .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .padding(.bottom, 6)
 
             // Footer version emblem
             ZStack(alignment: .topTrailing) {
@@ -64,7 +64,8 @@ struct SidebarView: View {
                     .padding(.top, 2)
             }
             .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .padding(.vertical, 12)
+            .background(.blue.opacity(0.13), in: RoundedRectangle(cornerRadius: 15))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .jarvisGlass(
@@ -84,10 +85,10 @@ private struct SidebarItem: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 15) {
                 Image(systemName: iconName)
-                    .font(.system(size: isSelected ? 19 : 17, weight: isSelected ? .semibold : .regular))
-                    .frame(width: 26, height: 26)
+                    .font(.system(size: isSelected ? 27 : 25, weight: isSelected ? .semibold : .regular))
+                    .frame(width: 35, height: 35)
                     .foregroundStyle(
                         isSelected
                             ? Color(red: 0.72, green: 0.95, blue: 1.0)
@@ -113,7 +114,7 @@ private struct SidebarItem: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 11)
+            .padding(.vertical, 9)
             .background(background)
         }
         .buttonStyle(.plain)

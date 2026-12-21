@@ -17,31 +17,75 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var liveElapsedSeconds: Double = 0
     @Published public private(set) var liveTimeToFirstTokenSeconds: Double?
     @Published public private(set) var memoryError: String?
-    @Published public var configuration: ModelConfiguration
+    @Published public private(set) var configuration: ModelConfiguration
     @Published public var performanceProfile: PerformanceProfile = .turbo
     @Published public private(set) var liveViewStatus = LiveViewStatus()
     @Published public private(set) var intelligenceTask: IntelligenceTaskState?
     @Published public private(set) var liveViewError: String?
     @Published public private(set) var autonomyProgress: AutonomyTaskProgress?
-    @Published public var computerControlEnabledPreference: Bool = UserDefaults.standard.object(forKey: "jarvis.computerControlEnabled") == nil ? true : UserDefaults.standard.bool(forKey: "jarvis.computerControlEnabled")
+    @Published public private(set) var computerControlEnabledPreference = UserDefaults.standard.bool(forKey: "jarvis.computerControlEnabled")
+    @Published public private(set) var emergencyStopped = false
+    @Published public private(set) var activity: [ActivityItem] = []
+    private let orchestrator: AutonomyOrchestrator
+
+    private func record(_ title: String, detail: String? = nil) {
+        activity.insert(ActivityItem(title: title, detail: detail, occurredAt: .now), at: 0)
+        activity = Array(activity.prefix(100))
+    }
+
+    public func sharedAutonomyOrchestrator() -> AutonomyOrchestrator { orchestrator }
 
     private let provider: any ModelProvider
     private let memoryEngine: any MemoryEngine
     private let worldModel: InMemoryWorldModel
     private let liveViewService: LiveViewService
     private let intelligencePipeline: IntelligencePipeline
-    private let modelManager: ModelManager
+    @Published public var fastModel = ""
+    @Published public private(set) var approvedNotes: Set<UUID> = []
+    @Published public private(set) var recalledTitles: [String] = []
+    @Published public private(set) var lastRoutedModel: String?
+
+    public func setRecall(_ id: UUID, enabled: Bool) {
+        if enabled, memories.contains(where: { $0.id == id && $0.tier == .longTerm }) {
+            approvedNotes.insert(id)
+        } else {
+            approvedNotes.remove(id)
+            recalledTitles = []
+        }
+    }
+
+    public func proposeAction(_ goal: String) async throws -> String {
+        guard let ollama = provider as? OllamaProvider else {
+            throw ComputerControlError.unsupported("Local Ollama required")
+        }
+        guard modelAvailability == .installed else { throw EngineError.unavailable(engine: "Local model") }
+        return try await ollama.propose(goal: goal, configuration: configuration)
+    }
     private var generationCount: UInt64 = 0
     private var availabilityGeneration: UInt64 = 0
     private var activeCancellationID: CancellationID?
     private var activeAssistantMessageID: UUID?
     private var generationTask: Task<Void, Never>?
     private var pendingContent = ""
-    private let logger = JARVISLogger(category: .generation)
     private var submittedAt: ContinuousClock.Instant?
     private var firstTokenAt: ContinuousClock.Instant?
     private var timerTask: Task<Void, Never>?
-    private var coldStartGenerationIDs: Set<UUID> = []
+    private var writeTail: Task<Void, Never>?
+    private var memoryStarted = false
+    private var searchRevision = 0
+    private var deleting: Set<UUID> = []
+
+    // Queue immutable snapshots in submission order. Never carry an array index across an await.
+    private func persist(_ conversation: Conversation) {
+        guard memoryStarted, !deleting.contains(conversation.id) else { return }
+        writeTail = Task { [weak self, memoryEngine, previous = writeTail] in
+            await previous?.value
+            do { try await memoryEngine.saveTurn(conversation) }
+            catch { self?.memoryError = error.localizedDescription }
+        }
+    }
+
+    public func flushMemoryWrites() async { await writeTail?.value }
 
     public init(
         provider: any ModelProvider = OllamaProvider(),
@@ -58,6 +102,7 @@ public final class ApplicationCore: ObservableObject {
         self.memoryEngine = memoryEngine
         let sharedWorld = worldModel ?? InMemoryWorldModel()
         self.worldModel = sharedWorld
+        self.orchestrator = AutonomyOrchestrator(worldModel: sharedWorld)
         let resolvedCapturer: any ScreenCapturing
         if let capturer {
             resolvedCapturer = capturer
@@ -74,7 +119,6 @@ public final class ApplicationCore: ObservableObject {
         }
         self.liveViewService = LiveViewService(capturer: resolvedCapturer, worldModel: sharedWorld)
         self.intelligencePipeline = IntelligencePipeline(worldModel: sharedWorld)
-        self.modelManager = ModelManager(provider: provider, host: configuration.host)
     }
 
     public var activeConversation: Conversation? {
@@ -82,17 +126,24 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func initializeMemory() async {
+        guard !memoryStarted else { return }
+        memoryStarted = true
+        let original = activeConversationID
         do {
             try await memoryEngine.initialize()
             _ = try await memoryEngine.applyRetention(now: .now)
             let restored = try await memoryEngine.loadConversations()
-            if !restored.isEmpty {
+            if activeConversationID != original || activeConversation?.messages.isEmpty == false {
+                let ids = Set(conversations.map(\.id))
+                conversations += restored.filter { !ids.contains($0.id) }
+            } else if !restored.isEmpty {
                 conversations = restored
                 activeConversationID = restored[0].id
             }
+            record("Local memory opened")
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
-        } catch { memoryError = error.localizedDescription }
+        } catch { memoryStarted = false; memoryError = error.localizedDescription }
     }
 
     public func createMemory(title: String, content: String, tier: MemoryTier = .longTerm) async {
@@ -108,8 +159,16 @@ public final class ApplicationCore: ObservableObject {
 
     public func updateMemory(_ memory: MemoryItem) async {
         do {
-            var updated = memory; updated.updatedAt = .now
+            setRecall(memory.id, enabled: false)
+            guard !memory.title.isEmpty, !memory.content.isEmpty else {
+                memoryError = "A saved note needs a title and content."
+                return
+            }
+            var updated = memory
+            updated.updatedAt = .now
             try await memoryEngine.saveMemory(updated)
+            searchRevision += 1
+            memorySearchResults.removeAll { $0.id == memory.id }
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
         } catch { memoryError = error.localizedDescription }
@@ -117,6 +176,8 @@ public final class ApplicationCore: ObservableObject {
 
     public func deleteMemory(id: UUID) async {
         do {
+            setRecall(id, enabled: false)
+            searchRevision += 1
             try await memoryEngine.deleteMemory(id: id)
             memories = try await memoryEngine.loadMemories(tier: nil)
             memorySearchResults.removeAll { $0.id == id }
@@ -125,20 +186,26 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func searchMemory(_ query: String) async {
+        searchRevision += 1
+        let revision = searchRevision
         do {
-            memorySearchResults = try await memoryEngine.search(query: query, limit: 50)
+            let results = try await memoryEngine.search(query: query, limit: 50)
+            guard revision == searchRevision else { return }
+            memorySearchResults = results
             memoryError = nil
         } catch {
+            guard revision == searchRevision else { return }
             memorySearchResults = []
             memoryError = error.localizedDescription
         }
     }
 
     public func setConversationSaved(_ conversationID: UUID, isSaved: Bool) async {
-        do {
-            try await memoryEngine.setConversationSaved(id: conversationID, isSaved: isSaved)
-            if let index = conversationIndex(conversationID) { conversations[index].isSaved = isSaved }
-        } catch { memoryError = error.localizedDescription }
+        guard let index = conversationIndex(conversationID) else { return }
+        conversations[index].isSaved = isSaved
+        conversations[index].updatedAt = .now
+        persist(conversations[index])
+        await flushMemoryWrites()
     }
 
     public func renameConversation(_ conversationID: UUID, title: String) async {
@@ -146,13 +213,19 @@ public final class ApplicationCore: ObservableObject {
         guard !title.isEmpty, let index = conversationIndex(conversationID) else { return }
         conversations[index].title = title
         conversations[index].updatedAt = .now
-        do { try await memoryEngine.saveConversation(conversations[index]) }
-        catch { memoryError = error.localizedDescription }
+        persist(conversations[index])
+        await flushMemoryWrites()
     }
 
     public func deleteConversation(_ conversationID: UUID) async {
+        guard deleting.insert(conversationID).inserted else { return }
+        defer { deleting.remove(conversationID) }
         do {
+            if activeConversationID == conversationID { discardPendingApproval(); stopGeneration() }
+            await flushMemoryWrites()
             try await memoryEngine.deleteConversation(id: conversationID)
+            searchRevision += 1
+            memorySearchResults.removeAll { $0.conversationID == conversationID }
             conversations.removeAll { $0.id == conversationID }
             if activeConversationID == conversationID {
                 if conversations.isEmpty { createConversation() }
@@ -163,9 +236,18 @@ public final class ApplicationCore: ObservableObject {
 
     public func importLegacyDatabase(at url: URL) async -> LegacyImportResult? {
         do {
+            await flushMemoryWrites()
             let result = try await memoryEngine.importLegacyDatabase(at: url)
-            conversations = try await memoryEngine.loadConversations()
-            if let first = conversations.first { activeConversationID = first.id }
+            let restored = try await memoryEngine.loadConversations()
+            for thread in restored {
+                if let index = conversationIndex(thread.id) {
+                    if !isGenerating && thread.messages.count > conversations[index].messages.count {
+                        conversations[index] = thread
+                    }
+                } else if !deleting.contains(thread.id) {
+                    conversations.append(thread)
+                }
+            }
             memoryError = nil
             return result
         } catch {
@@ -199,7 +281,7 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func warmModel(keepAlive: String = "24h") async {
-        guard let ollama = provider as? OllamaProvider else { return }
+        guard let ollama = provider as? OllamaProvider, configuration.isLocalEndpoint, modelAvailability == .installed else { return }
         await ollama.warm(configuration: configuration, keepAlive: keepAlive)
         await refreshAvailability()
     }
@@ -219,6 +301,7 @@ public final class ApplicationCore: ObservableObject {
         }
         providerAvailability = result
         backendStatus = result.backendStatus
+        record("Ollama", detail: result.backendStatus.title)
         modelAvailability = result.availability(of: configuration.model)
     }
 
@@ -226,6 +309,10 @@ public final class ApplicationCore: ObservableObject {
         let updated = ModelConfiguration(host: host, model: model.trimmingCharacters(in: .whitespacesAndNewlines))
         do {
             _ = try updated.validatedBaseURL()
+            guard updated.isLocalEndpoint else {
+                throw EngineError.operationFailed(engine: "Ollama", reason: "Use a loopback address and local model tag.")
+            }
+            fastModel = ""
             cancelActiveGeneration(incrementGeneration: true)
             if assistantState == .thinking { transitionAssistantState(to: .idle) }
             configuration = updated
@@ -238,34 +325,51 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func createConversation() {
+        discardPendingApproval()
         cancelActiveGeneration(incrementGeneration: true)
         let conversation = Conversation()
         conversations.insert(conversation, at: 0)
         activeConversationID = conversation.id
+        recalledTitles = []
+        lastRoutedModel = nil
         lastError = nil
-        Task { [memoryEngine] in try? await memoryEngine.saveConversation(conversation) }
+        persist(conversation)
         if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
     public func selectConversation(_ id: UUID) {
         guard conversations.contains(where: { $0.id == id }) else { return }
         cancelActiveGeneration(incrementGeneration: true)
+        discardPendingApproval()
         activeConversationID = id
+        recalledTitles = []
+        lastRoutedModel = nil
         lastError = nil
         if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
-    public func sendMessage(_ rawText: String) {
+    public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let conversationIndex = conversationIndex(activeConversationID) else { return }
+        guard !text.isEmpty, !deleting.contains(activeConversationID), let conversationIndex = conversationIndex(activeConversationID) else { return }
 
+        if ["stop", "cancel", "emergency stop"].contains(text.lowercased()), isGenerating || autonomyProgress?.needsApproval == true || text.lowercased() == "emergency stop" {
+            stopGeneration()
+            Task { await emergencyStopComputerControl() }
+            return
+        }
+        if let approvalID {
+            guard approvalID == autonomyProgress?.id, autonomyProgress?.needsApproval == true,
+                  computerControlEnabledPreference, !emergencyStopped else { return }
+        } else { discardPendingApproval() }
         cancelActiveGeneration(incrementGeneration: true, keepThinking: true)
+        recalledTitles = []
+        lastRoutedModel = nil
         let userMessage = ConversationMessage(role: .user, content: text)
         let assistantMessage = ConversationMessage(role: .assistant, content: "", status: .streaming)
         conversations[conversationIndex].messages.append(userMessage)
         conversations[conversationIndex].messages.append(assistantMessage)
         conversations[conversationIndex].updatedAt = .now
-        if conversations[conversationIndex].messages.filter({ $0.role == .user }).count == 1 {
+        if conversations[conversationIndex].messages.count == 2 {
             conversations[conversationIndex].title = String(text.prefix(48))
         }
 
@@ -285,42 +389,73 @@ public final class ApplicationCore: ObservableObject {
         activeCancellationID = cancellationID
         activeAssistantMessageID = assistantMessage.id
         pendingContent = ""
-        Task { [memoryEngine] in
-            try? await memoryEngine.saveConversation(conversations[conversationIndex])
-            try? await memoryEngine.saveMessage(userMessage, conversationID: conversations[conversationIndex].id, position: conversations[conversationIndex].messages.count - 2)
-            try? await memoryEngine.saveMessage(assistantMessage, conversationID: conversations[conversationIndex].id, position: conversations[conversationIndex].messages.count - 1)
-        }
+        persist(conversations[conversationIndex])
 
         let classified = IntentClassifier.classify(text)
-        let lower = text.lowercased()
 
-        if lower == "approve" || lower == "yes" || lower == "confirm" {
+        if let approvalID, approvalID == autonomyProgress?.id, autonomyProgress?.needsApproval == true {
             generationTask = Task { [weak self] in
                 await self?.handleAutonomyApproval(generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }
             return
         }
 
-        if classified.intent == .computerControl || classified.intent == .screenObservation {
+        if computerPreview != nil || classified.intent == .computerControl || classified.intent == .screenObservation {
             generationTask = Task { [weak self] in
-                await self?.runComputerCapability(text: text, intent: classified, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
+                await self?.runComputerCapability(text: text, preview: computerPreview == true, intent: classified, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }
             return
         }
 
-        if modelAvailability == .missing {
-            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id, error: OllamaProviderError.modelMissing(configuration.model))
+        let route = ChatContext.route(query: text, primary: configuration, fast: fastModel,
+            installed: providerAvailability.installedModels, profile: performanceProfile)
+        guard route.isLocalEndpoint else {
+            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id,
+                error: EngineError.unavailable(engine: "Local Ollama"))
             return
         }
+        if providerAvailability.availability(of: route.model) == .missing || (modelAvailability == .missing && route.model == configuration.model) {
+            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id,
+                             error: OllamaProviderError.modelMissing(route.model))
+            return
+        }
+        if provider is OllamaProvider && !providerAvailability.backendStatus.isConnected {
+            generationTask = Task { [weak self] in
+                guard let self else { return }
+                await self.refreshAvailability()
+                guard self.isCurrent(currentGeneration, cancellationID) else { return }
+                guard self.providerAvailability.availability(of: route.model) == .installed else {
+                    let failure: any Error
+                    if self.backendStatus == .connected {
+                        failure = OllamaProviderError.modelMissing(route.model)
+                    } else {
+                        failure = EngineError.unavailable(engine: "Local Ollama")
+                    }
+                    self.finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id, error: failure)
+                    return
+                }
+                self.startStream(text, route: route, generation: currentGeneration,
+                                 cancellationID: cancellationID, messageID: assistantMessage.id)
+            }
+            return
+        }
+        startStream(text, route: route, generation: currentGeneration, cancellationID: cancellationID, messageID: assistantMessage.id)
+    }
 
-        let history = conversations[conversationIndex].messages
-            .filter { $0.id != assistantMessage.id && $0.status == .complete }
-            .map { ModelRequestMessage(role: $0.role, content: $0.content) }
-        let request = ModelRequest(configuration: configuration, messages: history, options: performanceProfile.options, keepAlive: "24h", think: false)
+    private func startStream(_ text: String, route: ModelConfiguration, generation currentGeneration: UInt64,
+                             cancellationID: CancellationID, messageID: UUID) {
+        guard let conversationIndex = conversationIndex(activeConversationID) else { return }
+        let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2).suffix(40)),
+            query: text, approved: memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
+        recalledTitles = context.sources.map(\.title)
+        lastRoutedModel = route.model
+        let request = ModelRequest(configuration: route, messages: context.messages,
+                                   options: performanceProfile.options, keepAlive: "24h", think: false)
         let provider = self.provider
         generationTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let stream = await provider.streamChat(request)
-            await self?.consume(stream, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
+            await self?.consume(stream, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: messageID)
         }
     }
 
@@ -332,6 +467,7 @@ public final class ApplicationCore: ObservableObject {
 
     private func runComputerCapability(
         text: String,
+        preview: Bool,
         intent: ClassifiedIntent,
         generation: UInt64,
         cancellationID: CancellationID,
@@ -341,7 +477,7 @@ public final class ApplicationCore: ObservableObject {
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.understanding, detail: intent.reason)
         }
-        let allowExecution = computerControlEnabledPreference && (intent.isLowRisk || intent.intent == .screenObservation)
+        let allowExecution = computerControlEnabledPreference && !preview
         let orch = sharedAutonomyOrchestrator()
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.planning, detail: "")
@@ -349,11 +485,23 @@ public final class ApplicationCore: ObservableObject {
         let progress = await orch.start(goal: text, allowExecution: allowExecution, classified: intent)
         guard isCurrent(generation, cancellationID) else { return }
         autonomyProgress = progress
-        var reply = AutonomyChatPresenter.finalMessage(for: progress, intent: intent)
-        if !computerControlEnabledPreference && intent.intent == .computerControl {
-            reply = "Computer control is disabled in Settings, so I only planned this.\n\n" + reply
+        if progress.needsApproval {
+            Task { [weak self, orch] in
+                try? await Task.sleep(for: .seconds(30))
+                guard let self, self.autonomyProgress?.id == progress.id,
+                      self.autonomyProgress?.needsApproval == true else { return }
+                await orch.cancel(taskID: progress.id)
+                guard self.autonomyProgress?.id == progress.id else { return }
+                self.autonomyProgress?.needsApproval = false
+                self.autonomyProgress?.phase = .cancelled
+                self.autonomyProgress?.statusMessage = "Approval expired. Run again to review."
+            }
         }
-        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed)
+        var reply = AutonomyChatPresenter.finalMessage(for: progress, intent: intent)
+        if !computerControlEnabledPreference && intent.intent == .computerControl && progress.phase == .completed {
+            reply = "Computer control is disabled in Computer, so I only planned this.\n\n" + reply
+        }
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed || progress.phase == .cancelled)
     }
 
     private func handleAutonomyApproval(
@@ -362,17 +510,19 @@ public final class ApplicationCore: ObservableObject {
         assistantMessageID: UUID
     ) async {
         guard isCurrent(generation, cancellationID) else { return }
-        guard let id = autonomyProgress?.id else {
+        guard computerControlEnabledPreference, !emergencyStopped, autonomyProgress?.needsApproval == true, let id = autonomyProgress?.id else {
             finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: "There is no pending computer-control task to approve.", failed: false)
             return
         }
         let orch = sharedAutonomyOrchestrator()
+        autonomyProgress?.needsApproval = false
         await orch.approve(taskID: id)
         let progress = await orch.progress(id: id)
+        guard isCurrent(generation, cancellationID) else { return }
         autonomyProgress = progress
         let intent = IntentClassifier.classify(progress?.goal ?? "")
         let reply = AutonomyChatPresenter.finalMessage(for: progress ?? AutonomyTaskProgress(goal: "", phase: .failed, statusMessage: "Missing task"), intent: intent)
-        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress?.phase == .failed)
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress?.phase == .failed || progress?.phase == .cancelled)
     }
 
     private func finishComputerReply(
@@ -383,6 +533,7 @@ public final class ApplicationCore: ObservableObject {
         failed: Bool
     ) {
         guard isCurrent(generation, cancellationID) else { return }
+        sampleElapsed()
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = content
             $0.status = failed ? .failed : .complete
@@ -393,21 +544,41 @@ public final class ApplicationCore: ObservableObject {
         activeCancellationID = nil
         activeAssistantMessageID = nil
         generationTask = nil
+        record("Computer", detail: autonomyProgress?.phase.rawValue)
         transitionAssistantState(to: failed ? .error : .idle)
         if let conversationIndex = conversationIndex(activeConversationID) {
             let conversation = conversations[conversationIndex]
-            Task { [memoryEngine] in try? await memoryEngine.saveConversation(conversation) }
+            persist(conversation)
         }
     }
 
+    private func discardPendingApproval() {
+        guard let task = autonomyProgress, task.needsApproval else { return }
+        autonomyProgress = nil
+        Task { [orchestrator] in await orchestrator.cancel(taskID: task.id) }
+    }
+
+    public func resetEmergencyStop() async {
+        await orchestrator.clearEmergencyStop()
+        emergencyStopped = false
+        record("Computer stop reset")
+    }
+
     public func emergencyStopComputerControl() async {
+        emergencyStopped = true
+        stopGeneration()
+        record("Emergency stop")
         let orch = sharedAutonomyOrchestrator()
         await orch.requestEmergencyStop()
         if let id = autonomyProgress?.id { autonomyProgress = await orch.progress(id: id) }
-        stopGeneration()
     }
 
     public func setComputerControlEnabled(_ enabled: Bool) {
+        if !enabled {
+            discardPendingApproval()
+            stopGeneration()
+            Task { await emergencyStopComputerControl() }
+        }
         computerControlEnabledPreference = enabled
         UserDefaults.standard.set(enabled, forKey: "jarvis.computerControlEnabled")
     }
@@ -420,9 +591,7 @@ public final class ApplicationCore: ObservableObject {
     public func startLiveView(target: LiveViewTarget) async {
         liveViewError = nil
         do {
-            await modelManager.refresh()
-            let vision = await modelManager.currentStatus().activeVisionModel
-            await liveViewService.setVisionModel(vision)
+            await liveViewService.setVisionModel("Apple Vision")
             try await liveViewService.start(target: target)
             await refreshLiveViewStatus()
         } catch {
@@ -482,7 +651,7 @@ public final class ApplicationCore: ObservableObject {
             for try await chunk in stream {
                 guard isCurrent(generation, cancellationID) else { return }
                 if !chunk.content.isEmpty {
-                    if firstTokenAt == nil {
+                    if firstTokenAt == nil && !chunk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         firstTokenAt = .now
                         if let submittedAt {
                             liveTimeToFirstTokenSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
@@ -495,7 +664,7 @@ public final class ApplicationCore: ObservableObject {
                     }
                 }
                 if chunk.isFinal {
-                    finishGeneration(generation: generation, assistantMessageID: assistantMessageID, error: nil)
+                    finishGeneration(generation: generation, assistantMessageID: assistantMessageID, error: nil, metrics: chunk.metrics)
                     return
                 }
             }
@@ -509,31 +678,47 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
-    private func finishGeneration(generation: UInt64, assistantMessageID: UUID, error: Error?) {
-        guard generationCount == generation else { return }
-        if let error {
-            updateMessage(assistantMessageID, generation: generation) {
-                if $0.content.isEmpty { $0.content = error.localizedDescription }
-                $0.status = .failed
-                $0.responseDurationSeconds = liveElapsedSeconds
-            }
-            lastError = error.localizedDescription
-            transitionAssistantState(to: .error)
-        } else {
-            updateMessage(assistantMessageID, generation: generation) {
-                $0.content = pendingContent.isEmpty ? $0.content : pendingContent
-                $0.status = .complete
-                $0.responseDurationSeconds = liveElapsedSeconds
-                $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
-            }
-            transitionAssistantState(to: .idle)
+    private func finishGeneration(
+        generation: UInt64, assistantMessageID: UUID, error: Error?, metrics: GenerationMetrics? = nil
+    ) {
+        guard generationCount == generation, activeAssistantMessageID == assistantMessageID else { return }
+        sampleElapsed()
+        let empty = pendingContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let failure = error?.localizedDescription ?? (empty ? "The model returned an empty response." : nil)
+        if let network = error as? URLError,
+           [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet,
+            .dnsLookupFailed, .timedOut].contains(network.code) {
+            availabilityGeneration &+= 1
+            backendStatus = .disconnected
+            providerAvailability = ProviderAvailability(backendStatus: .disconnected, errorMessage: failure)
+            modelAvailability = .unknown
+        } else if let providerError = error as? OllamaProviderError,
+                  case .modelMissing(let name) = providerError, name == configuration.model {
+            modelAvailability = .missing
         }
+        updateMessage(assistantMessageID, generation: generation) {
+            $0.content = empty ? "" : pendingContent
+            $0.errorMessage = failure
+            $0.status = failure == nil ? .complete : .failed
+            $0.responseDurationSeconds = liveElapsedSeconds
+            $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
+            $0.tokensPerSecond = metrics?.tokensPerSecond
+            $0.modelLoadDurationSeconds = metrics?.loadDurationSeconds
+        }
+        record(failure == nil ? "Response completed" : "Response failed", detail: String(format: "%.2f s", liveElapsedSeconds))
+        lastError = failure
+        transitionAssistantState(to: failure == nil ? .idle : .error)
         isGenerating = false
         stopTimer()
         activeCancellationID = nil
         activeAssistantMessageID = nil
         generationTask = nil
         pendingContent = ""
+        if let activeConversation { persist(activeConversation) }
+    }
+
+    private func sampleElapsed() {
+        if let submittedAt { liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt) }
     }
 
     private func flushPending(generation: UInt64, cancellationID: CancellationID) {
@@ -547,11 +732,9 @@ public final class ApplicationCore: ObservableObject {
         stopTimer()
         timerTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                await MainActor.run {
-                    guard let self, let submittedAt = self.submittedAt else { return }
-                    self.liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
-                }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.sampleElapsed()
             }
         }
     }
@@ -560,6 +743,7 @@ public final class ApplicationCore: ObservableObject {
 
     private func cancelActiveGeneration(incrementGeneration: Bool, keepThinking: Bool = false) {
         if let cancellationID = activeCancellationID {
+            record("Response stopped")
             flushPending(generation: generationCount, cancellationID: cancellationID)
             if let submittedAt { liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt) }
             if let activeAssistantMessageID {
@@ -569,6 +753,7 @@ public final class ApplicationCore: ObservableObject {
                     $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
                 }
             }
+            if let activeConversation { persist(activeConversation) }
         }
         if incrementGeneration { generationCount &+= 1 }
         generationTask?.cancel()

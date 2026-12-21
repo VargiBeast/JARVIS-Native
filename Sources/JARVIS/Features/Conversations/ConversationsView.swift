@@ -6,6 +6,10 @@ struct ConversationsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @State private var isRenaming = false
     @State private var renameTitle = ""
+    @State private var deletingID: UUID?
+    @State private var note: ConversationMessage?
+    @State private var noteTitle = ""
+    @State private var noteBody = ""
 
     private var activeMessages: [ConversationMessage] {
         intelligence.activeConversation?.messages ?? []
@@ -15,7 +19,7 @@ struct ConversationsView: View {
         activeMessages.last?.content ?? ""
     }
 
-    private static func formatDuration(_ seconds: Double) -> String {
+    nonisolated private static func formatDuration(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "—" }
         return String(format: "%.1fs", seconds)
     }
@@ -29,6 +33,28 @@ struct ConversationsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(item: $note) { _ in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Save a long-term note").font(.title2.bold())
+                Text("Review the content before saving. Recall stays off until enabled in Memory.")
+                    .font(.callout).foregroundStyle(.secondary)
+                TextField("Title", text: $noteTitle)
+                TextEditor(text: $noteBody).frame(height: 150)
+                if let error = intelligence.memoryError { Text(error).foregroundStyle(.red) }
+                HStack {
+                    Button("Cancel", role: .cancel) { note = nil }
+                    Spacer()
+                    Button("Save note") {
+                        Task {
+                            await intelligence.createMemory(title: noteTitle, content: noteBody)
+                            if intelligence.memoryError == nil { note = nil }
+                        }
+                    }.buttonStyle(.borderedProminent)
+                    .disabled(noteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }.frame(width: 450).padding(22)
+        }
     }
 
     private var conversationList: some View {
@@ -143,7 +169,14 @@ struct ConversationsView: View {
 
                     Button("Delete", role: .destructive) {
                         guard let conversationID = intelligence.activeConversation?.id else { return }
-                        Task { await intelligence.deleteConversation(conversationID) }
+                        deletingID = conversationID
+                    }
+                    .confirmationDialog("Delete this conversation and its search entries?", isPresented: Binding(
+                        get: { deletingID != nil }, set: { if !$0 { deletingID = nil } }
+                    ), presenting: deletingID) { id in
+                        Button("Delete permanently", role: .destructive) {
+                            Task { await intelligence.deleteConversation(id) }
+                        }
                     }
                     .alert("Rename conversation", isPresented: $isRenaming) {
                         TextField("Title", text: $renameTitle)
@@ -162,10 +195,16 @@ struct ConversationsView: View {
                     .fill(JARVISTheme.Colors.borderSubtle)
                     .frame(height: 1)
 
+                if let model = intelligence.lastRoutedModel {
+                    Text(([model] + intelligence.recalledTitles).joined(separator: "  ·  "))
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .lineLimit(2).help("Latest chat model and recalled notes")
+                }
+                let messages = activeMessages
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
-                            if activeMessages.isEmpty {
+                            if messages.isEmpty {
                                 ContentUnavailableView(
                                     "Start a conversation",
                                     systemImage: "bubble.left.and.bubble.right",
@@ -173,23 +212,32 @@ struct ConversationsView: View {
                                 )
                                 .frame(maxWidth: .infinity, minHeight: 300)
                             } else {
-                                ForEach(activeMessages) { message in
+                                ForEach(messages) { message in
                                     ConversationMessageBubble(message: message)
                                         .id(message.id)
+                                        .contextMenu {
+                                            if message.status == .complete {
+                                                Button("Review and save as note…") {
+                                                    noteTitle = String(message.content.prefix(42))
+                                                    noteBody = message.content
+                                                    note = message
+                                                }
+                                            }
+                                        }
                                 }
                             }
                         }
                         .padding(.vertical, 8)
                     }
                     .onChange(of: latestContent) { _, _ in
-                        guard let lastID = activeMessages.last?.id else { return }
+                        guard let lastID = messages.last?.id else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
                             proxy.scrollTo(lastID, anchor: .bottom)
                         }
                     }
                 }
 
-                if let error = intelligence.lastError {
+                if let error = intelligence.lastError, messages.last?.errorMessage != error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(JARVISTheme.Colors.statusError)
@@ -204,8 +252,8 @@ struct ConversationsView: View {
 private struct ConversationMessageBubble: View {
     let message: ConversationMessage
 
-    private var isUser: Bool { message.role == .user }
-    private static func formatDuration(_ seconds: Double) -> String {
+    nonisolated private var isUser: Bool { message.role == .user }
+    nonisolated private static func formatDuration(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "—" }
         return String(format: "%.1fs", seconds)
     }
@@ -242,7 +290,7 @@ private struct ConversationMessageBubble: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 } else if message.status == .complete && !isUser {
-                    Text("Complete")
+                    Label("Complete", systemImage: "checkmark.circle")
                         .font(.system(size: 10.5))
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 }
@@ -259,8 +307,8 @@ private struct ConversationMessageBubble: View {
                             Text("load \(Self.formatDuration(load))")
                         }
                     }
-                    .font(.system(size: 10))
-                    .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }
             }
             .padding(12)

@@ -1,44 +1,19 @@
 # J.A.R.V.I.S. Native
 
-**Genuine native macOS AI assistant** — Swift-first architecture.
+A local-first macOS assistant in SwiftUI. This development branch needs a native build and acceptance run before release.
 
-This repository is the complete rewrite of the Python terminal assistant (VargiBeast/JARVIS v5.1.0-beta) into a polished, native macOS application.
+## Start here
 
-## Current status
+Use macOS 14 or later with Xcode 16 or newer and Swift 6. Xcode 26 supplies the newer glass APIs. [Build and verify](BUILD.md) includes the Mac commands, local app bundle, permissions and acceptance checklist.
 
-| Phase | Status |
-|-------|--------|
-| Foundation + Liquid Glass UI | **Complete** |
-| Intelligence (Ollama) + Memory | **Complete** |
-| Voice (mic, Whisper CLI, Fish TTS) | **Active** |
-| Live View + Intelligence pipeline | **Complete** (foundation) |
-| **M5 — Autonomous Computer Control** | **Foundation landed** |
+- **Chat** streams an installed local Ollama model. The default tag is qwen3.5:9b. Change it in Settings. Intelligence optionally selects another installed chat model for short requests. No automatic downloads.
+- **Memory** stores conversations locally. Right-click a completed message to review a note. Enable recall separately for each long-term note in Memory.
+- **Voice** uses the same chat path. Hold the microphone to speak. Fish Audio requires separate session consent. [Voice setup](docs/VOICE.md)
+- **Computer** starts in preview on a fresh installation. Try “Open Calculator” or “Describe my screen”. Only exact supported app launches and individually reviewed AX button presses can send input. Review [safety limits](docs/M5.md) before enabling control.
+- **Home** provides system metrics, a bundled Earth scene, a selected-source Live View and recent session activity. Window → Floating assistant opens a shared compact window with Shift-Command-J.
 
-## M5 (summary)
+## Engineering notes
 
-Observe (Accessibility) → Imagine → Plan → Act (CGEvent) → Verify → Adapt  
-See [docs/M5.md](docs/M5.md). Dry-run by default; real input requires Accessibility + explicit enable.
+[Architecture](docs/ARCHITECTURE.md) · [Roadmap and limitations](docs/ROADMAP.md) · [Research](docs/TECHNOLOGY_RESEARCH.md) · [Memory](docs/MEMORY.md) · [Privacy](docs/SECURITY.md) · [Performance](docs/PERFORMANCE.md) · [Verification](docs/VERIFICATION.md)
 
-## Quick start
-
-```bash
-cd ~/JARVIS-Native
-git pull origin main
-swift build
-swift test --filter AutonomyTests
-swift run
-```
-
-## Documentation
-
-| Document | Purpose |
-|----------|---------|
-| [docs/COMPLETE_ARCHITECTURE_AUDIT.md](docs/COMPLETE_ARCHITECTURE_AUDIT.md) | Full subsystem audit |
-| [docs/TECHNOLOGY_RESEARCH.md](docs/TECHNOLOGY_RESEARCH.md) | Inference engines & model research |
-| [docs/M5.md](docs/M5.md) | Autonomous intelligence & computer control |
-| [docs/VOICE.md](docs/VOICE.md) | Voice / STT / TTS |
-| [BUILD.md](BUILD.md) | Build & run |
-
-## Source of truth
-
-- **This product:** https://github.com/VargiBeast/JARVIS-Native
+The separate Python project is not required to run this package. Optional speech helpers use independently installed dependencies.

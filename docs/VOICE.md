@@ -1,59 +1,17 @@
-# J.A.R.V.I.S. Native — Voice
+# Voice setup and boundaries
 
-## Continuous TTS
+Launch the development app bundle described in [BUILD](../BUILD.md). Hold the microphone, speak and release. Silence detection also ends capture. The first use requests microphone access. A denied permission can be changed in macOS Privacy & Security.
 
-Fish responses are split into merged sentence chunks. While chunk *N* plays, chunk *N+1* is synthesized in parallel (prefetch pipeline). Playback uses an ordered queue so chunks play back-to-back without waiting for the next network round-trip after the first audio starts.
+## Recognition
 
-## Fish Audio model
+Whisper CLI defaults to /opt/homebrew/bin/whisper-cli, ~/.local/share/whisper/ggml-small.bin and language no. For another language set WHISPER_LANG, for example en. WHISPER_CLI and WHISPER_MODEL override paths. Use JARVIS_STT=apple for Apple Speech or select a recognizer in Settings. Apple Speech requires authorization and an available on-device locale. Whisper and Apple can fall back to one another. MLX Whisper is optional, uses MLX_WHISPER_CMD and needs cached weights. Set JARVIS_SILENCE_MS and JARVIS_MAX_RECORD_MS for voice activity timing. Environment variables must be present in the launched process. Finder does not inherit a Terminal session.
 
-Official free tier (Dec 2026 docs): **`s3-pro-free`**
+## Playback
 
-- Replaces deprecated `s2.1-pro-free` (that id is now billed as paid `s2.1-pro` → HTTP 402 without credit).
-- Paid production: `s3-pro`.
-- Default in this app: `s3-pro-free`.
-- Sent as the HTTP **`model`** header on `POST /v1/tts`.
+Automatic playback starts enabled. Disable it in Settings or with JARVIS_AUTO_SPEAK=0. Only completed model replies qualify. Speech begins after the text turn completes. Computer approvals and previews are read on screen.
 
-Voice reference_id: `05b36da8574341d0803391491850db20`
+The configured Fish selection resolves to system speech while cloud consent is off. Allow Fish Audio this session permits spoken replies to be sent to api.fish.audio. Check your account terms before enabling it. A configured tag is not evidence of free service. Store a key through the secure Settings field. FISH_API_KEY overrides the Keychain. Remove that environment override separately. FISH_VOICE_ID and FISH_MODEL change synthesis options. Custom Fish endpoints are rejected. Fish splits long responses, queues playback in order and prefetches one following chunk. After playback starts a failure does not replay the full answer through another engine.
 
-### API key
+Kokoro uses KOKORO_PYTHON and KOKORO_VOICE. Supply a trusted isolated interpreter, cached model and either mlx-audio or kokoro with soundfile and numpy. The helper reads text from stdin. Hugging Face and Transformers offline flags are set for Python helpers. These settings are not a process sandbox. No helper dependencies are installed by the app. System speech uses AVSpeechSynthesizer.
 
-Settings → VOICE → paste key → **Save to Keychain**  
-Service `JARVIS-FISH-API-KEY` / account `JARVIS`  
-Or: `export FISH_API_KEY=…` before `swift run`
-
-Never commit the key.
-
-## Microphone
-
-- Permission: System Settings → Privacy & Security → **Microphone**
-- Speech Recognition (Apple STT): enable for the app
-- Hold the mic button; release or wait for silence (VAD) to stop
-- Logs: `Mic recording started (…)`, `Mic captured N frames → … byte WAV`
-
-### Manual check
-
-1. `swift run`
-2. Hold mic, speak clearly, release
-3. Status should move Listening → Transcribing → Thinking
-4. If error: read the `[Recording]` / `[STT]` / `[Microphone]` message in the status chip
-
-## Kokoro fallback
-
-Only used when configured as `fallbackTTS` (default). Not an automatic path to system speech.
-
-```bash
-python3 -m venv ~/.venv/jarvis-kokoro
-source ~/.venv/jarvis-kokoro/bin/activate
-pip install kokoro soundfile numpy
-export KOKORO_PYTHON="$HOME/.venv/jarvis-kokoro/bin/python"
-```
-
-## Build / test
-
-```bash
-cd ~/JARVIS-Native
-git pull origin main
-swift build
-swift test --filter VoiceTests
-swift run
-```
+Microphone capture, Apple recognition timeouts, subprocess termination, local engine availability, physical speaker latency and uninterrupted playback need native tests. Settings reports transcription, first available audio buffer where measurable and playback service time. Buffer arrival precedes audible sound. Debug audio dumps to a fixed shared path were removed.

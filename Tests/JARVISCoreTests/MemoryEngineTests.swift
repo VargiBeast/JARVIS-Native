@@ -268,3 +268,46 @@ private func temporaryDatabaseURL(_ name: String) -> URL {
     #expect(GenerationMetrics().tokensPerSecond == nil)
     #expect(GenerationMetrics(evalCount: 100, evalDurationNanoseconds: 0).tokensPerSecond == nil)
 }
+
+@Test func interruptedTurnReopensCancelledAndEmptyFTSIsSafe() async throws {
+    let url = temporaryDatabaseURL("interrupted.sqlite")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let store = SQLiteMemoryStore(databaseURL: url)
+    try await store.initialize()
+    let turn = Conversation(messages: [
+        ConversationMessage(role: .user, content: "Question"),
+        ConversationMessage(role: .assistant, content: "", status: .streaming)
+    ])
+    try await store.saveTurn(turn)
+    await store.close()
+    try await store.initialize()
+    let restored = try await store.loadConversations()
+    #expect(restored.first?.messages.last?.status == .cancelled)
+    #expect(try await store.search(query: "!!!").isEmpty)
+    #expect(try await store.search(query: "Question", limit: 0).isEmpty)
+    await store.close()
+}
+
+@Test func incrementalLegacyImportPreservesThreadPosition() async throws {
+    let url = temporaryDatabaseURL("import.sqlite")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let store = SQLiteMemoryStore(databaseURL: url)
+    try await store.initialize()
+    let legacy = url.deletingLastPathComponent().appendingPathComponent("source.db")
+    for sql in [
+        "CREATE TABLE messages(id TEXT, conversation_id TEXT, role TEXT, content TEXT); INSERT INTO messages VALUES('m1','thread','user','A'),('m2','thread','assistant','B');",
+        "INSERT INTO messages VALUES('m3','thread','user','C');"
+    ] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [legacy.path, sql]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        _ = try await store.importLegacyDatabase(at: legacy)
+    }
+    let restored = try await store.loadConversations()
+    #expect(restored.count == 1)
+    #expect(restored.first?.messages.map(\.content) == ["A", "B", "C"])
+    await store.close()
+}

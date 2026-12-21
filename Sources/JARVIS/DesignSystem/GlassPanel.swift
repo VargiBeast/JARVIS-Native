@@ -7,7 +7,7 @@ struct GlassPanel<Content: View>: View {
     var tint: Color? = nil
     var interactive: Bool = false
     var glowIntensity: Double = 1.0
-    @ViewBuilder var content: () -> Content
+    @ViewBuilder var content: @MainActor () -> Content
 
     var body: some View {
         GlassSurface(

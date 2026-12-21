@@ -20,17 +20,23 @@ public struct LiveViewTarget: Codable, Sendable, Equatable, Identifiable {
     public var kind: LiveViewTargetKind
     public var displayName: String
     public var applicationName: String?
+    public let captureID: UInt32?
+    public let ownerPID: Int32?
 
     public init(
         id: UUID = UUID(),
         kind: LiveViewTargetKind,
         displayName: String,
-        applicationName: String? = nil
+        applicationName: String? = nil,
+        captureID: UInt32? = nil,
+        ownerPID: Int32? = nil
     ) {
         self.id = id
         self.kind = kind
         self.displayName = displayName
         self.applicationName = applicationName
+        self.captureID = captureID
+        self.ownerPID = ownerPID
     }
 }
 

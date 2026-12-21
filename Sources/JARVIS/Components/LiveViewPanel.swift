@@ -7,20 +7,20 @@ import JARVISServices
 struct LiveViewPanel: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @State private var isBusy = false
-    @State private var selectedTarget: LiveViewTarget?
+    @State private var choosing = false
     @State private var availableTargets: [LiveViewTarget] = []
 
     var body: some View {
         GlassPanel(
             cornerRadius: 16,
-            padding: 12,
+            padding: 9,
             tint: JARVISTheme.Colors.blue.opacity(0.58),
             glowIntensity: 1.05
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 previewFrame
-                controls
+                if intelligence.liveViewStatus.state != .inactive { controls }
                 if let error = intelligence.liveViewError {
                     Text(error)
                         .font(.system(size: 11, weight: .medium))
@@ -31,10 +31,28 @@ struct LiveViewPanel: View {
         }
         .task {
             await intelligence.refreshLiveViewStatus()
-            availableTargets = await intelligence.listLiveViewTargets()
-            if selectedTarget == nil {
-                selectedTarget = availableTargets.first ?? LiveViewTarget(kind: .display, displayName: "Primary Display")
-            }
+        }
+        .onDisappear { Task { await intelligence.stopLiveView() } }
+        .sheet(isPresented: $choosing) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Choose a capture source").font(.title2.bold())
+                Text("Frames are analyzed locally while Home is visible. Selecting a display includes all visible windows.")
+                    .font(.callout).foregroundStyle(.secondary)
+                List(availableTargets) { target in
+                    Button {
+                        choosing = false
+                        Task { await intelligence.startLiveView(target: target) }
+                    } label: {
+                        Label([target.applicationName, target.displayName].compactMap { $0 }.joined(separator: " · "),
+                              systemImage: target.kind == .display ? "display" : "macwindow")
+                    }
+                    .buttonStyle(.plain)
+                }
+                if availableTargets.isEmpty {
+                    Button("Screen Recording settings") { openScreenRecordingSettings() }
+                }
+                Button("Cancel", role: .cancel) { choosing = false }
+            }.padding(22).frame(width: 460, height: 420)
         }
         .task(id: intelligence.liveViewStatus.state) {
             guard intelligence.liveViewStatus.state == .active else { return }
@@ -92,7 +110,16 @@ struct LiveViewPanel: View {
                     )
                 )
 
-            if let data = intelligence.liveViewStatus.lastFramePNG,
+            if intelligence.liveViewStatus.state == .inactive {
+                Button { Task { await start() } } label: {
+                    DashboardArt.twilight
+                        .resizable()
+                        .overlay(alignment: .bottomTrailing) {
+                            Label("Choose source", systemImage: "viewfinder")
+                                .font(.caption).padding(6).background(.black.opacity(0.62), in: Capsule()).padding(8)
+                        }
+                }.buttonStyle(.plain).disabled(isBusy)
+            } else if let data = intelligence.liveViewStatus.lastFramePNG,
                let nsImage = NSImage(data: data) {
                 Image(nsImage: nsImage)
                     .resizable()
@@ -102,7 +129,7 @@ struct LiveViewPanel: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(alignment: .bottomLeading) {
                         if let obs = intelligence.liveViewStatus.lastObservation {
-                            Text("\(obs.width)×\(obs.height)")
+                            Text(obs.summary ?? "\(obs.width)×\(obs.height)")
                                 .font(.system(size: 10, weight: .semibold).monospaced())
                                 .foregroundStyle(.white.opacity(0.9))
                                 .padding(.horizontal, 8)
@@ -119,7 +146,7 @@ struct LiveViewPanel: View {
                     Text(obs.detectedAppName ?? obs.target.displayName)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                    Text("\(obs.width)×\(obs.height)")
+                    Text(obs.summary ?? "\(obs.width)×\(obs.height)")
                         .font(.system(size: 11.5, weight: .medium).monospaced())
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }
@@ -151,18 +178,6 @@ struct LiveViewPanel: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                    } else if intelligence.liveViewStatus.state == .inactive {
-                        Button {
-                            Task { await start() }
-                        } label: {
-                            Label("Enable Live View", systemImage: "play.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(isBusy)
                     }
                 }
                 .padding(14)
@@ -190,7 +205,7 @@ struct LiveViewPanel: View {
             .padding(2)
             .allowsHitTesting(false)
         }
-        .aspectRatio(16 / 10, contentMode: .fit)
+        .aspectRatio(1.54, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -252,11 +267,7 @@ struct LiveViewPanel: View {
         isBusy = true
         defer { isBusy = false }
         availableTargets = await intelligence.listLiveViewTargets()
-        let target = selectedTarget
-            ?? availableTargets.first
-            ?? LiveViewTarget(kind: .display, displayName: "Primary Display")
-        selectedTarget = target
-        await intelligence.startLiveView(target: target)
+        choosing = true
     }
 
     private func openScreenRecordingSettings() {
@@ -326,13 +337,7 @@ struct LiveViewPanel: View {
         case .paused:
             "Resume to continue syncing the World Model."
         default:
-            "Start Live View to capture the display and feed the World Model."
+            "Choose a window or display for local analysis."
         }
-    }
-}
-
-struct LiveViewPlaceholder: View {
-    var body: some View {
-        LiveViewPanel()
     }
 }

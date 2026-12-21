@@ -50,7 +50,7 @@ public struct ScreenCaptureKitService: ScreenCapturing {
         for display in content.displays {
             targets.append(LiveViewTarget(
                 kind: .display,
-                displayName: "Display \(display.displayID)"
+                displayName: "Entire display \(display.displayID)", captureID: display.displayID
             ))
         }
         for window in content.windows.prefix(48) {
@@ -59,7 +59,7 @@ public struct ScreenCaptureKitService: ScreenCapturing {
             targets.append(LiveViewTarget(
                 kind: .applicationWindow,
                 displayName: title,
-                applicationName: app
+                applicationName: app, captureID: window.windowID, ownerPID: window.owningApplication?.processID
             ))
         }
         return targets
@@ -71,38 +71,27 @@ public struct ScreenCaptureKitService: ScreenCapturing {
         let width: Int
         let height: Int
 
+        guard let id = target.captureID else { throw ScreenCaptureError.targetMissing }
         if target.kind == .display {
-            guard let display = content.displays.first else {
+            guard let display = content.displays.first(where: { $0.displayID == id }) else {
                 throw ScreenCaptureError.targetMissing
             }
             filter = SCContentFilter(display: display, excludingWindows: [])
-            width = min(display.width, 1280)
-            height = min(display.height, 720)
+            width = display.width
+            height = display.height
         } else {
-            let match = content.windows.first { window in
-                let title = window.title ?? ""
-                let app = window.owningApplication?.applicationName ?? ""
-                if !target.displayName.isEmpty && title == target.displayName { return true }
-                if let appName = target.applicationName, !appName.isEmpty, app == appName { return true }
-                return false
-            }
-            if let window = match {
-                filter = SCContentFilter(desktopIndependentWindow: window)
-                width = min(Int(window.frame.width), 1280)
-                height = min(Int(window.frame.height), 720)
-            } else {
-                guard let display = content.displays.first else {
-                    throw ScreenCaptureError.targetMissing
-                }
-                filter = SCContentFilter(display: display, excludingWindows: [])
-                width = min(display.width, 1280)
-                height = min(display.height, 720)
-            }
+            guard let owner = target.ownerPID, let window = content.windows.first(where: {
+                $0.windowID == id && $0.owningApplication?.processID == owner
+            }) else { throw ScreenCaptureError.targetMissing }
+            filter = SCContentFilter(desktopIndependentWindow: window)
+            width = Int(window.frame.width)
+            height = Int(window.frame.height)
         }
-
+        guard width > 0, height > 0 else { throw ScreenCaptureError.targetMissing }
+        let scale = min(1.0, 1280.0 / Double(width), 720.0 / Double(height))
         let config = SCStreamConfiguration()
-        config.width = max(width, 320)
-        config.height = max(height, 200)
+        config.width = max(1, Int(Double(width) * scale))
+        config.height = max(1, Int(Double(height) * scale))
         config.showsCursor = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.scalesToFit = true

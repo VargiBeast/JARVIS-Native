@@ -4,8 +4,7 @@ public struct ModelConfiguration: Equatable, Sendable {
     public let host: String
     public let model: String
 
-    /// Default model for Mac Studio M2 Max 32GB: dense ~9B class for lowest TTFT and high tok/s.
-    /// Prefer MLX/NVFP4 tags when Ollama offers them (`qwen3.5:9b` or `qwen3.5:9b-mlx`).
+    /// Default local tag. Confirm availability with ollama list.
     public init(host: String = "http://localhost:11434", model: String = "qwen3.5:9b") {
         self.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -113,7 +112,7 @@ public enum PerformanceProfile: String, CaseIterable, Hashable, Identifiable, Se
 
     public var description: String {
         switch self {
-        case .turbo: "Minimal context + short replies — lowest latency on M2 Max (default)."
+        case .turbo: "Minimal context + short replies — default profile."
         case .fast: "Quick replies with a compact context window."
         case .balanced: "Balanced length and context."
         case .quality: "Longer replies and larger context when memory allows."
