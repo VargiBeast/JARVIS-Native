@@ -1,4 +1,37 @@
 import Foundation
+import Security
+
+private enum FishAudioCredentialStore {
+    static func apiKey() -> String? {
+        let environmentKey = ProcessInfo.processInfo.environment["FISH_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let environmentKey, !environmentKey.isEmpty {
+            return environmentKey
+        }
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "JARVIS-FISH-API-KEY",
+            kSecAttrAccount as String: NSUserName(),
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let key = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else {
+            return nil
+        }
+
+        return key
+    }
+}
 
 public enum VoicePhase: String, Codable, Sendable, Equatable {
     case idle, requestingMicrophone, listening, transcribing, processing, speaking, error
@@ -111,14 +144,11 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
     }
 
     public var hasFishAPIKey: Bool {
-        guard let key = ProcessInfo.processInfo.environment["FISH_API_KEY"] else { return false }
-        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        fishAPIKey != nil
     }
 
     public var fishAPIKey: String? {
-        let key = ProcessInfo.processInfo.environment["FISH_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let key, !key.isEmpty else { return nil }
-        return key
+        FishAudioCredentialStore.apiKey()
     }
 }
 
@@ -212,7 +242,7 @@ public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
         case .emptyTranscript:
             return "[STT] No speech detected. Hold the mic and speak clearly."
         case .fishAudioUnauthorized:
-            return "[Fish Audio] API key missing or invalid. Export FISH_API_KEY before launching J.A.R.V.I.S."
+            return "[Fish Audio] API key missing or invalid. Save it in macOS Keychain or set FISH_API_KEY."
         case .fishAudioRateLimited:
             return "[Fish Audio] Rate limited. Falling back if configured."
         case .fishAudioFailed(let message):
