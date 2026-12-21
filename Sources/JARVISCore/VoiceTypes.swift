@@ -27,6 +27,11 @@ public enum STTEngineKind: String, Codable, Sendable, Equatable, CaseIterable, I
     }
 }
 
+/// Selected J.A.R.V.I.S. primary Fish Audio voice (do not substitute).
+public enum JARVISVoiceIDs {
+    public static let fishPrimary = "05b36da8574341d0803391491850db20"
+}
+
 public struct VoiceConfiguration: Codable, Sendable, Equatable {
     public var autoSpeakEnabled: Bool
     public var primaryTTS: TTSEngineKind
@@ -40,26 +45,34 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
     public var kokoroPythonPath: String
     public var mlxWhisperCommand: String
     public var latencyMode: String
+    public var silenceTimeoutMs: Int
+    public var minimumSpeechMs: Int
+    public var maxRecordingMs: Int
+    public var speechRMSThreshold: Float
 
     public init(
         autoSpeakEnabled: Bool = true,
         primaryTTS: TTSEngineKind = .fishAudio,
         fallbackTTS: TTSEngineKind = .kokoro,
-        primarySTT: STTEngineKind = .mlxWhisper,
-        fishVoiceID: String = "",
+        primarySTT: STTEngineKind = .appleSpeech,
+        fishVoiceID: String = JARVISVoiceIDs.fishPrimary,
         fishModel: String = "s3-pro",
         fishBaseURL: String = "https://api.fish.audio",
         speechRate: Double = 1.0,
         kokoroVoice: String = "bm_george",
         kokoroPythonPath: String = "",
         mlxWhisperCommand: String = "mlx_whisper",
-        latencyMode: String = "balanced"
+        latencyMode: String = "balanced",
+        silenceTimeoutMs: Int = 1200,
+        minimumSpeechMs: Int = 350,
+        maxRecordingMs: Int = 30_000,
+        speechRMSThreshold: Float = 0.018
     ) {
         self.autoSpeakEnabled = autoSpeakEnabled
         self.primaryTTS = primaryTTS
         self.fallbackTTS = fallbackTTS
         self.primarySTT = primarySTT
-        self.fishVoiceID = fishVoiceID
+        self.fishVoiceID = fishVoiceID.isEmpty ? JARVISVoiceIDs.fishPrimary : fishVoiceID
         self.fishModel = fishModel
         self.fishBaseURL = fishBaseURL
         self.speechRate = speechRate
@@ -67,6 +80,10 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         self.kokoroPythonPath = kokoroPythonPath
         self.mlxWhisperCommand = mlxWhisperCommand
         self.latencyMode = latencyMode
+        self.silenceTimeoutMs = silenceTimeoutMs
+        self.minimumSpeechMs = minimumSpeechMs
+        self.maxRecordingMs = maxRecordingMs
+        self.speechRMSThreshold = speechRMSThreshold
     }
 
     public static func fromEnvironment() -> VoiceConfiguration {
@@ -81,6 +98,14 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         if let v = env["MLX_WHISPER_CMD"], !v.isEmpty { config.mlxWhisperCommand = v }
         if let v = env["JARVIS_AUTO_SPEAK"] {
             config.autoSpeakEnabled = !(v == "0" || v.lowercased() == "false")
+        }
+        if let v = env["JARVIS_STT"], v.lowercased().contains("mlx") {
+            config.primarySTT = .mlxWhisper
+        }
+        if let v = env["JARVIS_SILENCE_MS"], let n = Int(v) { config.silenceTimeoutMs = n }
+        if let v = env["JARVIS_MAX_RECORD_MS"], let n = Int(v) { config.maxRecordingMs = n }
+        if config.fishVoiceID.isEmpty {
+            config.fishVoiceID = JARVISVoiceIDs.fishPrimary
         }
         return config
     }
@@ -138,6 +163,7 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
     public var usingFallback: Bool
     public var metrics: VoiceMetrics
     public var microphonePermissionGranted: Bool?
+    public var inputLevel: Float
     public init(
         phase: VoicePhase = .idle,
         lastTranscript: String? = nil,
@@ -145,7 +171,8 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         activeEngine: String? = nil,
         usingFallback: Bool = false,
         metrics: VoiceMetrics = VoiceMetrics(),
-        microphonePermissionGranted: Bool? = nil
+        microphonePermissionGranted: Bool? = nil,
+        inputLevel: Float = 0
     ) {
         self.phase = phase
         self.lastTranscript = lastTranscript
@@ -154,12 +181,14 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
         self.usingFallback = usingFallback
         self.metrics = metrics
         self.microphonePermissionGranted = microphonePermissionGranted
+        self.inputLevel = inputLevel
     }
 }
 
 public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
     case microphonePermissionDenied
     case microphoneUnavailable
+    case recordingFailed(String)
     case transcriptionFailed(String)
     case emptyTranscript
     case fishAudioUnauthorized
@@ -173,23 +202,25 @@ public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .microphonePermissionDenied:
-            return "Microphone access denied. Enable it in System Settings → Privacy & Security → Microphone."
+            return "[Microphone] Access denied. Enable in System Settings → Privacy & Security → Microphone."
         case .microphoneUnavailable:
-            return "Microphone is unavailable."
+            return "[Microphone] Device unavailable or invalid input format."
+        case .recordingFailed(let message):
+            return "[Recording] \(message)"
         case .transcriptionFailed(let message):
-            return "Speech recognition failed: \(message)"
+            return "[STT] \(message)"
         case .emptyTranscript:
-            return "No speech detected."
+            return "[STT] No speech detected. Hold the mic and speak clearly."
         case .fishAudioUnauthorized:
-            return "Fish Audio API key missing or invalid. Set FISH_API_KEY."
+            return "[Fish Audio] API key missing or invalid. Export FISH_API_KEY before launching J.A.R.V.I.S."
         case .fishAudioRateLimited:
-            return "Fish Audio rate limited. Retrying with fallback if available."
+            return "[Fish Audio] Rate limited. Falling back if configured."
         case .fishAudioFailed(let message):
-            return "Fish Audio error: \(message)"
+            return "[Fish Audio] \(message)"
         case .kokoroUnavailable(let message):
-            return "Kokoro unavailable: \(message)"
+            return "[Kokoro] \(message)"
         case .playbackFailed(let message):
-            return "Playback failed: \(message)"
+            return "[Playback] \(message)"
         case .cancelled:
             return "Voice operation cancelled."
         case .notConfigured(let message):
