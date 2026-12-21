@@ -124,11 +124,9 @@ struct ConversationsView: View {
                 HStack(spacing: 8) {
                     Button(intelligence.activeConversation?.isSaved == true ? "Saved" : "Save conversation") {
                         let conversationID = intelligence.activeConversationID
+                        let nextSaved = intelligence.activeConversation?.isSaved != true
                         Task {
-                            await intelligence.setConversationSaved(
-                                conversationID,
-                                isSaved: intelligence.activeConversation?.isSaved != true
-                            )
+                            await intelligence.setConversationSaved(conversationID, isSaved: nextSaved)
                         }
                     }
                     .disabled(intelligence.activeConversation == nil)

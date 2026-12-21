@@ -170,6 +170,10 @@ public final class MockScreenCaptureService: ScreenCapturing, @unchecked Sendabl
     public func captureFrame(target: LiveViewTarget) async throws -> (Data, Int, Int, String) {
         guard permissionGranted else { throw ScreenCaptureError.permissionDenied }
         guard !frames.isEmpty else { throw ScreenCaptureError.captureFailed("No frames") }
+        return nextFrame()
+    }
+
+    private func nextFrame() -> (Data, Int, Int, String) {
         lock.lock()
         defer { lock.unlock() }
         let frame = frames[index % frames.count]

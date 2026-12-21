@@ -4,11 +4,12 @@ import JARVISServices
 import Testing
 
 @Test @MainActor func performanceProfilesProduceDifferentRealOllamaOptions() {
-    #expect(ApplicationCore(provider: EngineTestMockModelProvider()).performanceProfile == .balanced)
+    #expect(ApplicationCore(provider: EngineTestMockModelProvider()).performanceProfile == .turbo)
     #expect(PerformanceProfile.balanced.options == ModelGenerationOptions(
-        temperature: 0.7,
-        numPredict: 1_024,
-        numContext: 8_192
+        temperature: 0.6,
+        numPredict: 640,
+        numContext: 4_096,
+        numBatch: 512
     ))
     #expect(PerformanceProfile.fast.options != PerformanceProfile.balanced.options)
     #expect(PerformanceProfile.quality.options != PerformanceProfile.balanced.options)
@@ -18,7 +19,7 @@ import Testing
 @Test func ollamaConfigurationUsesTheDocumentedDefaultsAndRejectsInvalidHosts() throws {
     let configuration = ModelConfiguration()
     #expect(configuration.host == "http://localhost:11434")
-    #expect(configuration.model == "qwen3:14b")
+    #expect(configuration.model == "qwen3.5:9b")
     #expect(try configuration.validatedBaseURL().absoluteString == "http://localhost:11434")
 
     do {
@@ -97,17 +98,17 @@ import Testing
 @Test func providerAvailabilityDistinguishesConnectivityAndMissingModels() {
     let connected = ProviderAvailability(
         backendStatus: .connected,
-        installedModels: ["qwen3:14b"]
+        installedModels: ["qwen3.5:9b"]
     )
-    #expect(connected.availability(of: "qwen3:14b") == .installed)
+    #expect(connected.availability(of: "qwen3.5:9b") == .installed)
     #expect(connected.availability(of: "qwen3:8b") == .missing)
 
     let disconnected = ProviderAvailability(
         backendStatus: .disconnected,
-        installedModels: ["qwen3:14b"],
+        installedModels: ["qwen3.5:9b"],
         errorMessage: "Connection refused"
     )
-    #expect(disconnected.availability(of: "qwen3:14b") == .unknown)
+    #expect(disconnected.availability(of: "qwen3.5:9b") == .unknown)
     #expect(disconnected.errorMessage == "Connection refused")
 }
 
@@ -145,8 +146,8 @@ import Testing
     core.sendMessage("  Explain streaming.  ")
     #expect(await waitFor { await provider.requestCount == 1 })
     let request = await provider.firstRequest
-    #expect(request?.configuration.model == "qwen3:14b")
-    #expect(request?.options == PerformanceProfile.balanced.options)
+    #expect(request?.configuration.model == "qwen3.5:9b")
+    #expect(request?.options == PerformanceProfile.turbo.options)
     await provider.yield(ModelResponseChunk(content: "A stream "))
     await provider.yield(ModelResponseChunk(content: "arrives in parts."))
     await provider.yield(ModelResponseChunk(content: "", isFinal: true))
@@ -199,9 +200,8 @@ import Testing
     core.stopGeneration()
     await provider.yield(ModelResponseChunk(content: " must not appear"))
     await provider.finish()
-    #expect(core.isGenerating == false)
+    #expect(await waitFor { !core.isGenerating && core.activeConversation?.messages.last?.status == .cancelled })
     #expect(core.assistantState == .idle)
-    #expect(core.activeConversation?.messages.last?.status == .cancelled)
     #expect(core.activeConversation?.messages.last?.content == "Partial answer")
 }
 
@@ -226,6 +226,7 @@ import Testing
     await provider.yield(ModelResponseChunk(content: " stale content"), at: 0)
     await provider.finish(at: 0)
 
+    #expect(await waitFor { core.activeConversation?.messages.dropFirst().first?.status == .cancelled })
     let messages = try #require(core.activeConversation?.messages)
     #expect(messages.map(\.role) == [.user, .assistant, .user, .assistant])
     #expect(messages[1].status == .cancelled)
@@ -246,9 +247,8 @@ import Testing
     #expect(core.modelAvailability == .missing)
 
     core.sendMessage("Use the configured model.")
-    #expect(core.isGenerating == false)
+    #expect(await waitFor { !core.isGenerating && core.activeConversation?.messages.last?.status == .failed })
     #expect(core.assistantState == .error)
-    #expect(core.activeConversation?.messages.last?.status == .failed)
     #expect(core.lastError?.contains("not installed") == true)
     #expect(await unavailableProvider.requestCount == 0)
 
@@ -274,7 +274,7 @@ import Testing
     await provider.yield(ModelResponseChunk(content: "", isFinal: true))
     await provider.finish()
 
-    #expect(await waitFor { !core.isGenerating })
+    #expect(await waitFor { !core.isGenerating && core.activeConversation?.messages.last?.status != .streaming })
     #expect(core.assistantState == .error)
     #expect(core.activeConversation?.messages.last?.content.isEmpty == true)
     #expect(core.activeConversation?.messages.last?.status == .failed)
@@ -300,7 +300,7 @@ private actor EngineTestMockModelProvider: ModelProvider {
     init(
         availability: ProviderAvailability = ProviderAvailability(
             backendStatus: .connected,
-            installedModels: ["qwen3:14b"]
+            installedModels: ["qwen3.5:9b"]
         )
     ) {
         self.availability = availability

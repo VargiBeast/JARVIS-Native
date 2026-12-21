@@ -178,45 +178,30 @@ struct MemoryView: View {
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 } else {
                     ForEach(items) { memory in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(memory.title)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                            Text(memory.content)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(JARVISTheme.Colors.textSecondary)
-                            HStack {
-                                Spacer()
-                                Button("Edit") {
-                                    editTitle = memory.title
-                                    editContent = memory.content
-                                    editingMemory = memory
-                                }
-                                .buttonStyle(.borderless)
-                                Button("Delete", role: .destructive) {
-                                    Task { await intelligence.deleteMemory(id: memory.id) }
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white.opacity(0.035))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .alert("Edit memory", isPresented: Binding(
-                            get: { editingMemory?.id == memory.id },
-                            set: { if !$0 { editingMemory = nil } }
-                        )) {
-                            TextField("Title", text: $editTitle)
-                            TextField("Content", text: $editContent)
-                            Button("Cancel", role: .cancel) {}
-                            Button("Save") {
+                        MemoryRowView(
+                            memory: memory,
+                            isEditing: Binding(
+                                get: { editingMemory?.id == memory.id },
+                                set: { if !$0 { editingMemory = nil } }
+                            ),
+                            editTitle: $editTitle,
+                            editContent: $editContent,
+                            onEdit: {
+                                editTitle = memory.title
+                                editContent = memory.content
+                                editingMemory = memory
+                            },
+                            onSave: {
                                 guard var updated = editingMemory else { return }
                                 updated.title = editTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                                 updated.content = editContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                                editingMemory = nil
                                 Task { await intelligence.updateMemory(updated) }
+                            },
+                            onDelete: {
+                                Task { await intelligence.deleteMemory(id: memory.id) }
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -228,6 +213,45 @@ struct MemoryView: View {
         case .conversation: "Conversation memory"
         case .working: "Working memory"
         case .longTerm: "Long-term memory"
+        }
+    }
+}
+
+
+private struct MemoryRowView: View {
+    let memory: MemoryItem
+    @Binding var isEditing: Bool
+    @Binding var editTitle: String
+    @Binding var editContent: String
+    let onEdit: () -> Void
+    let onSave: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(memory.title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(JARVISTheme.Colors.textPrimary)
+            Text(memory.content)
+                .font(.system(size: 11.5))
+                .foregroundStyle(JARVISTheme.Colors.textSecondary)
+            HStack {
+                Spacer()
+                Button("Edit", action: onEdit)
+                    .buttonStyle(.borderless)
+                Button("Delete", role: .destructive, action: onDelete)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.035))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .alert("Edit memory", isPresented: $isEditing) {
+            TextField("Title", text: $editTitle)
+            TextField("Content", text: $editContent)
+            Button("Cancel", role: .cancel) {}
+            Button("Save", action: onSave)
         }
     }
 }

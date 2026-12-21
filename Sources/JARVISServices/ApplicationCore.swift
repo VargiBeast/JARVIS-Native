@@ -300,6 +300,18 @@ public final class ApplicationCore: ObservableObject {
     public func sendMessage(_ rawText: String) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let conversationIndex = conversationIndex(activeConversationID) else { return }
+        if modelAvailability == .missing {
+            let msg = "Configured model '\(configuration.model)' is not installed."
+            lastError = msg
+            let userMessage = ConversationMessage(role: .user, content: text)
+            let failedMessage = ConversationMessage(role: .assistant, content: "", status: .failed)
+            conversations[conversationIndex].messages.append(userMessage)
+            conversations[conversationIndex].messages.append(failedMessage)
+            conversations[conversationIndex].updatedAt = .now
+            isGenerating = false
+            transitionAssistantState(to: .error)
+            return
+        }
 
         cancelActiveGeneration(incrementGeneration: true, keepThinking: true)
         let userMessage = ConversationMessage(role: .user, content: text)
@@ -479,20 +491,8 @@ public final class ApplicationCore: ObservableObject {
         if let title = screen.detectedWindowTitle { notes.append("Window: \(title)") }
         notes.append("contentHash=\(screen.contentHash)")
 
-        var entities: [WorldEntity] = []
         if let app = screen.detectedAppName, !app.isEmpty {
-            entities.append(
-                WorldEntity(
-                    type: .application,
-                    name: app,
-                    properties: [
-                        WorldProperty(key: "source", value: "live-view", provenance: .observed)
-                    ],
-                    stateKind: .current,
-                    provenance: .observed,
-                    confidence: 0.85
-                )
-            )
+            notes.append("observedEntity=\(app)")
         }
         if let title = screen.detectedWindowTitle, !title.isEmpty {
             entities.append(
@@ -509,14 +509,31 @@ public final class ApplicationCore: ObservableObject {
             )
         }
         return ObservationRecord(
-            summary: notes.joined(separator: " · "),
-            entities: entities,
-            provenance: .observed,
-            confidence: 0.8
+            stepID: UUID(),
+            notes: notes,
+            snapshot: nil,
+            createdAt: .now
         )
     }
 
-    // MARK: - Generation internals
+                    if pendingContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let msg = "Model returned an empty response."
+                    lastError = msg
+                    updateMessage(assistantMessageID, generation: generation) {
+                        $0.content = ""
+                        $0.status = .failed
+                    }
+                    isGenerating = false
+                    activeCancellationID = nil
+                    activeAssistantMessageID = nil
+                    transitionAssistantState(to: .error)
+                    return
+                }
+                finishGeneration(
+                    generation: generation,
+                    assistantMessageID: assistantMessageID,
+                    error: nil
+                )
 
     private func consume(
         _ stream: AsyncThrowingStream<ModelResponseChunk, any Error>,
@@ -539,11 +556,39 @@ public final class ApplicationCore: ObservableObject {
                     flushPending(generation: generation, cancellationID: cancellationID)
                 }
                 if chunk.isFinal {
+<<<<<<< HEAD
                     finishGeneration(
                         generation: generation,
                         assistantMessageID: assistantMessageID,
                         error: nil
                     )
+=======
+                    if pendingContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let msg = "Model returned an empty response."
+                        lastError = msg
+                        updateMessage(assistantMessageID, generation: generation) {
+                            $0.content = ""
+                            $0.status = .failed
+                        }
+                        isGenerating = false
+                        activeCancellationID = nil
+                        activeAssistantMessageID = nil
+                        transitionAssistantState(to: .error)
+                        return
+                    }
+                    updateMessage(assistantMessageID, generation: generation) {
+                        $0.content = pendingContent
+                        $0.status = .complete
+                        if let submittedAt {
+                            $0.responseDurationSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
+                        }
+                        $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
+                    }
+                    isGenerating = false
+                    activeCancellationID = nil
+                    activeAssistantMessageID = nil
+                    transitionAssistantState(to: .idle)
+>>>>>>> 4fc77b8 (Fix ApplicationCore parity, MemoryView row actions, and IntelligenceEngineTests)
                     return
                 }
             }
@@ -573,6 +618,9 @@ public final class ApplicationCore: ObservableObject {
         }
         if let error {
             lastError = error.localizedDescription
+            if error is URLError || (error as NSError).domain == NSURLErrorDomain {
+                backendStatus = .disconnected
+            }
             updateMessage(assistantMessageID, generation: generation) {
                 $0.status = .failed
                 $0.content = pendingContent.isEmpty ? "" : pendingContent
@@ -645,10 +693,18 @@ public final class ApplicationCore: ObservableObject {
         if incrementGeneration {
             generationCount &+= 1
         }
+        let cancelledMessageID = activeAssistantMessageID
         generationTask?.cancel()
         generationTask = nil
         activeCancellationID = nil
         activeAssistantMessageID = nil
+        if let cancelledMessageID {
+            updateMessage(cancelledMessageID, generation: nil) {
+                if $0.status == .streaming {
+                    $0.status = .cancelled
+                }
+            }
+        }
         pendingContent = ""
         isGenerating = false
         stopTimer()

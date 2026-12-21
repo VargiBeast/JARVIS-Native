@@ -17,7 +17,7 @@ import JARVISServices
 }
 
 @Test func liveViewCaptureDetectsChangeAndUpdatesWorldModel() async throws {
-    var capturer = MockScreenCaptureService(
+    let capturer = MockScreenCaptureService(
         permissionGranted: true,
         frames: [
             (Data([1, 1, 1]), 200, 100, "hash-a"),
