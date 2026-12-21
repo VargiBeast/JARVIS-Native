@@ -53,8 +53,8 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
             throw VoiceError.transcriptionFailed("Speech Recognition not authorized (status \(status.rawValue)).")
         }
 
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) else {
-            throw VoiceError.transcriptionFailed("Could not create SFSpeechRecognizer for en-US.")
+        guard let recognizer = SFSpeechRecognizer(locale: Locale.autoupdatingCurrent) else {
+            throw VoiceError.transcriptionFailed("Could not create SFSpeechRecognizer for \(Locale.autoupdatingCurrent.identifier).")
         }
         guard recognizer.isAvailable else {
             throw VoiceError.transcriptionFailed(
@@ -65,6 +65,8 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("jarvis-stt-\(UUID().uuidString).wav")
         try audioWAV.write(to: url)
+        try? audioWAV.write(to: URL(fileURLWithPath: "/tmp/jarvis-last.wav"))
+        print("[STT WAV] bytes:", audioWAV.count, "locale:", Locale.autoupdatingCurrent.identifier)
 
         do {
             let text = try await runRecognition(
@@ -74,10 +76,19 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
             )
             try? FileManager.default.removeItem(at: url)
             return text
+        } catch VoiceError.emptyTranscript {
+            try? FileManager.default.removeItem(at: url)
+            throw VoiceError.emptyTranscript
         } catch {
             if recognizer.supportsOnDeviceRecognition {
+                if let text = try? await runRecognition(recognizer: recognizer, url: url, onDeviceOnly: false) {
+                    try? FileManager.default.removeItem(at: url)
+                    return text
+                }
+            }
+            if let fallback = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), fallback.isAvailable {
                 do {
-                    let text = try await runRecognition(recognizer: recognizer, url: url, onDeviceOnly: false)
+                    let text = try await runRecognition(recognizer: fallback, url: url, onDeviceOnly: false)
                     try? FileManager.default.removeItem(at: url)
                     return text
                 } catch {
@@ -90,15 +101,21 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
         }
     }
 
+    private final class UncheckedRecognizerBox: @unchecked Sendable {
+        let recognizer: SFSpeechRecognizer
+        init(_ recognizer: SFSpeechRecognizer) { self.recognizer = recognizer }
+    }
+
     private func runRecognition(
         recognizer: SFSpeechRecognizer,
         url: URL,
         onDeviceOnly: Bool
     ) async throws -> String {
-        try await withThrowingTaskGroup(of: String.self) { group in
+        let recognizerBox = UncheckedRecognizerBox(recognizer)
+        return try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
                 try await Self.recognizeOnce(
-                    recognizer: recognizer,
+                    recognizerBox: recognizerBox,
                     url: url,
                     onDeviceOnly: onDeviceOnly
                 )
@@ -108,7 +125,6 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
                 throw VoiceError.transcriptionFailed("Speech recognition timed out after 25s.")
             }
 
-            // First finished child wins; cancel the other.
             let value = try await group.next()!
             group.cancelAll()
             return value
@@ -116,7 +132,7 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
     }
 
     private static func recognizeOnce(
-        recognizer: SFSpeechRecognizer,
+        recognizerBox: UncheckedRecognizerBox,
         url: URL,
         onDeviceOnly: Bool
     ) async throws -> String {
@@ -127,32 +143,29 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
         let box = SpeechTaskBox()
 
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
-            box.task = recognizer.recognitionTask(with: request) { result, error in
+            box.task = recognizerBox.recognizer.recognitionTask(with: request) { result, error in
                 if let error {
                     guard box.markSettled() else { return }
                     box.task = nil
                     let ns = error as NSError
-                    if ns.domain == "kAFAssistantErrorDomain"
-                        || ns.localizedDescription.lowercased().contains("no speech") {
+                    print("[STT ERROR]", ns.domain, ns.code, ns.localizedDescription, ns.userInfo)
+                    let msg = error.localizedDescription.lowercased()
+                    if msg.contains("no speech") || msg.contains("no match") || (ns.domain == "kAFAssistantErrorDomain" && ns.code == 1110) {
                         continuation.resume(throwing: VoiceError.emptyTranscript)
                     } else {
                         continuation.resume(
-                            throwing: VoiceError.transcriptionFailed(error.localizedDescription)
+                            throwing: VoiceError.transcriptionFailed("\(error.localizedDescription) (\(ns.domain):\(ns.code))")
                         )
                     }
                     return
                 }
 
-                guard let result, result.isFinal else { return }
-                guard box.markSettled() else { return }
-                box.task = nil
-
-                let text = result.bestTranscription.formattedString
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if text.isEmpty {
-                    continuation.resume(throwing: VoiceError.emptyTranscript)
-                } else {
-                    continuation.resume(returning: text)
+                if let result, result.isFinal {
+                    guard box.markSettled() else { return }
+                    box.task = nil
+                    let transcript = result.bestTranscription.formattedString
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    continuation.resume(returning: transcript)
                 }
             }
         }
@@ -265,33 +278,6 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
-        switch configuration.primarySTT {
-        case .appleSpeech:
-            do {
-                return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch let primary as VoiceError {
-                if case .emptyTranscript = primary { throw primary }
-                do {
-                    return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
-                } catch {
-                    throw primary
-                }
-            } catch {
-                do {
-                    return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
-                } catch {
-                    throw VoiceError.transcriptionFailed(error.localizedDescription)
-                }
-            }
-        case .mlxWhisper:
-            do {
-                return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch let primary as VoiceError {
-                if case .emptyTranscript = primary { throw primary }
-                return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch {
-                return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
-            }
-        }
+        return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
     }
 }

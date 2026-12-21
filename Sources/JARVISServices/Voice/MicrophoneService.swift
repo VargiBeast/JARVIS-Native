@@ -118,6 +118,7 @@ public actor MicrophoneService: MicrophoneCapturing {
     private var audioEngine: AVAudioEngine?
     private let store = PCMBufferStore()
     private var isRecording = false
+    private var isStopping = false
     private let targetSampleRate: Double = 16_000
 
     public init() {}
@@ -185,7 +186,9 @@ public actor MicrophoneService: MicrophoneCapturing {
     }
 
     public func stopRecording() async throws -> Data {
-        guard isRecording else { throw VoiceError.microphoneUnavailable }
+        guard isRecording, !isStopping else { throw VoiceError.microphoneUnavailable }
+        isStopping = true
+        defer { isStopping = false }
 
         // Allow a couple of buffers after the user releases the button.
         try? await Task.sleep(nanoseconds: 60_000_000)
@@ -198,7 +201,7 @@ public actor MicrophoneService: MicrophoneCapturing {
         isRecording = false
 
         guard let captured = store.finish() else {
-            throw VoiceError.recordingFailed("Capture store was not configured.")
+            throw VoiceError.recordingFailed("No active capture session. Hold/press mic again and speak.")
         }
         guard !captured.chunks.isEmpty, captured.frames > 0 else {
             throw VoiceError.recordingFailed(
@@ -222,6 +225,7 @@ public actor MicrophoneService: MicrophoneCapturing {
     }
 
     public func cancel() async {
+        guard !isStopping else { return }
         if isRecording {
             if let engine = audioEngine {
                 engine.inputNode.removeTap(onBus: 0)
@@ -243,6 +247,7 @@ public actor MicrophoneService: MicrophoneCapturing {
             throw VoiceError.microphoneUnavailable
         }
 
+        print("[STT FMT] src:", sourceFormat, "chunks:", chunks.count)
         let sourceBuffers = try makeSourceBuffers(chunks: chunks, format: sourceFormat)
         guard !sourceBuffers.isEmpty else {
             throw VoiceError.recordingFailed("Decoded zero source buffers.")
@@ -252,28 +257,32 @@ public actor MicrophoneService: MicrophoneCapturing {
             .appendingPathComponent("jarvis-mic-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let file = try AVAudioFile(
-            forWriting: url,
-            settings: targetFormat.settings,
-            commonFormat: .pcmFormatInt16,
-            interleaved: true
-        )
+        let writtenFrames: AVAudioFramePosition
+        do {
+            let file = try AVAudioFile(
+                forWriting: url,
+                settings: targetFormat.settings,
+                commonFormat: .pcmFormatInt16,
+                interleaved: true
+            )
 
-        if sourceFormat.sampleRate == targetFormat.sampleRate
-            && sourceFormat.channelCount == 1
-            && sourceFormat.commonFormat == .pcmFormatInt16
-        {
-            for buffer in sourceBuffers { try file.write(from: buffer) }
-        } else {
-            guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
-                throw VoiceError.recordingFailed("AVAudioConverter could not be created.")
+            if sourceFormat.sampleRate == targetFormat.sampleRate
+                && sourceFormat.channelCount == 1
+                && sourceFormat.commonFormat == .pcmFormatInt16
+            {
+                for buffer in sourceBuffers { try file.write(from: buffer) }
+            } else {
+                guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
+                    throw VoiceError.recordingFailed("AVAudioConverter could not be created.")
+                }
+                try convert(buffers: sourceBuffers, using: converter, targetFormat: targetFormat, into: file)
             }
-            try convert(buffers: sourceBuffers, using: converter, targetFormat: targetFormat, into: file)
+            writtenFrames = file.length
         }
 
         let data = try Data(contentsOf: url)
-        guard data.count > 44 else {
-            throw VoiceError.recordingFailed("WAV too small (\(data.count) bytes).")
+        guard data.count > 44, writtenFrames > 0 else {
+            throw VoiceError.recordingFailed("Rendered WAV has 0 frames (\(data.count) bytes).")
         }
         return data
     }
@@ -325,18 +334,25 @@ public actor MicrophoneService: MicrophoneCapturing {
         into file: AVAudioFile
     ) throws {
         var index = 0
-        var inputExhausted = false
-        while !inputExhausted {
+        var finished = false
+        converter.reset()
+
+        while !finished {
             guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4096) else {
                 throw VoiceError.microphoneUnavailable
             }
             var error: NSError?
+            var suppliedThisCall = false
             let status = converter.convert(to: outBuffer, error: &error) { _, outStatus in
-                if index >= buffers.count {
-                    outStatus.pointee = .endOfStream
-                    inputExhausted = true
+                if suppliedThisCall {
+                    outStatus.pointee = .noDataNow
                     return nil
                 }
+                guard index < buffers.count else {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                suppliedThisCall = true
                 let buffer = buffers[index]
                 index += 1
                 outStatus.pointee = .haveData
@@ -345,18 +361,22 @@ public actor MicrophoneService: MicrophoneCapturing {
             if let error {
                 throw VoiceError.recordingFailed("Converter error: \(error.localizedDescription)")
             }
+            if outBuffer.frameLength > 0 {
+                try file.write(from: outBuffer)
+            }
             switch status {
             case .haveData:
-                if outBuffer.frameLength > 0 { try file.write(from: outBuffer) }
-            case .inputRanDry:
                 continue
+            case .inputRanDry:
+                if index >= buffers.count {
+                    finished = true
+                }
             case .endOfStream:
-                if outBuffer.frameLength > 0 { try file.write(from: outBuffer) }
-                inputExhausted = true
+                finished = true
             case .error:
                 throw VoiceError.recordingFailed("Audio conversion failed.")
             @unknown default:
-                inputExhausted = true
+                finished = true
             }
         }
     }

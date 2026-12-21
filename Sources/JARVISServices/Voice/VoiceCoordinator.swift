@@ -76,7 +76,7 @@ public final class VoiceCoordinator: ObservableObject {
     public func endListeningAndTranscribe() async -> String? {
         vadTask?.cancel()
         vadTask = nil
-        guard status.phase == .listening || status.phase == .requestingMicrophone else { return nil }
+        guard status.phase == .listening else { return nil }
         return await finishCaptureAndTranscribe()
     }
 
@@ -182,12 +182,10 @@ public final class VoiceCoordinator: ObservableObject {
             status.phase = .processing
             return text
         } catch let error as VoiceError {
-            await microphone.cancel()
             status.phase = .error
             status.lastError = error.localizedDescription
             return nil
         } catch {
-            await microphone.cancel()
             status.phase = .error
             status.lastError = "[STT] \(error.localizedDescription)"
             return nil
