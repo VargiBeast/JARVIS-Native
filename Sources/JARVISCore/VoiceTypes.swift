@@ -339,7 +339,7 @@ public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
         case .transcriptionFailed(let message):
             return "[STT] \(message)"
         case .emptyTranscript:
-            return "No speech detected"
+            return "[STT] No speech detected"
         case .fishAudioUnauthorized:
             return "[Fish Audio] API key missing or invalid. Save it in Settings or set FISH_API_KEY."
         case .fishAudioRateLimited:

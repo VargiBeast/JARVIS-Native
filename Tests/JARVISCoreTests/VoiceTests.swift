@@ -50,7 +50,7 @@ final class VoiceTests: XCTestCase {
         XCTAssertTrue(config.autoSpeakEnabled)
         XCTAssertEqual(config.primaryTTS, .fishAudio)
         XCTAssertEqual(config.fallbackTTS, .kokoro)
-        XCTAssertEqual(config.primarySTT, .appleSpeech)
+        XCTAssertEqual(config.primarySTT, .whisperCLI)
         XCTAssertGreaterThan(config.silenceTimeoutMs, 0)
     }
 

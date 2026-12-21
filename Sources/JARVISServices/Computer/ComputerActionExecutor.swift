@@ -76,17 +76,16 @@ public actor ComputerActionExecutor: ComputerActing {
     }
 
     private func click(_ point: ScreenPoint?, count: Int) throws {
+        let p: CGPoint
+
         if let point {
             try moveMouse(point)
+            p = CGPoint(x: point.x, y: point.y)
+        } else if let event = CGEvent(source: nil) {
+            p = event.location
+        } else {
+            p = .zero
         }
-        let p = point.map { CGPoint(x: $0.x, y: $0.y) } ?? CGEvent(source: nil).map { _ in
-            // fallback: current position
-            var pos = CGPoint.zero
-            if let e = CGEvent(source: nil) {
-                pos = e.location
-            }
-            return pos
-        }() ?? .zero
 
         for i in 0..<count {
             guard let down = CGEvent(

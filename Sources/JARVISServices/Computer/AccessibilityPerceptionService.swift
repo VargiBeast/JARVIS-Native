@@ -17,7 +17,7 @@ public struct AccessibilityPerceptionService: Perceiving {
     }
 
     public func requestTrustPromptIfNeeded() {
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
     }
 
