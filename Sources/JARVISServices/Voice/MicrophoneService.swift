@@ -81,6 +81,7 @@ private final class PCMBufferStore: @unchecked Sendable {
         return 0
     }
 
+    /// Copy as interleaved samples for offline processing.
     private static func copyPCMData(from buffer: AVAudioPCMBuffer) -> Data? {
         let frameLength = Int(buffer.frameLength)
         guard frameLength > 0 else { return Data() }
@@ -113,13 +114,15 @@ private final class PCMBufferStore: @unchecked Sendable {
     }
 }
 
-/// macOS mic capture: tap on input node using hardware outputFormat, offline 16 kHz mono WAV.
+/// macOS mic capture → clean 16 kHz mono Int16 WAV (peak-limited, no hard clip).
 public actor MicrophoneService: MicrophoneCapturing {
     private var audioEngine: AVAudioEngine?
     private let store = PCMBufferStore()
     private var isRecording = false
     private var isStopping = false
     private let targetSampleRate: Double = 16_000
+    /// Peak target after normalize (leaves headroom so Int16 never hits ±32768).
+    private static let peakTarget: Float = 0.89
 
     public init() {}
 
@@ -138,7 +141,6 @@ public actor MicrophoneService: MicrophoneCapturing {
         let granted = await requestPermission()
         guard granted else { throw VoiceError.microphonePermissionDenied }
 
-        // Tear down any stale engine first.
         if let existing = audioEngine {
             existing.inputNode.removeTap(onBus: 0)
             existing.stop()
@@ -147,9 +149,8 @@ public actor MicrophoneService: MicrophoneCapturing {
 
         let engine = AVAudioEngine()
         let input = engine.inputNode
-
-        // On macOS the reliable tap format is the node's outputFormat (hardware stream).
         engine.prepare()
+
         var format = input.outputFormat(forBus: 0)
         if format.sampleRate <= 0 || format.channelCount == 0 {
             format = input.inputFormat(forBus: 0)
@@ -162,10 +163,8 @@ public actor MicrophoneService: MicrophoneCapturing {
 
         store.configure(format: format)
         let store = self.store
-
-        // Remove any previous tap defensively.
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
             store.append(buffer)
         }
 
@@ -177,9 +176,7 @@ public actor MicrophoneService: MicrophoneCapturing {
             throw VoiceError.recordingFailed("AVAudioEngine failed to start: \(error.localizedDescription)")
         }
 
-        // Brief settle so the first buffers arrive before VAD samples silence.
         try? await Task.sleep(nanoseconds: 80_000_000)
-
         audioEngine = engine
         isRecording = true
         JARVISLogger.info("Mic recording started (\(Int(format.sampleRate)) Hz, \(format.channelCount) ch)")
@@ -190,8 +187,7 @@ public actor MicrophoneService: MicrophoneCapturing {
         isStopping = true
         defer { isStopping = false }
 
-        // Allow a couple of buffers after the user releases the button.
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        try? await Task.sleep(nanoseconds: 80_000_000)
 
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
@@ -201,20 +197,23 @@ public actor MicrophoneService: MicrophoneCapturing {
         isRecording = false
 
         guard let captured = store.finish() else {
-            throw VoiceError.recordingFailed("No active capture session. Hold/press mic again and speak.")
+            throw VoiceError.recordingFailed("No active capture session. Hold the mic and speak.")
         }
         guard !captured.chunks.isEmpty, captured.frames > 0 else {
             throw VoiceError.recordingFailed(
-                "No audio buffers captured. Check mic permission, input device, and that the app is not muted."
+                "No audio buffers captured. Check mic permission and input device."
             )
         }
 
         do {
-            let data = try Self.renderWAV(
+            let data = try Self.renderCleanWAV(
                 chunks: captured.chunks,
                 sourceFormat: captured.format,
                 targetSampleRate: targetSampleRate
             )
+            if VoiceConfiguration.voiceDebugEnabled {
+                try? data.write(to: URL(fileURLWithPath: "/tmp/jarvis-last.wav"))
+            }
             JARVISLogger.info("Mic captured \(captured.frames) frames → \(data.count) byte WAV")
             return data
         } catch let error as VoiceError {
@@ -237,7 +236,40 @@ public actor MicrophoneService: MicrophoneCapturing {
         store.reset()
     }
 
-    private static func renderWAV(chunks: [Data], sourceFormat: AVAudioFormat, targetSampleRate: Double) throws -> Data {
+    // MARK: - Offline render
+
+    /// Flatten → mono float → peak-limit → resample to 16 kHz Int16 PCM WAV.
+    private static func renderCleanWAV(
+        chunks: [Data],
+        sourceFormat: AVAudioFormat,
+        targetSampleRate: Double
+    ) throws -> Data {
+        let channels = Int(sourceFormat.channelCount)
+        guard channels > 0 else { throw VoiceError.microphoneUnavailable }
+
+        var mono = flattenToMonoFloat(chunks: chunks, format: sourceFormat)
+        guard !mono.isEmpty else {
+            throw VoiceError.recordingFailed("Decoded zero mono samples.")
+        }
+
+        // Peak-limit with headroom (prevents Int16 hard clip / choppiness).
+        var peak: Float = 0
+        for s in mono { peak = max(peak, abs(s)) }
+        if peak > 1e-6 {
+            let gain = min(peakTarget / peak, 1.0) // never boost noise; only attenuate hot peaks
+            if gain < 0.999 {
+                for i in mono.indices { mono[i] *= gain }
+            }
+        }
+
+        guard let monoFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sourceFormat.sampleRate,
+            channels: 1,
+            interleaved: true
+        ) else {
+            throw VoiceError.microphoneUnavailable
+        }
         guard let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: targetSampleRate,
@@ -247,130 +279,122 @@ public actor MicrophoneService: MicrophoneCapturing {
             throw VoiceError.microphoneUnavailable
         }
 
-        print("[STT FMT] src:", sourceFormat, "chunks:", chunks.count)
-        let sourceBuffers = try makeSourceBuffers(chunks: chunks, format: sourceFormat)
-        guard !sourceBuffers.isEmpty else {
-            throw VoiceError.recordingFailed("Decoded zero source buffers.")
+        guard let sourceBuffer = AVAudioPCMBuffer(
+            pcmFormat: monoFormat,
+            frameCapacity: AVAudioFrameCount(mono.count)
+        ) else {
+            throw VoiceError.recordingFailed("Could not allocate mono source buffer.")
+        }
+        sourceBuffer.frameLength = AVAudioFrameCount(mono.count)
+        if let dst = sourceBuffer.floatChannelData?[0] {
+            for i in 0..<mono.count { dst[i] = mono[i] }
         }
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("jarvis-mic-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let writtenFrames: AVAudioFramePosition
-        do {
-            let file = try AVAudioFile(
-                forWriting: url,
-                settings: targetFormat.settings,
-                commonFormat: .pcmFormatInt16,
-                interleaved: true
-            )
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: targetFormat.settings,
+            commonFormat: .pcmFormatInt16,
+            interleaved: true
+        )
 
-            if sourceFormat.sampleRate == targetFormat.sampleRate
-                && sourceFormat.channelCount == 1
-                && sourceFormat.commonFormat == .pcmFormatInt16
-            {
-                for buffer in sourceBuffers { try file.write(from: buffer) }
-            } else {
-                guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
-                    throw VoiceError.recordingFailed("AVAudioConverter could not be created.")
-                }
-                try convert(buffers: sourceBuffers, using: converter, targetFormat: targetFormat, into: file)
+        if abs(sourceFormat.sampleRate - targetSampleRate) < 0.5 {
+            // Same rate: convert float mono → int16 via converter still (format change).
+            guard let converter = AVAudioConverter(from: monoFormat, to: targetFormat) else {
+                throw VoiceError.recordingFailed("AVAudioConverter could not be created.")
             }
-            writtenFrames = file.length
+            try convertSingle(sourceBuffer, using: converter, targetFormat: targetFormat, into: file)
+        } else {
+            guard let converter = AVAudioConverter(from: monoFormat, to: targetFormat) else {
+                throw VoiceError.recordingFailed("AVAudioConverter could not be created.")
+            }
+            try convertSingle(sourceBuffer, using: converter, targetFormat: targetFormat, into: file)
         }
 
         let data = try Data(contentsOf: url)
-        guard data.count > 44, writtenFrames > 0 else {
+        guard data.count > 44, file.length > 0 else {
             throw VoiceError.recordingFailed("Rendered WAV has 0 frames (\(data.count) bytes).")
         }
         return data
     }
 
-    private static func makeSourceBuffers(chunks: [Data], format: AVAudioFormat) throws -> [AVAudioPCMBuffer] {
-        let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
-        guard bytesPerFrame > 0 else { throw VoiceError.microphoneUnavailable }
-        var buffers: [AVAudioPCMBuffer] = []
-        for chunk in chunks {
-            let frameCount = chunk.count / bytesPerFrame
-            guard frameCount > 0 else { continue }
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)) else { continue }
-            buffer.frameLength = AVAudioFrameCount(frameCount)
-            if format.commonFormat == .pcmFormatFloat32, let dst = buffer.floatChannelData {
+    private static func flattenToMonoFloat(chunks: [Data], format: AVAudioFormat) -> [Float] {
+        let channels = Int(format.channelCount)
+        var mono: [Float] = []
+        mono.reserveCapacity(chunks.reduce(0) { $0 + $1.count / max(1, MemoryLayout<Float>.size) })
+
+        if format.commonFormat == .pcmFormatFloat32 {
+            for chunk in chunks {
                 chunk.withUnsafeBytes { raw in
-                    guard let base = raw.bindMemory(to: Float.self).baseAddress else { return }
-                    let channels = Int(format.channelCount)
-                    for frame in 0..<frameCount {
-                        for channel in 0..<channels {
-                            dst[channel][frame] = base[frame * channels + channel]
+                    let count = raw.count / MemoryLayout<Float>.size
+                    guard let base = raw.bindMemory(to: Float.self).baseAddress, count > 0 else { return }
+                    let frames = count / channels
+                    for f in 0..<frames {
+                        var sum: Float = 0
+                        for c in 0..<channels {
+                            sum += base[f * channels + c]
                         }
+                        mono.append(sum / Float(channels))
                     }
                 }
-            } else if format.commonFormat == .pcmFormatInt16, let dst = buffer.int16ChannelData {
-                chunk.withUnsafeBytes { raw in
-                    guard let base = raw.bindMemory(to: Int16.self).baseAddress else { return }
-                    let channels = Int(format.channelCount)
-                    for frame in 0..<frameCount {
-                        for channel in 0..<channels {
-                            dst[channel][frame] = base[frame * channels + channel]
-                        }
-                    }
-                }
-            } else if let mData = buffer.audioBufferList.pointee.mBuffers.mData {
-                chunk.copyBytes(
-                    to: mData.assumingMemoryBound(to: UInt8.self),
-                    count: min(chunk.count, Int(buffer.audioBufferList.pointee.mBuffers.mDataByteSize))
-                )
             }
-            buffers.append(buffer)
+        } else if format.commonFormat == .pcmFormatInt16 {
+            for chunk in chunks {
+                chunk.withUnsafeBytes { raw in
+                    let count = raw.count / MemoryLayout<Int16>.size
+                    guard let base = raw.bindMemory(to: Int16.self).baseAddress, count > 0 else { return }
+                    let frames = count / channels
+                    for f in 0..<frames {
+                        var sum: Float = 0
+                        for c in 0..<channels {
+                            sum += Float(base[f * channels + c]) / 32768.0
+                        }
+                        mono.append(sum / Float(channels))
+                    }
+                }
+            }
         }
-        return buffers
+        return mono
     }
 
-    private static func convert(
-        buffers: [AVAudioPCMBuffer],
+    private static func convertSingle(
+        _ source: AVAudioPCMBuffer,
         using converter: AVAudioConverter,
         targetFormat: AVAudioFormat,
         into file: AVAudioFile
     ) throws {
-        var index = 0
-        var finished = false
         converter.reset()
+        var supplied = false
+        var finished = false
 
         while !finished {
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4096) else {
+            guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4096) else {
                 throw VoiceError.microphoneUnavailable
             }
             var error: NSError?
-            var suppliedThisCall = false
-            let status = converter.convert(to: outBuffer, error: &error) { _, outStatus in
-                if suppliedThisCall {
-                    outStatus.pointee = .noDataNow
-                    return nil
+            let status = converter.convert(to: out, error: &error) { _, outStatus in
+                if !supplied {
+                    supplied = true
+                    outStatus.pointee = .haveData
+                    return source
                 }
-                guard index < buffers.count else {
-                    outStatus.pointee = .endOfStream
-                    return nil
-                }
-                suppliedThisCall = true
-                let buffer = buffers[index]
-                index += 1
-                outStatus.pointee = .haveData
-                return buffer
+                outStatus.pointee = .endOfStream
+                return nil
             }
             if let error {
                 throw VoiceError.recordingFailed("Converter error: \(error.localizedDescription)")
             }
-            if outBuffer.frameLength > 0 {
-                try file.write(from: outBuffer)
+            if out.frameLength > 0 {
+                try file.write(from: out)
             }
             switch status {
             case .haveData:
                 continue
             case .inputRanDry:
-                if index >= buffers.count {
-                    finished = true
-                }
+                continue
             case .endOfStream:
                 finished = true
             case .error:
