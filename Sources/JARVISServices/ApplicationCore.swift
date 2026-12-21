@@ -494,20 +494,6 @@ public final class ApplicationCore: ObservableObject {
         if let app = screen.detectedAppName, !app.isEmpty {
             notes.append("observedEntity=\(app)")
         }
-        if let title = screen.detectedWindowTitle, !title.isEmpty {
-            entities.append(
-                WorldEntity(
-                    type: .window,
-                    name: title,
-                    properties: [
-                        WorldProperty(key: "contentHash", value: screen.contentHash, provenance: .observed)
-                    ],
-                    stateKind: .current,
-                    provenance: .observed,
-                    confidence: 0.8
-                )
-            )
-        }
         return ObservationRecord(
             stepID: UUID(),
             notes: notes,
@@ -516,24 +502,6 @@ public final class ApplicationCore: ObservableObject {
         )
     }
 
-                    if pendingContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let msg = "Model returned an empty response."
-                    lastError = msg
-                    updateMessage(assistantMessageID, generation: generation) {
-                        $0.content = ""
-                        $0.status = .failed
-                    }
-                    isGenerating = false
-                    activeCancellationID = nil
-                    activeAssistantMessageID = nil
-                    transitionAssistantState(to: .error)
-                    return
-                }
-                finishGeneration(
-                    generation: generation,
-                    assistantMessageID: assistantMessageID,
-                    error: nil
-                )
 
     private func consume(
         _ stream: AsyncThrowingStream<ModelResponseChunk, any Error>,
@@ -556,13 +524,6 @@ public final class ApplicationCore: ObservableObject {
                     flushPending(generation: generation, cancellationID: cancellationID)
                 }
                 if chunk.isFinal {
-<<<<<<< HEAD
-                    finishGeneration(
-                        generation: generation,
-                        assistantMessageID: assistantMessageID,
-                        error: nil
-                    )
-=======
                     if pendingContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         let msg = "Model returned an empty response."
                         lastError = msg
@@ -576,19 +537,11 @@ public final class ApplicationCore: ObservableObject {
                         transitionAssistantState(to: .error)
                         return
                     }
-                    updateMessage(assistantMessageID, generation: generation) {
-                        $0.content = pendingContent
-                        $0.status = .complete
-                        if let submittedAt {
-                            $0.responseDurationSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
-                        }
-                        $0.timeToFirstTokenSeconds = liveTimeToFirstTokenSeconds
-                    }
-                    isGenerating = false
-                    activeCancellationID = nil
-                    activeAssistantMessageID = nil
-                    transitionAssistantState(to: .idle)
->>>>>>> 4fc77b8 (Fix ApplicationCore parity, MemoryView row actions, and IntelligenceEngineTests)
+                    finishGeneration(
+                        generation: generation,
+                        assistantMessageID: assistantMessageID,
+                        error: nil
+                    )
                     return
                 }
             }
