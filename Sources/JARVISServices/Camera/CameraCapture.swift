@@ -47,7 +47,7 @@ public final class MacCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSa
         }
     }
 
-    static func authorize(_ status: AVAuthorizationStatus, request: () async -> Bool) async throws {
+    static func authorize(_ status: AVAuthorizationStatus, request: @Sendable () async -> Bool) async throws {
         if status == .authorized { return }
         if status == .notDetermined, await request() { return }
         throw CameraFailure("Camera unavailable. Check System Settings → Privacy & Security → Camera.")

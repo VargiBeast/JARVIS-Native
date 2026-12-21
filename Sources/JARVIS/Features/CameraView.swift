@@ -30,12 +30,25 @@ struct CameraView: View {
                     sourceBar
                     ZStack {
                         RoundedRectangle(cornerRadius: 14).fill(.black.opacity(0.68))
-                        if let data = studio.showingLive ? studio.preview : studio.still {
+                        if studio.showingLive {
+                            CameraFeed(preview: studio.livePreview)
+                        } else if let data = studio.still {
                             picture(data)
                         } else {
                             ContentUnavailableView("Camera \(studio.phase.rawValue.lowercased())",
                                 systemImage: "camera.aperture",
                                 description: Text("Start the camera to preview. Ask a question to freeze one frame."))
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if studio.phase == .live && !studio.showingLive {
+                            CameraFeed(preview: studio.livePreview)
+                                .frame(width: 124, height: 80)
+                                .background(.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(alignment: .topLeading) {
+                                    Text("LIVE").font(.caption2.bold()).padding(3).background(.black.opacity(0.7))
+                                }.padding(10)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -76,6 +89,12 @@ struct CameraView: View {
             voice.configuration = sharedVoice.configuration
             voice.configuration.primaryTTS = .system
             voice.configuration.fallbackTTS = .system
+            // Prevent the separate desktop observer from sampling the camera window.
+            if core.liveViewStatus.state == .requestingPermission {
+                await core.stopLiveView()
+            } else {
+                await core.pauseLiveView()
+            }
             await refresh()
         }
         .onChange(of: core.configuration) { remote = false }
@@ -85,6 +104,10 @@ struct CameraView: View {
                 if running { studio.pause() }
                 endVoice()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { _ in
+            if running { studio.pause() }
+            endVoice()
         }
         .onDisappear { stop() }
         .onChange(of: voice.status.phase) {
@@ -247,5 +270,15 @@ struct CameraView: View {
         remote = false
         note = nil
         notice = ""
+    }
+}
+
+private struct CameraFeed: View {
+    @ObservedObject var preview: CameraPreview
+
+    var body: some View {
+        if let data = preview.frame, let image = NSImage(data: data) {
+            Image(nsImage: image).resizable().scaledToFit()
+        }
     }
 }

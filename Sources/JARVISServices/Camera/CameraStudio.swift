@@ -17,6 +17,9 @@ public enum CameraIntent: Equatable, Sendable {
 
     static func classify(_ input: String, hasDrawing: Bool) -> Self {
         let text = input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["what ", "why ", "where ", "which ", "how many ", "is this ", "does "].contains(where: { text.hasPrefix($0) }) {
+            return .question
+        }
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         if words.contains("ocr") || text.hasPrefix("read ") || text.contains("read the text") { return .ocr }
         if !words.isDisjoint(with: ["draw", "redraw", "sketch", "illustrate", "paint", "drawing",
@@ -44,11 +47,18 @@ public enum CameraPhase: String, Sendable {
     case paused = "Paused"
 }
 
+// Keep frame-rate updates out of the conversation, controls and drawing hierarchy.
+@MainActor
+public final class CameraPreview: ObservableObject {
+    @Published public fileprivate(set) var frame: Data?
+}
+
 @MainActor
 public final class CameraStudio: ObservableObject {
     @Published public private(set) var devices: [CameraDevice] = []
     @Published public private(set) var phase: CameraPhase = .off
-    @Published public private(set) var preview: Data?
+    public let livePreview = CameraPreview()
+    public var preview: Data? { livePreview.frame }
     @Published public private(set) var still: Data?
     @Published public private(set) var capturedAt: Date?
     @Published public private(set) var drawing: Data?
@@ -76,6 +86,13 @@ public final class CameraStudio: ObservableObject {
         self.generator = generator
     }
 
+    deinit {
+        feed?.cancel()
+        timer?.cancel()
+        work?.cancel()
+        camera.stop()
+    }
+
     public func refresh() async {
         devices = await camera.devices()
         problem = devices.isEmpty ? "No camera found. Connect a camera and refresh." : nil
@@ -99,7 +116,7 @@ public final class CameraStudio: ObservableObject {
                         self.phase = .live
                         self.showingLive = true
                     }
-                    self.preview = frame
+                    self.livePreview.frame = frame
                 }
                 throw CameraFailure("Camera stream ended.")
             } catch {
@@ -115,7 +132,7 @@ public final class CameraStudio: ObservableObject {
         feed?.cancel()
         feed = nil
         camera.stop()
-        preview = nil
+        livePreview.frame = nil
         phase = .paused
         showingLive = false
     }

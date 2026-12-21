@@ -91,7 +91,7 @@ extension OllamaProvider: SceneAnalyzing {
         let info = try await CameraHTTP.post(base.appendingPathComponent("api/show"),
             payload: ["model": model], timeout: 12, service: "Ollama model check")
         guard let capabilities = info["capabilities"] as? [String], capabilities.contains("vision"),
-              route.allowRemote || (info["remote_model"] == nil && info["remote_host"] == nil) else {
+              (route.allowRemote && base.scheme == "https") || (info["remote_model"] == nil && info["remote_host"] == nil) else {
             throw CameraFailure("Select an installed vision-capable model in Settings. Local mode excludes cloud models.")
         }
         let user: [String: Any] = ["role": "user", "content": "Prior turns for this still:\n\(history)\nRequest: \(question)",
