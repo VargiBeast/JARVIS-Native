@@ -5,32 +5,33 @@ struct HomeView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
 
+    @AppStorage("rotatingEarth") private var rotatingEarth = false
+
     var body: some View {
         GeometryReader { bounds in
             HStack(alignment: .top, spacing: 14) {
-                ScrollView { leftColumn }
+                ScrollView {
+                    leftColumn.padding(.vertical, 18).padding(.horizontal, 2)
+                }
                 .scrollIndicators(.hidden)
-                .frame(width: min(234, bounds.size.width * 0.235))
-                .padding(.top, 10)
+                .frame(width: max(150, min(190, bounds.size.width * 0.16)))
 
-            centerColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if rotatingEarth { centerColumn } else { Spacer(minLength: 0) }
 
-                ScrollView { rightColumn }
+                ScrollView { rightColumn.padding(.horizontal, 2).padding(.vertical, 3) }
                     .scrollIndicators(.hidden)
-                    .frame(width: min(336, max(286, bounds.size.width * 0.30)))
-                    .padding(.top, 8)
+                    .frame(width: max(288, min(375, bounds.size.width * 0.34)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 0)
     }
 
     private var leftColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
             GlassPanel(
                 cornerRadius: 16,
-                padding: 16,
+                padding: 12,
                 tint: JARVISTheme.Colors.blue.opacity(0.58),
                 glowIntensity: 1.05
             ) {
@@ -41,7 +42,7 @@ struct HomeView: View {
                             .frame(width: 8, height: 8)
                             .shadow(color: systemStatusColor.opacity(0.85), radius: 5)
                         Text("SYSTEM STATUS")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.94))
                             .tracking(0.8)
                     }
@@ -49,7 +50,7 @@ struct HomeView: View {
                     VStack(spacing: 12) {
                         metricRow("cpu", "CPU", appState.systemMetrics?.formattedCPUUsage ?? samplingLabel)
                         metricRow("cylinder.split.1x2.fill", "Memory", appState.systemMetrics?.formattedMemoryUsage ?? metricsValueFallbackLabel)
-                        metricRow("internaldrive.fill", "Home disk", appState.systemMetrics?.formattedDiskUsage ?? metricsValueFallbackLabel)
+                        metricRow("internaldrive.fill", "Disk", appState.systemMetrics?.formattedDiskUsage ?? metricsValueFallbackLabel)
                         metricRow("globe", "Network", networkRate)
                     }
 
@@ -64,7 +65,7 @@ struct HomeView: View {
 
             GlassPanel(
                 cornerRadius: 16,
-                padding: 16,
+                padding: 12,
                 tint: JARVISTheme.Colors.cyan.opacity(0.48),
                 glowIntensity: 1.0
             ) {
@@ -75,13 +76,13 @@ struct HomeView: View {
                             .frame(width: 8, height: 8)
                             .shadow(color: taskDotColor.opacity(0.7), radius: 4)
                         Text("ACTIVE TASK")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.94))
                             .tracking(0.8)
                     }
 
                     Text(taskSummary)
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                         .lineLimit(2)
 
@@ -92,19 +93,18 @@ struct HomeView: View {
                             Text("seconds")
                         }.font(.caption.monospacedDigit())
                     } else {
-                        Text(intelligence.backendStatus.title)
-                            .font(.caption).foregroundStyle(.secondary)
+                        SignalBars(active: false).frame(height: 23)
                     }
                 }
             }
 
             GlassPanel(
                 cornerRadius: 16,
-                padding: 16,
+                padding: 12,
                 tint: JARVISTheme.Colors.blue.opacity(0.45),
                 glowIntensity: 0.95
             ) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("\u{201C}")
                         .font(.system(size: 34, weight: .bold, design: .serif))
                         .foregroundStyle(JARVISTheme.Colors.cyanBright.opacity(0.90))
@@ -112,13 +112,13 @@ struct HomeView: View {
                         .shadow(color: JARVISTheme.Colors.cyan.opacity(0.55), radius: 6)
 
                     Text("The future is\nbuilt by those who\nnever stop.")
-                        .font(.system(size: 14.5, weight: .regular).italic())
+                        .font(.system(size: 13, weight: .regular).italic())
                         .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text("— J.A.R.V.I.S.")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(JARVISTheme.Colors.textSecondary.opacity(0.80))
                         .padding(.top, 2)
                 }
@@ -130,7 +130,7 @@ struct HomeView: View {
     }
 
     private func metricRow(_ icon: String, _ label: String, _ value: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(
@@ -144,15 +144,15 @@ struct HomeView: View {
                 .shadow(color: JARVISTheme.Colors.cyan.opacity(0.45), radius: 4)
 
             Text(label)
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: 11.5, weight: .regular))
                 .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.88))
 
             Spacer(minLength: 4)
 
             Text(value)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.96))
-                .monospacedDigit()
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
         }
     }
 
@@ -168,7 +168,8 @@ struct HomeView: View {
     }
 
     private var networkRate: String {
-        appState.systemMetrics?.formattedNetworkRates ?? samplingLabel
+        guard let rate = appState.systemMetrics?.networkReceivedBytesPerSecond, rate.isFinite else { return "—" }
+        return String(format: "%.1f Mbps", rate * 8 / 1_000_000)
     }
 
     private var systemStatusColor: Color {
@@ -211,9 +212,8 @@ struct HomeView: View {
     }
 
     private var rightColumn: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 9) {
             LiveViewPanel()
-                .frame(minHeight: 268)
 
             QuickActionsPanel()
 

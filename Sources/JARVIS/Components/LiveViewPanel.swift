@@ -13,14 +13,14 @@ struct LiveViewPanel: View {
     var body: some View {
         GlassPanel(
             cornerRadius: 16,
-            padding: 12,
+            padding: 9,
             tint: JARVISTheme.Colors.blue.opacity(0.58),
             glowIntensity: 1.05
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 previewFrame
-                controls
+                if intelligence.liveViewStatus.state != .inactive { controls }
                 if let error = intelligence.liveViewError {
                     Text(error)
                         .font(.system(size: 11, weight: .medium))
@@ -110,7 +110,16 @@ struct LiveViewPanel: View {
                     )
                 )
 
-            if let data = intelligence.liveViewStatus.lastFramePNG,
+            if intelligence.liveViewStatus.state == .inactive {
+                Button { Task { await start() } } label: {
+                    DashboardArt.twilight
+                        .resizable()
+                        .overlay(alignment: .bottomTrailing) {
+                            Label("Choose source", systemImage: "viewfinder")
+                                .font(.caption).padding(6).background(.black.opacity(0.62), in: Capsule()).padding(8)
+                        }
+                }.buttonStyle(.plain).disabled(isBusy)
+            } else if let data = intelligence.liveViewStatus.lastFramePNG,
                let nsImage = NSImage(data: data) {
                 Image(nsImage: nsImage)
                     .resizable()
@@ -169,18 +178,6 @@ struct LiveViewPanel: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                    } else if intelligence.liveViewStatus.state == .inactive {
-                        Button {
-                            Task { await start() }
-                        } label: {
-                            Label("Choose source", systemImage: "play.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(isBusy)
                     }
                 }
                 .padding(14)
@@ -208,7 +205,7 @@ struct LiveViewPanel: View {
             .padding(2)
             .allowsHitTesting(false)
         }
-        .aspectRatio(16 / 10, contentMode: .fit)
+        .aspectRatio(1.54, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)

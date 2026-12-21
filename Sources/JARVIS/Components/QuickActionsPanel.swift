@@ -8,11 +8,11 @@ struct QuickActionsPanel: View {
     var body: some View {
         GlassPanel(
             cornerRadius: 16,
-            padding: 14,
+            padding: 11,
             tint: JARVISTheme.Colors.blue.opacity(0.52),
             glowIntensity: 1.0
         ) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     HStack(spacing: 7) {
                         Image(systemName: "bolt.fill")
@@ -32,8 +32,8 @@ struct QuickActionsPanel: View {
                 }
 
                 LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                    spacing: 10
+                    columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                    spacing: 6
                 ) {
                     QuickActionTile(title: "Open Chrome", action: { send("Open Chrome") }) {
                         ChromeBadgeIcon()
@@ -78,7 +78,7 @@ private struct QuickActionTile<Icon: View>: View {
                     .frame(width: 24, height: 24)
 
                 Text(title)
-                    .font(.system(size: 12.2, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.94))
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
@@ -86,7 +86,7 @@ private struct QuickActionTile<Icon: View>: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11)
-            .padding(.vertical, 11)
+            .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(

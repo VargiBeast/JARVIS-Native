@@ -9,11 +9,11 @@ struct RecentActivityPanel: View {
     var body: some View {
         GlassPanel(
             cornerRadius: 16,
-            padding: 14,
+            padding: 11,
             tint: JARVISTheme.Colors.blue.opacity(0.50),
             glowIntensity: 1.0
         ) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     HStack(spacing: 7) {
                         Image(systemName: "clock")
@@ -39,17 +39,17 @@ struct RecentActivityPanel: View {
                     .buttonStyle(.plain)
                 }
 
-                VStack(spacing: 9) {
+                VStack(spacing: 5) {
                     if core.activity.isEmpty { Text("No events yet").foregroundStyle(.secondary) }
                     ForEach(core.activity.prefix(3)) { row in
-                        HStack(spacing: 10) {
+                        HStack(spacing: 6) {
                             Circle()
                                 .fill(JARVISTheme.Colors.cyanBright)
                                 .frame(width: 7, height: 7)
                                 .shadow(color: JARVISTheme.Colors.cyanBright.opacity(0.7), radius: 4)
 
                             Text(row.displayText)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
                                 .lineLimit(1)
 

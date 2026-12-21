@@ -5,6 +5,7 @@ import JARVISServices
 struct SettingsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
+    @AppStorage("rotatingEarth") private var rotatingEarth = false
     @State private var host = "http://localhost:11434"
     @State private var model = "qwen3.5:9b"
     @State private var isApplying = false
@@ -17,6 +18,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Toggle("Use rotating 3D Earth on Home", isOn: $rotatingEarth)
                 sectionHeader("OLLAMA CONNECTION")
                 GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {

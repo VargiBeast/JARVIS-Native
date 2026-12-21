@@ -19,3 +19,5 @@ LiveViewService samples a selected source through ScreenCaptureKit. A changed fr
 The previous ConversationsView line numbers corresponded to a lazy message list and derived display values. The panel and glass container now declare MainActor content closures. The list captures value snapshots. Pure formatter functions and immutable message-role checks are nonisolated. No concurrency diagnostics were disabled. The original compiler warning text and an Apple SDK were unavailable. Verify the warnings in the strict build.
 
 The SceneKit Earth uses the bundled 8192×4096 texture. Reduce Motion pauses the scene and repeated redraws skip identical material updates. Activity uses session events, Skills links to actual capabilities, and the floating window shares the current conversation. The older design and migration documents are historical context.
+
+The reference-style Home uses bundled Projection and Twilight artwork. The idle mountain image is a source picker, never a captured frame. Settings can switch Home to the rotating SceneKit Earth. Native rendering remains unverified.

@@ -26,7 +26,7 @@ struct JARVISApp: App {
                 .task { await intelligence.initializeMemory() }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1440, height: 900)
+        .defaultSize(width: 1280, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) { }
             HUDCommands()
