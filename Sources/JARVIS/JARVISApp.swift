@@ -29,7 +29,17 @@ struct JARVISApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) { }
+            HUDCommands()
         }
+
+        Window("Floating assistant", id: "hud") {
+            FloatingHUD()
+                .environmentObject(intelligence)
+                .environmentObject(voice)
+                .preferredColorScheme(.dark)
+                .task { await intelligence.initializeMemory() }
+        }
+        .windowResizability(.contentSize)
     }
 
     @MainActor
