@@ -198,7 +198,8 @@ public final class CameraStudio: ObservableObject {
             self.cancel()
             self.problem = "Request timed out. Check the provider and retry."
         }
-        work = Task { [weak self, job, analyst, generator, imagination, reader, drawing] in
+        let selected: any SceneAnalyzing = route.configuration.usesGemini ? GeminiProvider() : analyst
+        work = Task { [weak self, job, selected, generator, imagination, reader, drawing] in
             do {
                 let answer: String
                 var output: Data?
@@ -206,9 +207,9 @@ public final class CameraStudio: ObservableObject {
                 case .ocr:
                     answer = try await reader.read(still)
                 case .question:
-                    answer = try await analyst.answer(image: still, question: question, history: history, route: route)
+                    answer = try await selected.answer(image: still, question: question, history: history, route: route)
                 case .draw:
-                    let subject = try await analyst.answer(image: still,
+                    let subject = try await selected.answer(image: still,
                         question: "Briefly describe the subject, shape, colors and details for an artist. Focus: \(question)",
                         history: history, route: route)
                     try Task.checkCancellation()

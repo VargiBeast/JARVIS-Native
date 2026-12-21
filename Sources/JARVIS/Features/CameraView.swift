@@ -75,7 +75,7 @@ struct CameraView: View {
             HStack {
                 Text("\(core.configuration.model) · \(core.configuration.host)").lineLimit(1)
                 Spacer()
-                Toggle("Allow HTTPS vision for this session", isOn: $remote)
+                Toggle(core.configuration.usesGemini ? "Allow Gemini camera requests this session" : "Allow HTTPS vision for this session", isOn: $remote)
                     .disabled(studio.busy)
             }.font(.caption)
             Text(remote

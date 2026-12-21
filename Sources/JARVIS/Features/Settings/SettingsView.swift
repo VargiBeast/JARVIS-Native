@@ -19,9 +19,25 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Toggle("Use rotating 3D Earth on Home", isOn: $rotatingEarth)
-                sectionHeader("OLLAMA CONNECTION")
+                sectionHeader("AI PROVIDER")
                 GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {
+                        Text(intelligence.configuration.usesGemini ? "Active model · Gemini 3.1 Flash-Lite" : "Active provider · Ollama")
+                            .font(.headline)
+                        Text("Gemini sends chat messages and recent conversation history to Google. Camera images require separate consent.")
+                            .font(.caption)
+                        Button("Use Gemini 3.1 Flash-Lite") {
+                            isApplying = true
+                            Task {
+                                await intelligence.configure(.gemini)
+                                isApplying = false
+                            }
+                        }
+                        .disabled(isApplying)
+                        if intelligence.configuration.usesGemini, let issue = intelligence.providerAvailability.errorMessage {
+                            Text(issue).font(.caption).foregroundStyle(.orange)
+                        }
+                        Divider()
                         configurationField("Host URL", text: $host)
                         configurationField("Model name", text: $model)
                         Text("Use a loopback URL and an installed local tag from ollama list.")
@@ -38,7 +54,7 @@ struct SettingsView: View {
                                 }
                             } label: {
                                 if isApplying { ProgressView().controlSize(.small) }
-                                else { Text("Apply, check & warm") }
+                                else { Text("Use Ollama") }
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(isApplying || host.isEmpty || model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -68,7 +84,7 @@ struct SettingsView: View {
                             if isWarming { ProgressView().controlSize(.small) }
                             else { Label("Warm model (keep in memory)", systemImage: "bolt.fill") }
                         }
-                        .disabled(isWarming)
+                        .disabled(isWarming || intelligence.configuration.usesGemini)
                     }
                 }
 
@@ -185,8 +201,10 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .onAppear {
-            host = intelligence.configuration.host
-            model = intelligence.configuration.model
+            if !intelligence.configuration.usesGemini {
+                host = intelligence.configuration.host
+                model = intelligence.configuration.model
+            }
             let id = voice.configuration.fishVoiceID
             fishVoiceID = id.isEmpty ? JARVISVoiceIDs.fishPrimary : id
             if voice.configuration.fishVoiceID.isEmpty {

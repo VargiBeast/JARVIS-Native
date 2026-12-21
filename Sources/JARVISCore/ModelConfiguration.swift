@@ -1,6 +1,11 @@
 import Foundation
 
 public struct ModelConfiguration: Equatable, Sendable {
+    public static let gemini = ModelConfiguration(
+        host: "https://generativelanguage.googleapis.com", model: "gemini-3.1-flash-lite"
+    )
+    public var usesGemini: Bool { self == Self.gemini }
+
     public let host: String
     public let model: String
 
