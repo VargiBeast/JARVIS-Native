@@ -1,13 +1,10 @@
 import SwiftUI
+import JARVISServices
 
 struct RecentActivityPanel: View {
     @EnvironmentObject private var appState: AppState
 
-    private let rows: [(Color, String, String)] = [
-        (JARVISTheme.Colors.statusOnline, "System ready", "now"),
-        (JARVISTheme.Colors.cyanBright, "Ollama connected", "now"),
-        (JARVISTheme.Colors.purpleSubtle, "Memory store loaded", "now")
-    ]
+    @EnvironmentObject private var core: ApplicationCore
 
     var body: some View {
         GlassPanel(
@@ -43,21 +40,22 @@ struct RecentActivityPanel: View {
                 }
 
                 VStack(spacing: 9) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    if core.activity.isEmpty { Text("No events yet").foregroundStyle(.secondary) }
+                    ForEach(core.activity.prefix(3)) { row in
                         HStack(spacing: 10) {
                             Circle()
-                                .fill(row.0)
+                                .fill(JARVISTheme.Colors.cyanBright)
                                 .frame(width: 7, height: 7)
-                                .shadow(color: row.0.opacity(0.7), radius: 4)
+                                .shadow(color: JARVISTheme.Colors.cyanBright.opacity(0.7), radius: 4)
 
-                            Text(row.1)
+                            Text(row.displayText)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(JARVISTheme.Colors.textPrimary.opacity(0.92))
                                 .lineLimit(1)
 
                             Spacer(minLength: 4)
 
-                            Text(row.2)
+                            Text(row.occurredAt, style: .relative)
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(JARVISTheme.Colors.textSecondary)
                                 .monospacedDigit()

@@ -6,17 +6,21 @@ struct HomeView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            leftColumn
-                .frame(width: 248)
+        GeometryReader { bounds in
+            HStack(alignment: .top, spacing: 14) {
+                ScrollView { leftColumn }
+                .scrollIndicators(.hidden)
+                .frame(width: min(234, bounds.size.width * 0.235))
                 .padding(.top, 10)
 
             centerColumn
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            rightColumn
-                .frame(width: 320)
-                .padding(.top, 8)
+                ScrollView { rightColumn }
+                    .scrollIndicators(.hidden)
+                    .frame(width: min(336, max(286, bounds.size.width * 0.30)))
+                    .padding(.top, 8)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 4)
@@ -81,15 +85,16 @@ struct HomeView: View {
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                         .lineLimit(2)
 
-                    HStack(alignment: .bottom, spacing: 3) {
-                        ForEach(0..<18, id: \.self) { i in
-                            RoundedRectangle(cornerRadius: 1.2)
-                                .fill(JARVISTheme.Colors.cyan.opacity(0.25 + Double(i % 5) * 0.12))
-                                .frame(width: 3.5, height: CGFloat(6 + (i % 7) * 3))
-                        }
+                    if intelligence.isGenerating {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text(intelligence.liveElapsedSeconds, format: .number.precision(.fractionLength(1)))
+                            Text("seconds")
+                        }.font(.caption.monospacedDigit())
+                    } else {
+                        Text(intelligence.backendStatus.title)
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    .frame(height: 28)
-                    .padding(.top, 2)
                 }
             }
 
@@ -177,6 +182,8 @@ struct HomeView: View {
     }
 
     private var taskSummary: String {
+        if intelligence.emergencyStopped { return "Computer control stopped" }
+        if intelligence.autonomyProgress?.needsApproval == true { return "Review in Computer" }
         if intelligence.intelligenceTask != nil {
             return "Intelligence task in progress…"
         }
@@ -205,7 +212,7 @@ struct HomeView: View {
 
     private var rightColumn: some View {
         VStack(spacing: 14) {
-            LiveViewPlaceholder()
+            LiveViewPanel()
                 .frame(minHeight: 268)
 
             QuickActionsPanel()

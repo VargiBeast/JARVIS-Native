@@ -7,7 +7,7 @@ import JARVISServices
 struct LiveViewPanel: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @State private var isBusy = false
-    @State private var selectedTarget: LiveViewTarget?
+    @State private var choosing = false
     @State private var availableTargets: [LiveViewTarget] = []
 
     var body: some View {
@@ -31,10 +31,28 @@ struct LiveViewPanel: View {
         }
         .task {
             await intelligence.refreshLiveViewStatus()
-            availableTargets = await intelligence.listLiveViewTargets()
-            if selectedTarget == nil {
-                selectedTarget = availableTargets.first ?? LiveViewTarget(kind: .display, displayName: "Primary Display")
-            }
+        }
+        .onDisappear { Task { await intelligence.stopLiveView() } }
+        .sheet(isPresented: $choosing) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Choose a capture source").font(.title2.bold())
+                Text("Frames are analyzed locally while Home is visible. Selecting a display includes all visible windows.")
+                    .font(.callout).foregroundStyle(.secondary)
+                List(availableTargets) { target in
+                    Button {
+                        choosing = false
+                        Task { await intelligence.startLiveView(target: target) }
+                    } label: {
+                        Label([target.applicationName, target.displayName].compactMap { $0 }.joined(separator: " · "),
+                              systemImage: target.kind == .display ? "display" : "macwindow")
+                    }
+                    .buttonStyle(.plain)
+                }
+                if availableTargets.isEmpty {
+                    Button("Screen Recording settings") { openScreenRecordingSettings() }
+                }
+                Button("Cancel", role: .cancel) { choosing = false }
+            }.padding(22).frame(width: 460, height: 420)
         }
         .task(id: intelligence.liveViewStatus.state) {
             guard intelligence.liveViewStatus.state == .active else { return }
@@ -155,7 +173,7 @@ struct LiveViewPanel: View {
                         Button {
                             Task { await start() }
                         } label: {
-                            Label("Enable Live View", systemImage: "play.fill")
+                            Label("Choose source", systemImage: "play.fill")
                                 .font(.system(size: 12, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
@@ -252,11 +270,7 @@ struct LiveViewPanel: View {
         isBusy = true
         defer { isBusy = false }
         availableTargets = await intelligence.listLiveViewTargets()
-        let target = selectedTarget
-            ?? availableTargets.first
-            ?? LiveViewTarget(kind: .display, displayName: "Primary Display")
-        selectedTarget = target
-        await intelligence.startLiveView(target: target)
+        choosing = true
     }
 
     private func openScreenRecordingSettings() {
@@ -326,13 +340,7 @@ struct LiveViewPanel: View {
         case .paused:
             "Resume to continue syncing the World Model."
         default:
-            "Start Live View to capture the display and feed the World Model."
+            "Choose a window or display for local analysis."
         }
-    }
-}
-
-struct LiveViewPlaceholder: View {
-    var body: some View {
-        LiveViewPanel()
     }
 }

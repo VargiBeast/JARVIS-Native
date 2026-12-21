@@ -1,7 +1,10 @@
 import AppKit
 import SwiftUI
+import JARVISServices
 
 struct QuickActionsPanel: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var core: ApplicationCore
     var body: some View {
         GlassPanel(
             cornerRadius: 16,
@@ -23,7 +26,7 @@ struct QuickActionsPanel: View {
 
                     Spacer()
 
-                    Text("More →")
+                    Button("More →") { appState.selectedDestination = .skills }.buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(JARVISTheme.Colors.cyanBright.opacity(0.90))
                 }
@@ -32,13 +35,13 @@ struct QuickActionsPanel: View {
                     columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                     spacing: 10
                 ) {
-                    QuickActionTile(title: "Open Chrome", action: { openApp(bundleIDs: ["com.google.Chrome", "com.google.Chrome.beta"]) }) {
+                    QuickActionTile(title: "Open Chrome", action: { send("Open Chrome") }) {
                         ChromeBadgeIcon()
                     }
-                    QuickActionTile(title: "Play Music", action: { openApp(bundleIDs: ["com.apple.Music"]) }) {
+                    QuickActionTile(title: "Open Music", action: { send("Open Music") }) {
                         MusicBadgeIcon()
                     }
-                    QuickActionTile(title: "Run Terminal", action: { openApp(bundleIDs: ["com.apple.Terminal"]) }) {
+                    QuickActionTile(title: "Open Terminal", action: { send("Open Terminal") }) {
                         TerminalBadgeIcon()
                     }
                     QuickActionTile(title: "Take Screenshot", action: takeScreenshot) {
@@ -49,16 +52,9 @@ struct QuickActionsPanel: View {
         }
     }
 
-    private func openApp(bundleIDs: [String]) {
-        for id in bundleIDs {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                return
-            }
-        }
-        if let name = bundleIDs.first?.components(separatedBy: ".").last {
-            NSWorkspace.shared.launchApplication(name)
-        }
+    private func send(_ goal: String) {
+        core.sendMessage(goal)
+        appState.selectedDestination = .conversations
     }
 
     private func takeScreenshot() {

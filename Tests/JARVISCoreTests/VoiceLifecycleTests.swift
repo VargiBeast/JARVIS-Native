@@ -27,7 +27,8 @@ private actor HeldTranscript: SpeechRecognizing {
     await voice.beginListening()
     let capture = Task { await voice.endListeningAndTranscribe() }
     for _ in 0..<100 {
-        if await speech.started { break }
+        let ready = await speech.started
+        if ready { break }
         try await Task.sleep(for: .milliseconds(10))
     }
     #expect(await speech.started)

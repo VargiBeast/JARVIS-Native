@@ -29,9 +29,10 @@ struct GlassEffectModifier: ViewModifier {
     var interactive: Bool
     var glowIntensity: Double = 1.0
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
                 .glassEffect(
@@ -42,14 +43,22 @@ struct GlassEffectModifier: ViewModifier {
                 .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.22 * glowIntensity), radius: 16, x: 0, y: 5)
                 .shadow(color: Color.black.opacity(0.48), radius: 20, x: 0, y: 10)
         } else {
+            fallback(content, shape: shape)
+        }
+        #else
+        fallback(content, shape: shape)
+        #endif
+    }
+
+    private func fallback(_ content: Content, shape: RoundedRectangle) -> some View {
             content
                 .background(fallbackBackground(shape: shape))
                 .overlay(specularRim(shape: shape))
                 .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.20 * glowIntensity), radius: 16, x: 0, y: 5)
                 .shadow(color: Color.black.opacity(0.48), radius: 20, x: 0, y: 10)
-        }
     }
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     private var glassConfiguration: Glass {
         let baseTint = (tint ?? Color(red: 0.06, green: 0.22, blue: 0.52)).opacity(0.36)
@@ -59,6 +68,7 @@ struct GlassEffectModifier: ViewModifier {
         }
         return g
     }
+    #endif
 
     private func fallbackBackground(shape: RoundedRectangle) -> some View {
         ZStack {

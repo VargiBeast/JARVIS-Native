@@ -87,11 +87,13 @@ public actor LiveViewService {
         loopTask = Task { [weak self, minimumInterval] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(minimumInterval)) } catch { return }
-                guard self?.status.state == .active else { return }
+                guard await self?.readState() == .active else { return }
                 await self?.captureOnce()
             }
         }
     }
+
+    private func readState() -> LiveViewState { status.state }
 
     // Keep spatial counts only. No text, pixels or window titles go to a model.
     private static func layout(_ data: Data) async -> String? {
@@ -157,10 +159,10 @@ public actor LiveViewService {
             status.isProcessingVision = false
         } catch {
             guard session == revision else { return }
+            status.lastFramePNG = nil
+            status.lastObservation = nil
             status.lastError = error.localizedDescription
-            if status.state == .active {
-                status.state = .failed
-            }
+            status.state = .failed
             status.isProcessingVision = false
         }
     }
