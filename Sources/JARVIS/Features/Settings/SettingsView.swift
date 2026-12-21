@@ -9,7 +9,7 @@ struct SettingsView: View {
     @State private var model = "qwen3.5:9b"
     @State private var isApplying = false
     @State private var isWarming = false
-    @State private var fishVoiceID = ""
+    @State private var fishVoiceID = JARVISVoiceIDs.fishPrimary
 
     var body: some View {
         ScrollView {
@@ -92,17 +92,20 @@ struct SettingsView: View {
 
                         configurationField("Fish Audio voice ID (reference_id)", text: $fishVoiceID)
                             .onChange(of: fishVoiceID) { _, value in
-                                voice.configuration.fishVoiceID = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                                voice.configuration.fishVoiceID = trimmed.isEmpty ? JARVISVoiceIDs.fishPrimary : trimmed
                             }
 
-                        Text("API key: set FISH_API_KEY in your environment (never commit it). Voice IDs: open fish.audio, pick a male British voice, copy the model id from the URL.")
+                        Text("Primary voice: \(JARVISVoiceIDs.fishPrimary) (fish.audio). API key: export FISH_API_KEY before launch — never commit it.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
                         HStack(spacing: 12) {
                             statusPill(title: "Fish key", ok: voice.configuration.hasFishAPIKey)
                             statusPill(title: "Mic", ok: voice.status.microphonePermissionGranted == true)
-                            if voice.status.usingFallback {
+                            if let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
+                                statusPill(title: engine, ok: true)
+                            } else if voice.status.usingFallback {
                                 statusPill(title: "Fallback TTS", ok: true)
                             }
                         }
@@ -130,7 +133,11 @@ struct SettingsView: View {
         .onAppear {
             host = intelligence.configuration.host
             model = intelligence.configuration.model
-            fishVoiceID = voice.configuration.fishVoiceID
+            let id = voice.configuration.fishVoiceID
+            fishVoiceID = id.isEmpty ? JARVISVoiceIDs.fishPrimary : id
+            if voice.configuration.fishVoiceID.isEmpty {
+                voice.configuration.fishVoiceID = JARVISVoiceIDs.fishPrimary
+            }
         }
     }
 
@@ -158,6 +165,7 @@ struct SettingsView: View {
             Text(title)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                .lineLimit(1)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
