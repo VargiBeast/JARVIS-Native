@@ -73,10 +73,11 @@ public final class ApplicationCore: ObservableObject {
     private var writeTail: Task<Void, Never>?
     private var memoryStarted = false
     private var searchRevision = 0
+    private var deleting: Set<UUID> = []
 
     // Queue immutable snapshots in submission order. Never carry an array index across an await.
     private func persist(_ conversation: Conversation) {
-        guard memoryStarted else { return }
+        guard memoryStarted, !deleting.contains(conversation.id) else { return }
         writeTail = Task { [weak self, memoryEngine, previous = writeTail] in
             await previous?.value
             do { try await memoryEngine.saveTurn(conversation) }
@@ -178,14 +179,15 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func searchMemory(_ query: String) async {
+        searchRevision += 1
+        let revision = searchRevision
         do {
-            searchRevision += 1
-            let revision = searchRevision
             let results = try await memoryEngine.search(query: query, limit: 50)
             guard revision == searchRevision else { return }
             memorySearchResults = results
             memoryError = nil
         } catch {
+            guard revision == searchRevision else { return }
             memorySearchResults = []
             memoryError = error.localizedDescription
         }
@@ -193,10 +195,12 @@ public final class ApplicationCore: ObservableObject {
 
     public func setConversationSaved(_ conversationID: UUID, isSaved: Bool) async {
         do {
+            guard let index = conversationIndex(conversationID) else { return }
+            conversations[index].isSaved = isSaved
+            conversations[index].updatedAt = .now
+            persist(conversations[index])
             await flushMemoryWrites()
-            try await memoryEngine.setConversationSaved(id: conversationID, isSaved: isSaved)
-            if let index = conversationIndex(conversationID) { conversations[index].isSaved = isSaved }
-        } catch { memoryError = error.localizedDescription }
+        }
     }
 
     public func renameConversation(_ conversationID: UUID, title: String) async {
@@ -209,6 +213,8 @@ public final class ApplicationCore: ObservableObject {
     }
 
     public func deleteConversation(_ conversationID: UUID) async {
+        guard deleting.insert(conversationID).inserted else { return }
+        defer { deleting.remove(conversationID) }
         do {
             if activeConversationID == conversationID { discardPendingApproval(); stopGeneration() }
             await flushMemoryWrites()
@@ -225,9 +231,18 @@ public final class ApplicationCore: ObservableObject {
 
     public func importLegacyDatabase(at url: URL) async -> LegacyImportResult? {
         do {
+            await flushMemoryWrites()
             let result = try await memoryEngine.importLegacyDatabase(at: url)
-            conversations = try await memoryEngine.loadConversations()
-            if let first = conversations.first { activeConversationID = first.id }
+            let restored = try await memoryEngine.loadConversations()
+            for thread in restored {
+                if let index = conversationIndex(thread.id) {
+                    if !isGenerating && thread.messages.count > conversations[index].messages.count {
+                        conversations[index] = thread
+                    }
+                } else if !deleting.contains(thread.id) {
+                    conversations.append(thread)
+                }
+            }
             memoryError = nil
             return result
         } catch {
@@ -310,6 +325,8 @@ public final class ApplicationCore: ObservableObject {
         let conversation = Conversation()
         conversations.insert(conversation, at: 0)
         activeConversationID = conversation.id
+        recalledTitles = []
+        lastRoutedModel = nil
         lastError = nil
         persist(conversation)
         if assistantState == .error { transitionAssistantState(to: .idle) }
@@ -320,13 +337,15 @@ public final class ApplicationCore: ObservableObject {
         cancelActiveGeneration(incrementGeneration: true)
         discardPendingApproval()
         activeConversationID = id
+        recalledTitles = []
+        lastRoutedModel = nil
         lastError = nil
         if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
     public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let conversationIndex = conversationIndex(activeConversationID) else { return }
+        guard !text.isEmpty, !deleting.contains(activeConversationID), let conversationIndex = conversationIndex(activeConversationID) else { return }
 
         if ["stop", "cancel", "emergency stop"].contains(text.lowercased()), isGenerating || autonomyProgress?.needsApproval == true || text.lowercased() == "emergency stop" {
             stopGeneration()

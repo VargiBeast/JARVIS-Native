@@ -118,13 +118,26 @@ public actor SQLiteMemoryStore: MemoryEngine {
 
     private func migrate() throws {
         let version = try integerQuery("PRAGMA user_version")
-        guard version <= 1 else {
+        guard version <= 2 else {
             throw MemoryEngineError.unsupportedSchemaVersion(version)
         }
-        if version < 1 {
-            try execute(schemaV1)
-            try execute("PRAGMA user_version=1")
+        guard version < 2 else { return }
+        try transaction {
+            if version < 1 { try execute(schemaV1) }
+            try execute(schemaV2)
+            try execute("PRAGMA user_version=2")
         }
+    }
+
+    private var schemaV2: String {
+        """
+        CREATE TABLE IF NOT EXISTS legacy_threads (
+            source_path TEXT NOT NULL,
+            thread_id TEXT NOT NULL,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            PRIMARY KEY(source_path, thread_id)
+        );
+        """
     }
 
     private var schemaV1: String {
@@ -448,18 +461,19 @@ public actor SQLiteMemoryStore: MemoryEngine {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         let ftsQuery = makeFTSQuery(trimmed)
+        guard !ftsQuery.isEmpty, limit > 0 else { return [] }
         var results: [MemorySearchResult] = []
 
         let conversationSQL = """
             SELECT conversation_id, message_id, content
             FROM conversation_fts
-            WHERE conversation_fts MATCH ?
+            WHERE conversation_fts MATCH ? ORDER BY rank
             LIMIT ?
         """
         let cStatement = try prepare(conversationSQL)
         defer { sqlite3_finalize(cStatement) }
         try bind(ftsQuery, to: cStatement, index: 1)
-        sqlite3_bind_int(cStatement, 2, Int32(max(1, limit)))
+        sqlite3_bind_int(cStatement, 2, Int32(clamping: limit))
         while sqlite3_step(cStatement) == SQLITE_ROW {
             guard let conversationText = textColumn(cStatement, 0),
                   let conversationID = UUID(uuidString: conversationText),
@@ -479,13 +493,13 @@ public actor SQLiteMemoryStore: MemoryEngine {
         let memorySQL = """
             SELECT memory_id, title, content
             FROM memory_fts
-            WHERE memory_fts MATCH ?
+            WHERE memory_fts MATCH ? ORDER BY rank
             LIMIT ?
         """
         let mStatement = try prepare(memorySQL)
         defer { sqlite3_finalize(mStatement) }
         try bind(ftsQuery, to: mStatement, index: 1)
-        sqlite3_bind_int(mStatement, 2, Int32(max(1, limit)))
+        sqlite3_bind_int(mStatement, 2, Int32(clamping: limit))
         while sqlite3_step(mStatement) == SQLITE_ROW {
             guard let memoryText = textColumn(mStatement, 0),
                   let memoryID = UUID(uuidString: memoryText),
@@ -498,7 +512,7 @@ public actor SQLiteMemoryStore: MemoryEngine {
                 snippet: String(content.prefix(180))
             ))
         }
-        return results
+        return Array(results.prefix(limit))
     }
 
     public func applyRetention(now: Date) async throws -> Int {
@@ -606,7 +620,6 @@ public actor SQLiteMemoryStore: MemoryEngine {
             throw MemoryEngineError.importFailed("No tables were found in the legacy database.")
         }
 
-        var conversationTable: String?
         var messageTable: String?
         var importedConversations = 0
         var importedMessages = 0
@@ -614,11 +627,6 @@ public actor SQLiteMemoryStore: MemoryEngine {
 
         for table in tables {
             let columns = try pragmaColumns(table, database: legacy)
-            if conversationTable == nil,
-               columns.contains(where: { $0 == "title" || $0 == "name" }),
-               columns.contains(where: { $0 == "id" || $0 == "conversation_id" }) {
-                conversationTable = table
-            }
             if messageTable == nil,
                columns.contains(where: { $0 == "content" || $0 == "text" || $0 == "message" }),
                columns.contains(where: { $0 == "role" || $0 == "sender" }) {
@@ -646,43 +654,66 @@ public actor SQLiteMemoryStore: MemoryEngine {
         let statement = try prepare(statementSQL, database: legacy)
         defer { sqlite3_finalize(statement) }
 
-        while sqlite3_step(statement) == SQLITE_ROW {
-            let conversationLegacyID = conversationColumn.flatMap { column in
-                textColumn(statement, columnIndex(column, messageColumns))
-            } ?? "legacy"
-            let roleText = roleColumn.flatMap { column in
-                textColumn(statement, columnIndex(column, messageColumns))
-            }?.lowercased()
-            let content = textColumn(statement, columnIndex(contentColumn, messageColumns)) ?? ""
-            let legacyID = idColumn.flatMap { column in
-                textColumn(statement, columnIndex(column, messageColumns))
-            }
-                ?? "legacy:\(conversationLegacyID):\(roleText ?? ""):\(content)"
-            guard try !legacyImportExists(sourcePath: url.path, legacyID: legacyID) else {
-                skipped += 1
-                continue
-            }
+        var threads: [String: (UUID, Int)] = [:]
+        try transaction {
+            while true {
+                try Task.checkCancellation()
+                let status = sqlite3_step(statement)
+                if status == SQLITE_DONE { break }
+                guard status == SQLITE_ROW else { throw MemoryEngineError.importFailed("Legacy read interrupted") }
+                let conversationLegacyID = conversationColumn.flatMap { column in
+                    textColumn(statement, columnIndex(column, messageColumns))
+                } ?? "legacy"
+                let roleText = roleColumn.flatMap { column in
+                    textColumn(statement, columnIndex(column, messageColumns))
+                }?.lowercased()
+                let content = textColumn(statement, columnIndex(contentColumn, messageColumns)) ?? ""
+                let legacyID = idColumn.flatMap { column in
+                    textColumn(statement, columnIndex(column, messageColumns))
+                }
+                    ?? "legacy:\(conversationLegacyID):\(roleText ?? ""):\(content)"
+                guard try !legacyImportExists(sourcePath: url.path, legacyID: legacyID) else {
+                    skipped += 1
+                    continue
+                }
 
-            let conversationUUID = UUID(uuidString: conversationLegacyID) ?? UUID()
-
-            let existing = try await loadConversations().first(where: { $0.id == conversationUUID })
-            let conversation = existing ?? Conversation(
-                id: conversationUUID,
-                title: "Imported conversation",
-                isSaved: false
-            )
-            try saveConversation(conversation)
-
-            let role: ConversationRole = roleText == "assistant" || roleText == "jarvis" ? .assistant : .user
-            guard !content.isEmpty else { continue }
-            let messageID = UUID()
-            let message = ConversationMessage(id: messageID, role: role, content: content)
-            let position = importedMessages
-            try saveMessage(message, conversationID: conversationUUID, position: position)
-            try recordLegacyImport(sourcePath: url.path, legacyID: legacyID, conversationID: conversationUUID)
-            importedMessages += 1
-            if existing == nil {
-                importedConversations += 1
+                guard !content.isEmpty else { continue }
+                let conversationUUID: UUID
+                let position: Int
+                if let known = threads[conversationLegacyID] {
+                    (conversationUUID, position) = known
+                } else {
+                    let lookup = try prepare("""
+                        SELECT t.conversation_id, COALESCE(MAX(m.position), -1) + 1
+                        FROM legacy_threads t LEFT JOIN messages m ON m.conversation_id=t.conversation_id
+                        WHERE t.source_path=? AND t.thread_id=? GROUP BY t.conversation_id
+                    """)
+                    defer { sqlite3_finalize(lookup) }
+                    try bind(url.path, to: lookup, index: 1)
+                    try bind(conversationLegacyID, to: lookup, index: 2)
+                    if sqlite3_step(lookup) == SQLITE_ROW, let id = uuidColumn(lookup, 0) {
+                        conversationUUID = id
+                        position = Int(sqlite3_column_int64(lookup, 1))
+                    } else {
+                        let conversation = Conversation(title: "Imported conversation")
+                        try saveConversation(conversation)
+                        conversationUUID = conversation.id
+                        position = 0
+                        let insert = try prepare("INSERT INTO legacy_threads VALUES (?, ?, ?)")
+                        defer { sqlite3_finalize(insert) }
+                        try bind(url.path, to: insert, index: 1)
+                        try bind(conversationLegacyID, to: insert, index: 2)
+                        try bind(conversationUUID.uuidString, to: insert, index: 3)
+                        try step(insert)
+                        importedConversations += 1
+                    }
+                }
+                threads[conversationLegacyID] = (conversationUUID, position + 1)
+                let role: ConversationRole = roleText == "assistant" || roleText == "jarvis" ? .assistant : .user
+                let message = ConversationMessage(role: role, content: content)
+                try saveMessage(message, conversationID: conversationUUID, position: position)
+                try recordLegacyImport(sourcePath: url.path, legacyID: legacyID, conversationID: conversationUUID)
+                importedMessages += 1
             }
         }
 
