@@ -12,7 +12,16 @@ final class WorkspaceModel: ObservableObject {
     @Published var unreadOnly = false
     @Published var loading = false
     @Published var error: String?
-    var visibleRows: [WorkspaceRow] { unreadOnly ? rows.filter(\.unread) : rows }
+    @Published var search = ""
+    @Published var category = "All"
+    @Published var useAppleMail = false
+    var visibleRows: [WorkspaceRow] {
+        rows.filter { row in
+            (!unreadOnly || row.unread) &&
+            (category == "All" || row.category == category) &&
+            (search.isEmpty || [row.title, row.subtitle, row.preview ?? row.detail].contains { $0.localizedCaseInsensitiveContains(search) })
+        }
+    }
     init(kind: WorkspaceKind) { self.kind = kind }
 }
 
@@ -23,6 +32,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     private var tasks: [WorkspaceKind: Task<Void, Never>] = [:]
     private var active: WorkspaceKind?
     private let eventStore = EKEventStore()
+    private let gmail = GmailConnection()
     private var calling = false
     private var lastCall: Date?
 
@@ -75,7 +85,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         }
         let model = WorkspaceModel(kind: kind)
         if kind == .mail { model.unreadOnly = UserDefaults.standard.bool(forKey: "jarvis.workspace.unread") }
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 470),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: kind == .mail ? 880 : 640, height: 570),
                             styleMask: [.titled, .closable, .resizable, .utilityWindow],
                             backing: .buffered, defer: false)
         panel.delegate = self
@@ -83,9 +93,9 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 420, height: 300)
+        panel.minSize = NSSize(width: kind == .mail ? 650 : 420, height: 400)
         panel.appearance = NSAppearance(named: .darkAqua)
-        panel.contentView = NSHostingView(rootView: WorkspacePanel(model: model,
+        panel.contentView = NSHostingView(rootView: WorkspacePanel(gmail: gmail, model: model,
             refresh: { [weak self] in self?.refresh(kind) },
             close: { [weak self] in self?.panels[kind]?.close(); self?.clear(kind) }))
         panel.center()
@@ -107,6 +117,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         models[kind]?.rows = []
         models[kind]?.selectedID = nil
         models[kind]?.loading = false
+        if kind == .mail { gmail.cancelConnect() }
         if active == kind { active = nil }
     }
 
@@ -114,12 +125,17 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         guard let model = models[kind] else { return }
         tasks[kind]?.cancel()
         model.loading = true; model.error = nil
+        if kind == .mail, !model.useAppleMail, !gmail.connected {
+            model.rows = []; model.selectedID = nil; model.loading = false; return
+        }
         tasks[kind] = Task { [weak self, weak model] in
             guard let self, let model else { return }
             do {
                 let result: [WorkspaceRow]
                 switch kind {
-                case .mail: result = try await MailWorkspaceReader.recent()
+                case .mail:
+                    if model.useAppleMail { result = try await MailWorkspaceReader.recent() }
+                    else { result = try await self.gmail.recent() }
                 case .calendar: result = try await self.calendarRows()
                 }
                 try Task.checkCancellation()
@@ -196,11 +212,18 @@ struct WorkspaceFailure: LocalizedError, Sendable {
 }
 
 private struct WorkspacePanel: View {
+    @ObservedObject var gmail: GmailConnection
     @ObservedObject var model: WorkspaceModel
     let refresh: () -> Void
     let close: () -> Void
 
     var body: some View {
+        if model.kind == .mail {
+            GmailPanel(model: model, gmail: gmail, refresh: refresh, close: close)
+        } else { calendarPanel }
+    }
+
+    private var calendarPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label(model.kind.title, systemImage: model.kind == .mail ? "envelope" : "calendar")
