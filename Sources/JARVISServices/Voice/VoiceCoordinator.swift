@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import JARVISCore
 
@@ -12,6 +13,11 @@ public final class VoiceCoordinator: ObservableObject {
     private let fish: FishAudioService
     private let kokoro: KokoroService
     private let playback: SpeechPlaybackService
+    @Published public var allowCloudSpeech = false {
+        didSet { if !allowCloudSpeech { stopSpeaking() } }
+    }
+    private var captureID = UUID()
+    private var playbackStop: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
     private var vadTask: Task<Void, Never>?
     private var interactionStarted: ContinuousClock.Instant?
@@ -49,6 +55,10 @@ public final class VoiceCoordinator: ObservableObject {
     }
 
     public func beginListening() async {
+        guard ![.listening, .transcribing, .requestingMicrophone].contains(status.phase) else { return }
+        stopSpeaking()
+        captureID = UUID()
+        let session = captureID
         vadTask?.cancel()
         status.lastError = nil
         status.phase = .requestingMicrophone
@@ -56,7 +66,11 @@ public final class VoiceCoordinator: ObservableObject {
         interactionStarted = .now
         let micStart = ContinuousClock.now
         do {
+            await playbackStop?.value
+            guard captureID == session else { return }
             try await microphone.startRecording()
+            guard captureID == session else { await microphone.cancel(); return }
+            status.microphonePermissionGranted = true
             status.metrics.microphoneStartMs = elapsedMs(since: micStart)
             status.phase = .listening
             startVADMonitor()
@@ -75,11 +89,13 @@ public final class VoiceCoordinator: ObservableObject {
     public func endListeningAndTranscribe() async -> String? {
         vadTask?.cancel()
         vadTask = nil
+        if status.phase == .requestingMicrophone { await cancelListening(); return nil }
         guard status.phase == .listening else { return nil }
         return await finishCaptureAndTranscribe()
     }
 
     public func cancelListening() async {
+        captureID = UUID()
         vadTask?.cancel()
         vadTask = nil
         await microphone.cancel()
@@ -92,8 +108,10 @@ public final class VoiceCoordinator: ObservableObject {
     public func speak(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        speakTask?.cancel()
-        speakTask = Task { [weak self] in
+        stopSpeaking()
+        speakTask = Task { [weak self, stop = playbackStop] in
+            await stop?.value
+            guard !Task.isCancelled else { return }
             await self?.runSpeak(trimmed)
         }
     }
@@ -101,7 +119,10 @@ public final class VoiceCoordinator: ObservableObject {
     public func stopSpeaking() {
         speakTask?.cancel()
         speakTask = nil
-        Task { await playback.stop() }
+        playbackStop = Task { [playback, previous = playbackStop] in
+            await previous?.value
+            await playback.stop()
+        }
         if status.phase == .speaking {
             status.phase = .idle
         }
@@ -128,10 +149,11 @@ public final class VoiceCoordinator: ObservableObject {
 
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(tick) * 1_000_000)
-                guard await self.isStillListening() else { return }
+                guard !Task.isCancelled, self.isStillListening() else { return }
 
                 let level = await self.microphone.currentLevel()
-                await self.publishLevel(level)
+                guard !Task.isCancelled, self.isStillListening() else { return }
+                self.publishLevel(level)
                 elapsedMsTotal += tick
 
                 if level >= threshold {
@@ -155,7 +177,6 @@ public final class VoiceCoordinator: ObservableObject {
     private func publishLevel(_ level: Float) { status.inputLevel = level }
 
     private func endListeningAndTranscribeFromVAD() async -> String? {
-        vadTask?.cancel()
         vadTask = nil
         guard status.phase == .listening else { return nil }
         let text = await finishCaptureAndTranscribe()
@@ -170,12 +191,15 @@ public final class VoiceCoordinator: ObservableObject {
     }
 
     private func finishCaptureAndTranscribe() async -> String? {
+        let session = captureID
         status.phase = .transcribing
         status.inputLevel = 0
         let t0 = ContinuousClock.now
         do {
             let wav = try await microphone.stopRecording()
+            guard session == captureID, !Task.isCancelled else { return nil }
             let text = try await recognizer.transcribe(audioWAV: wav, configuration: configuration)
+            guard session == captureID, !Task.isCancelled else { return nil }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
                 // Silence / no speech — return to idle without a red error pill.
@@ -191,16 +215,19 @@ public final class VoiceCoordinator: ObservableObject {
             status.phase = .processing
             return trimmed
         } catch VoiceError.emptyTranscript {
+            guard session == captureID else { return nil }
             status.phase = .idle
             status.lastError = nil
             status.lastTranscript = nil
             JARVISLogger.info("STT: empty transcript (no speech)")
             return nil
         } catch let error as VoiceError {
+            guard session == captureID else { return nil }
             status.phase = .error
             status.lastError = error.localizedDescription
             return nil
         } catch {
+            guard session == captureID else { return nil }
             status.phase = .error
             status.lastError = "[STT] \(error.localizedDescription)"
             return nil
@@ -216,8 +243,11 @@ public final class VoiceCoordinator: ObservableObject {
 
         let t0 = ContinuousClock.now
         var firstAudioLogged = false
-        let primary = configuration.primaryTTS
-        let fallback = configuration.fallbackTTS
+        status.metrics.timeToFirstAudioMs = nil
+        let primary: TTSEngineKind = configuration.primaryTTS == .fishAudio && !allowCloudSpeech
+            ? .system : configuration.primaryTTS
+        let fallback: TTSEngineKind = configuration.fallbackTTS == .fishAudio && !allowCloudSpeech
+            ? .system : configuration.fallbackTTS
 
         if primary == .fishAudio {
             let source = configuration.fishAPIKeySource
@@ -229,6 +259,7 @@ public final class VoiceCoordinator: ObservableObject {
 
         do {
             try await speakWithEngine(primary, text: text, t0: t0, firstAudioLogged: &firstAudioLogged)
+            try Task.checkCancellation()
             status.metrics.speechGenerationMs = elapsedMs(since: t0)
             status.metrics.engineUsed = primary.displayName
             status.activeEngine = primary.displayName
@@ -236,25 +267,26 @@ public final class VoiceCoordinator: ObservableObject {
             status.usingFallback = false
             JARVISLogger.info("TTS engine used: \(primary.displayName) (primary)")
         } catch is CancellationError {
-            status.phase = .idle
             return
         } catch {
+            guard !Task.isCancelled else { return }
             let primaryError = error.localizedDescription
             JARVISLogger.error("TTS primary \(primary.displayName) failed: \(primaryError)")
 
-            if fallback != primary {
+            if fallback != primary && !firstAudioLogged {
                 do {
                     status.usingFallback = true
                     try await speakWithEngine(fallback, text: text, t0: t0, firstAudioLogged: &firstAudioLogged)
+                    try Task.checkCancellation()
                     status.metrics.engineUsed = fallback.displayName
                     status.activeEngine = fallback.displayName
                     status.metrics.usedFallback = true
                     status.lastError = "\(primaryError) → fell back to \(fallback.displayName)"
                     JARVISLogger.info("TTS engine used: \(fallback.displayName) (configured fallback)")
                 } catch is CancellationError {
-                    status.phase = .idle
                     return
                 } catch {
+                    guard !Task.isCancelled else { return }
                     status.phase = .error
                     status.lastError = "\(primaryError) | Fallback \(fallback.displayName) failed: \(error.localizedDescription)"
                     status.activeEngine = nil
@@ -285,7 +317,7 @@ public final class VoiceCoordinator: ObservableObject {
         status.activeEngine = engine.displayName
         switch engine {
         case .fishAudio:
-            guard configuration.hasFishAPIKey else { throw VoiceError.fishAudioUnauthorized }
+            guard allowCloudSpeech, configuration.hasFishAPIKey else { throw VoiceError.fishAudioUnauthorized }
             var voiceID = configuration.fishVoiceID.trimmingCharacters(in: .whitespacesAndNewlines)
             if voiceID.isEmpty { voiceID = JARVISVoiceIDs.fishPrimary }
             var config = configuration
@@ -303,9 +335,14 @@ public final class VoiceCoordinator: ObservableObject {
                 try await self.fish.synthesize(text: parts[0], configuration: config)
             }
 
+            defer { prefetch.cancel() }
             while nextIndex < parts.count {
                 try Task.checkCancellation()
-                let (data, mime) = try await prefetch.value
+                let current = prefetch
+                let (data, mime) = try await withTaskCancellationHandler {
+                    try await current.value
+                } onCancel: { current.cancel() }
+                try Task.checkCancellation()
                 if !firstAudioLogged {
                     status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
                     firstAudioLogged = true
@@ -324,6 +361,7 @@ public final class VoiceCoordinator: ObservableObject {
 
         case .kokoro:
             let (data, mime) = try await kokoro.synthesize(text: text, configuration: configuration)
+            try Task.checkCancellation()
             if !firstAudioLogged {
                 status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
                 firstAudioLogged = true
@@ -331,10 +369,8 @@ public final class VoiceCoordinator: ObservableObject {
             try await playback.play(data: data, mimeType: mime)
 
         case .system:
-            if !firstAudioLogged {
-                status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
-                firstAudioLogged = true
-            }
+            // AVSpeechSynthesizer has no audio-ready callback on this path.
+            firstAudioLogged = true
             try await playback.playSystemSpeech(text)
         }
     }

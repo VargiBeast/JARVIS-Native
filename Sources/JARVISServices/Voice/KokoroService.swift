@@ -32,9 +32,9 @@ public actor KokoroService: TextToSpeechSynthesizing {
         let voice = configuration.kokoroVoice.isEmpty ? "bm_george" : configuration.kokoroVoice
         let script = """
         import sys, os, shutil
-        text = sys.argv[1]
-        voice = sys.argv[2]
-        out = sys.argv[3]
+        text = sys.stdin.read()
+        voice = sys.argv[1]
+        out = sys.argv[2]
         errors = []
         try:
             from mlx_audio.tts.generate import generate_audio
@@ -62,50 +62,15 @@ public actor KokoroService: TextToSpeechSynthesizing {
             sys.exit(0)
         except Exception as e:
             errors.append('kokoro: ' + str(e))
-        sys.stderr.write(
-            'Kokoro unavailable. Install into a dedicated venv:\n'
-            '  python3 -m venv ~/.venv/jarvis-kokoro\n'
-            '  source ~/.venv/jarvis-kokoro/bin/activate\n'
-            '  pip install kokoro soundfile numpy\n'
-            '  export KOKORO_PYTHON=$HOME/.venv/jarvis-kokoro/bin/python\n'
-            'Errors: ' + '; '.join(errors)
-        )
         sys.exit(1)
         """
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [python, "-c", script, trimmed, voice, outURL.path]
-        var env = ProcessInfo.processInfo.environment
-        env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
-        process.environment = env
-        let stderr = Pipe()
-        process.standardError = stderr
-        process.standardOutput = Pipe()
-
-        do {
-            try process.run()
-        } catch {
-            throw VoiceError.kokoroUnavailable(
-                "Failed to launch \(python). Create a venv, install kokoro or mlx-audio, set KOKORO_PYTHON."
-            )
-        }
-
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                process.waitUntilExit()
-                cont.resume()
-            }
-        }
-
-        if process.terminationStatus != 0 || !FileManager.default.fileExists(atPath: outURL.path) {
-            let err = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            let trimmedErr = err.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw VoiceError.kokoroUnavailable(
-                trimmedErr.isEmpty
-                    ? "exit \(process.terminationStatus). Install: pip install kokoro soundfile numpy && export KOKORO_PYTHON=…"
-                    : trimmedErr
-            )
+        process.arguments = [python, "-c", script, voice, outURL.path]
+        _ = try await VoiceProcess.run(process, input: Data(trimmed.utf8))
+        guard process.terminationStatus == 0, FileManager.default.fileExists(atPath: outURL.path) else {
+            throw VoiceError.kokoroUnavailable("Check local Python environment and cached Kokoro weights.")
         }
 
         let data = try Data(contentsOf: outURL)

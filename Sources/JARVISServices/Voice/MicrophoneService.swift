@@ -211,9 +211,6 @@ public actor MicrophoneService: MicrophoneCapturing {
                 sourceFormat: captured.format,
                 targetSampleRate: targetSampleRate
             )
-            if VoiceConfiguration.voiceDebugEnabled {
-                try? data.write(to: URL(fileURLWithPath: "/tmp/jarvis-last.wav"))
-            }
             JARVISLogger.info("Mic captured \(captured.frames) frames → \(data.count) byte WAV")
             return data
         } catch let error as VoiceError {

@@ -26,7 +26,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
     private var draining = false
     private var cancelled = false
     private let synthesizer = AVSpeechSynthesizer()
-    private let synthDelegate = SynthDelegate()
+    private var synthDelegate: SynthDelegate?
     private var playContinuation: CheckedContinuation<Void, Error>?
     private var generation: UInt64 = 0
 
@@ -39,6 +39,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
     }
 
     public func play(data: Data, mimeType: String) async throws {
+        try Task.checkCancellation()
         if cancelled {
             // Allow new speak sessions after a prior stop.
             cancelled = false
@@ -49,19 +50,22 @@ public actor SpeechPlaybackService: SpeechPlaying {
             queue.append(Item(id: id, data: data, mimeType: mimeType, continuation: cont))
             if !draining {
                 draining = true
-                Task { await self.drainQueue() }
+                let session = generation
+                Task { await self.drainQueue(session: session) }
             }
         }
     }
 
     public func playSystemSpeech(_ text: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate) async throws {
+        try Task.checkCancellation()
         await stop()
+        try Task.checkCancellation()
         cancelled = false
         generation &+= 1
         let current = generation
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             self.playContinuation = cont
-            self.synthDelegate.onFinish = { [weak self] in
+            self.synthDelegate = SynthDelegate { [weak self] in
                 Task { await self?.finishSynth(generation: current) }
             }
             let utterance = AVSpeechUtterance(string: text)
@@ -104,16 +108,19 @@ public actor SpeechPlaybackService: SpeechPlaying {
         draining = false
     }
 
-    private func drainQueue() async {
+    private func drainQueue(session: UInt64) async {
+        guard session == generation else { return }
         while !queue.isEmpty && !cancelled {
             let item = queue.removeFirst()
             currentItem = item
             do {
                 try await playItemNow(item)
+                guard session == generation, currentItem?.id == item.id else { return }
                 if !cancelled {
                     item.continuation.resume()
                 }
             } catch {
+                guard session == generation, currentItem?.id == item.id else { return }
                 if !cancelled {
                     item.continuation.resume(throwing: error)
                 }
@@ -137,12 +144,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
     }
 
     private func playItemNow(_ item: Item) async throws {
-        let ext = item.mimeType.contains("wav") ? "wav" : "mp3"
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("jarvis-play-\(UUID().uuidString).\(ext)")
-        try item.data.write(to: url)
-
-        let audioPlayer = try AVAudioPlayer(contentsOf: url)
+        let audioPlayer = try AVAudioPlayer(data: item.data)
         audioPlayer.prepareToPlay()
         audioPlayer.volume = 1.0
         player = audioPlayer
@@ -150,27 +152,26 @@ public actor SpeechPlaybackService: SpeechPlaying {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             self.activePlayCont = cont
             let expectedID = item.id
-            let delegate = PlayerDelegate { [weak self] in
+            let delegate = PlayerDelegate { [weak self] success in
                 Task {
-                    try? FileManager.default.removeItem(at: url)
-                    await self?.finishPlayer(expectedID: expectedID)
+                    await self?.finishPlayer(expectedID: expectedID, success: success)
                 }
             }
             self.retainedPlayerDelegate = delegate
             audioPlayer.delegate = delegate
             if !audioPlayer.play() {
-                try? FileManager.default.removeItem(at: url)
                 self.activePlayCont = nil
                 cont.resume(throwing: VoiceError.playbackFailed("AVAudioPlayer failed to start"))
             }
         }
     }
 
-    private func finishPlayer(expectedID: UInt64) {
+    private func finishPlayer(expectedID: UInt64, success: Bool) {
         guard currentItem?.id == expectedID else { return }
         if let cont = activePlayCont {
             activePlayCont = nil
-            cont.resume()
+            if success { cont.resume() }
+            else { cont.resume(throwing: VoiceError.playbackFailed("Audio decode failed")) }
         }
         player = nil
         retainedPlayerDelegate = nil
@@ -185,15 +186,16 @@ public actor SpeechPlaybackService: SpeechPlaying {
     }
 
     private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
-        private let onFinish: @Sendable () -> Void
-        init(onFinish: @escaping @Sendable () -> Void) { self.onFinish = onFinish }
-        nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { onFinish() }
-        nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { onFinish() }
+        private let onFinish: @Sendable (Bool) -> Void
+        init(onFinish: @escaping @Sendable (Bool) -> Void) { self.onFinish = onFinish }
+        nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { onFinish(flag) }
+        nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { onFinish(false) }
     }
 
     private final class SynthDelegate: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-        var onFinish: (@Sendable () -> Void)?
-        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish?() }
-        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onFinish?() }
+        let onFinish: @Sendable () -> Void
+        init(onFinish: @escaping @Sendable () -> Void) { self.onFinish = onFinish }
+        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish() }
+        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onFinish() }
     }
 }

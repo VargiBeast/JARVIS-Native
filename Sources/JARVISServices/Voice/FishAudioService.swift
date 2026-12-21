@@ -23,7 +23,7 @@ public actor FishAudioService: TextToSpeechSynthesizing {
         guard let apiKey = configuration.fishAPIKey else { throw VoiceError.fishAudioUnauthorized }
 
         let base = configuration.fishBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(base)/v1/tts") else {
+        guard base == "https://api.fish.audio", let url = URL(string: "\(base)/v1/tts") else {
             throw VoiceError.fishAudioFailed("Invalid Fish Audio base URL")
         }
 
@@ -62,7 +62,7 @@ public actor FishAudioService: TextToSpeechSynthesizing {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: NoRedirect())
         guard let http = response as? HTTPURLResponse else {
             throw VoiceError.fishAudioFailed("Invalid response")
         }
@@ -72,16 +72,9 @@ public actor FishAudioService: TextToSpeechSynthesizing {
             return (data, "audio/mpeg")
         case 401, 403:
             throw VoiceError.fishAudioUnauthorized
-        case 402:
-            let message = String(data: data, encoding: .utf8) ?? "Insufficient API credit"
-            throw VoiceError.fishAudioFailed(
-                "HTTP 402 (insufficient credit) for model '\(model)'. Use header model: s3-pro-free for the free tier, or add billing credit for s3-pro. API: \(message)"
-            )
-        case 429:
-            throw VoiceError.fishAudioRateLimited
-        default:
-            let message = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw VoiceError.fishAudioFailed("HTTP \(http.statusCode) model=\(model): \(message)")
+        case 402: throw VoiceError.fishAudioFailed("HTTP 402 · Insufficient credit")
+        case 429: throw VoiceError.fishAudioRateLimited
+        default: throw VoiceError.fishAudioFailed("HTTP \(http.statusCode)")
         }
     }
 
@@ -119,6 +112,15 @@ public actor FishAudioService: TextToSpeechSynthesizing {
             }
         }
         if !buffer.isEmpty { merged.append(buffer) }
-        return merged
+        return merged.flatMap { segment -> [String] in
+            var remaining = segment[...]
+            var bounded: [String] = []
+            while !remaining.isEmpty {
+                let piece = remaining.prefix(maxChunkCharacters)
+                bounded.append(String(piece))
+                remaining = remaining[piece.endIndex...]
+            }
+            return bounded
+        }
     }
 }

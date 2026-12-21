@@ -21,7 +21,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         configurationField("Host URL", text: $host)
                         configurationField("Model name", text: $model)
-                        Text("M2 Max 32GB sweet spot: qwen3.5:9b (fast dense). Prefer MLX/NVFP4 tags when Ollama lists them.")
+                        Text("Use a loopback URL and an installed local tag from ollama list.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
                         HStack {
@@ -74,6 +74,15 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
 
+                        Toggle("Allow Fish Audio this session", isOn: $voice.allowCloudSpeech)
+                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. When disabled, Fish selections use macOS speech.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let ms = voice.status.metrics.transcriptionMs {
+                            Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
+                        }
+                        if let ms = voice.status.metrics.timeToFirstAudioMs {
+                            Text(String(format: "First audio buffer %.0f ms", ms)).monospacedDigit()
+                        }
                         Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
                             ForEach(STTEngineKind.allCases) { engine in
                                 Text(engine.displayName).tag(engine)

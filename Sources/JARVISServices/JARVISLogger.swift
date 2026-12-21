@@ -26,28 +26,28 @@ public struct JARVISLogger: Sendable {
     // Instance logging for application services.
 
     public func info(_ message: String) {
-        logger.info("\(message, privacy: .public)")
+        logger.info("\(message, privacy: .private)")
     }
 
     public func error(_ message: String) {
-        logger.error("\(message, privacy: .public)")
+        logger.error("\(message, privacy: .private)")
     }
 
     public func debug(_ message: String) {
-        logger.debug("\(message, privacy: .public)")
+        logger.debug("\(message, privacy: .private)")
     }
 
     // Static logging for voice services.
 
     public static func info(_ message: String) {
-        voiceLogger.info("\(message, privacy: .public)")
+        voiceLogger.info("\(message, privacy: .private)")
     }
 
     public static func error(_ message: String) {
-        voiceLogger.error("\(message, privacy: .public)")
+        voiceLogger.error("\(message, privacy: .private)")
     }
 
     public static func debug(_ message: String) {
-        voiceLogger.debug("\(message, privacy: .public)")
+        voiceLogger.debug("\(message, privacy: .private)")
     }
 }

@@ -18,6 +18,17 @@ struct InputBar: View {
             HStack {
                 VoiceStatusChip()
                 Spacer()
+                if intelligence.autonomyProgress?.needsApproval == true {
+                    Button("Review action") { appState.selectedDestination = .computer }
+                }
+                if intelligence.isGenerating || intelligence.autonomyProgress?.needsApproval == true {
+                    Button("Emergency stop") {
+                        voice.stopSpeaking()
+                        Task { await intelligence.emergencyStopComputerControl() }
+                    }
+                    .keyboardShortcut(".", modifiers: [.command, .shift])
+                    .tint(.red)
+                }
                 if voice.status.phase == .speaking {
                     Button { voice.stopSpeaking() } label: {
                         Label("Stop", systemImage: "stop.fill")
@@ -104,11 +115,14 @@ struct InputBar: View {
         }
         .onAppear { isFocused = true }
         .onChange(of: intelligence.isGenerating) { _, generating in
-            guard !generating, voice.configuration.autoSpeakEnabled else { return }
-            guard let content = intelligence.activeConversation?.messages.last(where: {
-                $0.role == .assistant && $0.status == .complete
-            })?.content, !content.isEmpty else { return }
-            voice.speak(content)
+            guard !generating else { voice.stopSpeaking(); return }
+            voice.markProcessingComplete()
+            guard voice.configuration.autoSpeakEnabled,
+                  let message = intelligence.activeConversation?.messages.last,
+                  message.role == .assistant, message.status == .complete,
+                  !message.content.isEmpty, intelligence.lastRoutedModel != nil,
+                  voice.status.phase != .listening && voice.status.phase != .transcribing else { return }
+            voice.speak(message.content)
         }
     }
 

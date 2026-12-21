@@ -24,7 +24,6 @@ struct JARVISApp: App {
                     }
                 }
                 .task { await intelligence.initializeMemory() }
-                .task { await voice.refreshMicrophonePermission() }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
