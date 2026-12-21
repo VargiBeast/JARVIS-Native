@@ -56,7 +56,6 @@ public final class ApplicationCore: ObservableObject {
         self.provider = provider
         self.configuration = configuration
         self.memoryEngine = memoryEngine
-
         let sharedWorld = worldModel ?? InMemoryWorldModel()
         self.worldModel = sharedWorld
         let resolvedCapturer: any ScreenCapturing
@@ -93,35 +92,27 @@ public final class ApplicationCore: ObservableObject {
             }
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func createMemory(title: String, content: String, tier: MemoryTier = .longTerm) async {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let content = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !content.isEmpty else { return }
-        let memory = MemoryItem(title: title, content: content, tier: tier)
         do {
-            try await memoryEngine.saveMemory(memory)
+            try await memoryEngine.saveMemory(MemoryItem(title: title, content: content, tier: tier))
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func updateMemory(_ memory: MemoryItem) async {
         do {
-            var updated = memory
-            updated.updatedAt = .now
+            var updated = memory; updated.updatedAt = .now
             try await memoryEngine.saveMemory(updated)
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func deleteMemory(id: UUID) async {
@@ -130,9 +121,7 @@ public final class ApplicationCore: ObservableObject {
             memories = try await memoryEngine.loadMemories(tier: nil)
             memorySearchResults.removeAll { $0.id == id }
             memoryError = nil
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func searchMemory(_ query: String) async {
@@ -148,12 +137,8 @@ public final class ApplicationCore: ObservableObject {
     public func setConversationSaved(_ conversationID: UUID, isSaved: Bool) async {
         do {
             try await memoryEngine.setConversationSaved(id: conversationID, isSaved: isSaved)
-            if let index = conversationIndex(conversationID) {
-                conversations[index].isSaved = isSaved
-            }
-        } catch {
-            memoryError = error.localizedDescription
-        }
+            if let index = conversationIndex(conversationID) { conversations[index].isSaved = isSaved }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func renameConversation(_ conversationID: UUID, title: String) async {
@@ -161,11 +146,8 @@ public final class ApplicationCore: ObservableObject {
         guard !title.isEmpty, let index = conversationIndex(conversationID) else { return }
         conversations[index].title = title
         conversations[index].updatedAt = .now
-        do {
-            try await memoryEngine.saveConversation(conversations[index])
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        do { try await memoryEngine.saveConversation(conversations[index]) }
+        catch { memoryError = error.localizedDescription }
     }
 
     public func deleteConversation(_ conversationID: UUID) async {
@@ -173,24 +155,17 @@ public final class ApplicationCore: ObservableObject {
             try await memoryEngine.deleteConversation(id: conversationID)
             conversations.removeAll { $0.id == conversationID }
             if activeConversationID == conversationID {
-                if conversations.isEmpty {
-                    createConversation()
-                } else if let first = conversations.first {
-                    activeConversationID = first.id
-                }
+                if conversations.isEmpty { createConversation() }
+                else if let first = conversations.first { activeConversationID = first.id }
             }
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func importLegacyDatabase(at url: URL) async -> LegacyImportResult? {
         do {
             let result = try await memoryEngine.importLegacyDatabase(at: url)
             conversations = try await memoryEngine.loadConversations()
-            if let first = conversations.first {
-                activeConversationID = first.id
-            }
+            if let first = conversations.first { activeConversationID = first.id }
             memoryError = nil
             return result
         } catch {
@@ -201,9 +176,8 @@ public final class ApplicationCore: ObservableObject {
 
     public func loadWorkingContext() async -> [String: String] {
         do {
-            let context = try await memoryEngine.loadWorkingContext()
             memoryError = nil
-            return context
+            return try await memoryEngine.loadWorkingContext()
         } catch {
             memoryError = error.localizedDescription
             return [:]
@@ -214,18 +188,14 @@ public final class ApplicationCore: ObservableObject {
         do {
             try await memoryEngine.setWorkingContext(key: key, value: value)
             memoryError = nil
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func clearWorkingContext(key: String? = nil) async {
         do {
             try await memoryEngine.clearWorkingContext(key: key)
             memoryError = nil
-        } catch {
-            memoryError = error.localizedDescription
-        }
+        } catch { memoryError = error.localizedDescription }
     }
 
     public func warmModel(keepAlive: String = "24h") async {
@@ -257,18 +227,14 @@ public final class ApplicationCore: ObservableObject {
         do {
             _ = try updated.validatedBaseURL()
             cancelActiveGeneration(incrementGeneration: true)
-            if assistantState == .thinking {
-                transitionAssistantState(to: .idle)
-            }
+            if assistantState == .thinking { transitionAssistantState(to: .idle) }
             configuration = updated
             providerAvailability = ProviderAvailability(backendStatus: .notConfigured)
             backendStatus = .notConfigured
             modelAvailability = .unknown
             lastError = nil
             await refreshAvailability()
-        } catch {
-            lastError = error.localizedDescription
-        }
+        } catch { lastError = error.localizedDescription }
     }
 
     public func createConversation() {
@@ -277,12 +243,8 @@ public final class ApplicationCore: ObservableObject {
         conversations.insert(conversation, at: 0)
         activeConversationID = conversation.id
         lastError = nil
-        Task { [memoryEngine] in
-            try? await memoryEngine.saveConversation(conversation)
-        }
-        if assistantState == .error {
-            transitionAssistantState(to: .idle)
-        }
+        Task { [memoryEngine] in try? await memoryEngine.saveConversation(conversation) }
+        if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
     public func selectConversation(_ id: UUID) {
@@ -290,9 +252,7 @@ public final class ApplicationCore: ObservableObject {
         cancelActiveGeneration(incrementGeneration: true)
         activeConversationID = id
         lastError = nil
-        if assistantState == .error {
-            transitionAssistantState(to: .idle)
-        }
+        if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
     public func sendMessage(_ rawText: String) {
@@ -301,11 +261,7 @@ public final class ApplicationCore: ObservableObject {
 
         cancelActiveGeneration(incrementGeneration: true, keepThinking: true)
         let userMessage = ConversationMessage(role: .user, content: text)
-        let assistantMessage = ConversationMessage(
-            role: .assistant,
-            content: "",
-            status: .streaming
-        )
+        let assistantMessage = ConversationMessage(role: .assistant, content: "", status: .streaming)
         conversations[conversationIndex].messages.append(userMessage)
         conversations[conversationIndex].messages.append(assistantMessage)
         conversations[conversationIndex].updatedAt = .now
@@ -314,9 +270,7 @@ public final class ApplicationCore: ObservableObject {
         }
 
         lastError = nil
-        if assistantState == .error {
-            transitionAssistantState(to: .idle)
-        }
+        if assistantState == .error { transitionAssistantState(to: .idle) }
         transitionAssistantState(to: .thinking)
         isGenerating = true
         liveElapsedSeconds = 0
@@ -333,87 +287,48 @@ public final class ApplicationCore: ObservableObject {
         pendingContent = ""
         Task { [memoryEngine] in
             try? await memoryEngine.saveConversation(conversations[conversationIndex])
-            try? await memoryEngine.saveMessage(
-                userMessage,
-                conversationID: conversations[conversationIndex].id,
-                position: conversations[conversationIndex].messages.count - 2
-            )
-            try? await memoryEngine.saveMessage(
-                assistantMessage,
-                conversationID: conversations[conversationIndex].id,
-                position: conversations[conversationIndex].messages.count - 1
-            )
+            try? await memoryEngine.saveMessage(userMessage, conversationID: conversations[conversationIndex].id, position: conversations[conversationIndex].messages.count - 2)
+            try? await memoryEngine.saveMessage(assistantMessage, conversationID: conversations[conversationIndex].id, position: conversations[conversationIndex].messages.count - 1)
         }
 
-        // Unified capability routing — same chat, same assistant.
         let classified = IntentClassifier.classify(text)
         let lower = text.lowercased()
 
         if lower == "approve" || lower == "yes" || lower == "confirm" {
             generationTask = Task { [weak self] in
-                await self?.handleAutonomyApproval(
-                    generation: currentGeneration,
-                    cancellationID: cancellationID,
-                    assistantMessageID: assistantMessage.id
-                )
+                await self?.handleAutonomyApproval(generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }
             return
         }
 
         if classified.intent == .computerControl || classified.intent == .screenObservation {
             generationTask = Task { [weak self] in
-                await self?.runComputerCapability(
-                    text: text,
-                    intent: classified,
-                    generation: currentGeneration,
-                    cancellationID: cancellationID,
-                    assistantMessageID: assistantMessage.id
-                )
+                await self?.runComputerCapability(text: text, intent: classified, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }
             return
         }
 
         if modelAvailability == .missing {
-            finishGeneration(
-                generation: currentGeneration,
-                assistantMessageID: assistantMessage.id,
-                error: OllamaProviderError.modelMissing(configuration.model)
-            )
+            finishGeneration(generation: currentGeneration, assistantMessageID: assistantMessage.id, error: OllamaProviderError.modelMissing(configuration.model))
             return
         }
 
         let history = conversations[conversationIndex].messages
             .filter { $0.id != assistantMessage.id && $0.status == .complete }
             .map { ModelRequestMessage(role: $0.role, content: $0.content) }
-        let request = ModelRequest(
-            configuration: configuration,
-            messages: history,
-            options: performanceProfile.options,
-            keepAlive: "24h",
-            think: false
-        )
-
+        let request = ModelRequest(configuration: configuration, messages: history, options: performanceProfile.options, keepAlive: "24h", think: false)
         let provider = self.provider
         generationTask = Task { [weak self] in
             let stream = await provider.streamChat(request)
-            await self?.consume(
-                stream,
-                generation: currentGeneration,
-                cancellationID: cancellationID,
-                assistantMessageID: assistantMessage.id
-            )
+            await self?.consume(stream, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
         }
     }
 
     public func stopGeneration() {
         guard isGenerating else { return }
         cancelActiveGeneration(incrementGeneration: true)
-        if assistantState == .thinking || assistantState == .speaking {
-            transitionAssistantState(to: .idle)
-        }
+        if assistantState == .thinking || assistantState == .speaking { transitionAssistantState(to: .idle) }
     }
-
-    // MARK: - Unified computer capability (chat-native)
 
     private func runComputerCapability(
         text: String,
@@ -426,34 +341,19 @@ public final class ApplicationCore: ObservableObject {
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.understanding, detail: intent.reason)
         }
-
         let allowExecution = computerControlEnabledPreference && (intent.isLowRisk || intent.intent == .screenObservation)
         let orch = sharedAutonomyOrchestrator()
-
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.planning, detail: "")
         }
-
-        let progress = await orch.start(
-            goal: text,
-            allowExecution: allowExecution,
-            classified: intent
-        )
+        let progress = await orch.start(goal: text, allowExecution: allowExecution, classified: intent)
         guard isCurrent(generation, cancellationID) else { return }
         autonomyProgress = progress
-
         var reply = AutonomyChatPresenter.finalMessage(for: progress, intent: intent)
         if !computerControlEnabledPreference && intent.intent == .computerControl {
             reply = "Computer control is disabled in Settings, so I only planned this.\n\n" + reply
         }
-
-        finishComputerReply(
-            generation: generation,
-            cancellationID: cancellationID,
-            assistantMessageID: assistantMessageID,
-            content: reply,
-            failed: progress.phase == .failed
-        )
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed)
     }
 
     private func handleAutonomyApproval(
@@ -463,13 +363,7 @@ public final class ApplicationCore: ObservableObject {
     ) async {
         guard isCurrent(generation, cancellationID) else { return }
         guard let id = autonomyProgress?.id else {
-            finishComputerReply(
-                generation: generation,
-                cancellationID: cancellationID,
-                assistantMessageID: assistantMessageID,
-                content: "There is no pending computer-control task to approve.",
-                failed: false
-            )
+            finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: "There is no pending computer-control task to approve.", failed: false)
             return
         }
         let orch = sharedAutonomyOrchestrator()
@@ -477,17 +371,8 @@ public final class ApplicationCore: ObservableObject {
         let progress = await orch.progress(id: id)
         autonomyProgress = progress
         let intent = IntentClassifier.classify(progress?.goal ?? "")
-        let reply = AutonomyChatPresenter.finalMessage(
-            for: progress ?? AutonomyTaskProgress(goal: "", phase: .failed, statusMessage: "Missing task"),
-            intent: intent
-        )
-        finishComputerReply(
-            generation: generation,
-            cancellationID: cancellationID,
-            assistantMessageID: assistantMessageID,
-            content: reply,
-            failed: progress?.phase == .failed
-        )
+        let reply = AutonomyChatPresenter.finalMessage(for: progress ?? AutonomyTaskProgress(goal: "", phase: .failed, statusMessage: "Missing task"), intent: intent)
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress?.phase == .failed)
     }
 
     private func finishComputerReply(
@@ -511,18 +396,14 @@ public final class ApplicationCore: ObservableObject {
         transitionAssistantState(to: failed ? .error : .idle)
         if let conversationIndex = conversationIndex(activeConversationID) {
             let conversation = conversations[conversationIndex]
-            Task { [memoryEngine] in
-                try? await memoryEngine.saveConversation(conversation)
-            }
+            Task { [memoryEngine] in try? await memoryEngine.saveConversation(conversation) }
         }
     }
 
     public func emergencyStopComputerControl() async {
         let orch = sharedAutonomyOrchestrator()
         await orch.requestEmergencyStop()
-        if let id = autonomyProgress?.id {
-            autonomyProgress = await orch.progress(id: id)
-        }
+        if let id = autonomyProgress?.id { autonomyProgress = await orch.progress(id: id) }
         stopGeneration()
     }
 
@@ -530,8 +411,6 @@ public final class ApplicationCore: ObservableObject {
         computerControlEnabledPreference = enabled
         UserDefaults.standard.set(enabled, forKey: "jarvis.computerControlEnabled")
     }
-
-    // MARK: - Live View
 
     public func refreshLiveViewStatus() async {
         liveViewStatus = await liveViewService.currentStatus()
@@ -552,39 +431,17 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
-    public func pauseLiveView() async {
-        await liveViewService.pause()
-        await refreshLiveViewStatus()
-    }
-
-    public func resumeLiveView() async {
-        await liveViewService.resume()
-        await refreshLiveViewStatus()
-    }
-
-    public func stopLiveView() async {
-        await liveViewService.stop()
-        await refreshLiveViewStatus()
-    }
-
-    public func captureLiveViewOnce() async {
-        await liveViewService.captureOnce()
-        await refreshLiveViewStatus()
-    }
+    public func pauseLiveView() async { await liveViewService.pause(); await refreshLiveViewStatus() }
+    public func resumeLiveView() async { await liveViewService.resume(); await refreshLiveViewStatus() }
+    public func stopLiveView() async { await liveViewService.stop(); await refreshLiveViewStatus() }
+    public func captureLiveViewOnce() async { await liveViewService.captureOnce(); await refreshLiveViewStatus() }
 
     public func listLiveViewTargets() async -> [LiveViewTarget] {
-        do {
-            return try await liveViewService.listTargets()
-        } catch {
-            liveViewError = error.localizedDescription
-            return []
-        }
+        do { return try await liveViewService.listTargets() }
+        catch { liveViewError = error.localizedDescription; return [] }
     }
 
-    public func runIntelligenceGoal(
-        _ statement: String,
-        useLiveObservation: Bool = false
-    ) async {
+    public func runIntelligenceGoal(_ statement: String, useLiveObservation: Bool = false) async {
         liveViewError = nil
         do {
             var observation: ObservationRecord?
@@ -594,14 +451,8 @@ public final class ApplicationCore: ObservableObject {
                     observation = Self.makeObservationRecord(from: screen)
                 }
             }
-            let state = try await intelligencePipeline.run(
-                goalStatement: statement,
-                simulatedObservation: observation
-            )
-            intelligenceTask = state
-        } catch {
-            lastError = error.localizedDescription
-        }
+            intelligenceTask = try await intelligencePipeline.run(goalStatement: statement, simulatedObservation: observation)
+        } catch { lastError = error.localizedDescription }
     }
 
     public func cancelIntelligenceTask() async {
@@ -610,9 +461,7 @@ public final class ApplicationCore: ObservableObject {
         intelligenceTask = await intelligencePipeline.taskState(id: id)
     }
 
-    public func worldModelSnapshot() async -> WorldSnapshot {
-        await worldModel.snapshot()
-    }
+    public func worldModelSnapshot() async -> WorldSnapshot { await worldModel.snapshot() }
 
     private static func makeObservationRecord(from screen: ScreenObservation) -> ObservationRecord {
         var notes: [String] = []
@@ -623,40 +472,31 @@ public final class ApplicationCore: ObservableObject {
         return ObservationRecord(stepID: UUID(), notes: notes)
     }
 
-    // MARK: - Streaming helpers (subset required for compile)
-
     private func consume(
-        _ stream: AsyncThrowingStream<ModelStreamEvent, Error>,
+        _ stream: AsyncThrowingStream<ModelResponseChunk, any Error>,
         generation: UInt64,
         cancellationID: CancellationID,
         assistantMessageID: UUID
     ) async {
         do {
-            for try await event in stream {
+            for try await chunk in stream {
                 guard isCurrent(generation, cancellationID) else { return }
-                switch event {
-                case .token(let token):
+                if !chunk.content.isEmpty {
                     if firstTokenAt == nil {
                         firstTokenAt = .now
                         if let submittedAt {
                             liveTimeToFirstTokenSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
                         }
                     }
-                    pendingContent += token
+                    pendingContent += chunk.content
                     updateMessage(assistantMessageID, generation: generation) {
                         $0.content = pendingContent
                         $0.status = .streaming
                     }
-                case .finished:
+                }
+                if chunk.isFinal {
                     finishGeneration(generation: generation, assistantMessageID: assistantMessageID, error: nil)
-                case .error(let message):
-                    finishGeneration(
-                        generation: generation,
-                        assistantMessageID: assistantMessageID,
-                        error: NSError(domain: "JARVIS", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
-                    )
-                default:
-                    break
+                    return
                 }
             }
             if isCurrent(generation, cancellationID) {
@@ -673,9 +513,7 @@ public final class ApplicationCore: ObservableObject {
         guard generationCount == generation else { return }
         if let error {
             updateMessage(assistantMessageID, generation: generation) {
-                if $0.content.isEmpty {
-                    $0.content = error.localizedDescription
-                }
+                if $0.content.isEmpty { $0.content = error.localizedDescription }
                 $0.status = .failed
                 $0.responseDurationSeconds = liveElapsedSeconds
             }
@@ -701,9 +539,7 @@ public final class ApplicationCore: ObservableObject {
     private func flushPending(generation: UInt64, cancellationID: CancellationID) {
         guard let activeAssistantMessageID, isCurrent(generation, cancellationID) else { return }
         if !pendingContent.isEmpty {
-            updateMessage(activeAssistantMessageID, generation: generation) {
-                $0.content = pendingContent
-            }
+            updateMessage(activeAssistantMessageID, generation: generation) { $0.content = pendingContent }
         }
     }
 
@@ -720,17 +556,12 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
-    private func stopTimer() {
-        timerTask?.cancel()
-        timerTask = nil
-    }
+    private func stopTimer() { timerTask?.cancel(); timerTask = nil }
 
     private func cancelActiveGeneration(incrementGeneration: Bool, keepThinking: Bool = false) {
         if let cancellationID = activeCancellationID {
             flushPending(generation: generationCount, cancellationID: cancellationID)
-            if let submittedAt {
-                liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
-            }
+            if let submittedAt { liveElapsedSeconds = Self.seconds(from: ContinuousClock.now - submittedAt) }
             if let activeAssistantMessageID {
                 updateMessage(activeAssistantMessageID, generation: generationCount) {
                     $0.status = .cancelled
@@ -739,9 +570,7 @@ public final class ApplicationCore: ObservableObject {
                 }
             }
         }
-        if incrementGeneration {
-            generationCount &+= 1
-        }
+        if incrementGeneration { generationCount &+= 1 }
         generationTask?.cancel()
         generationTask = nil
         activeCancellationID = nil
@@ -751,9 +580,7 @@ public final class ApplicationCore: ObservableObject {
         stopTimer()
         submittedAt = nil
         firstTokenAt = nil
-        if !keepThinking, assistantState == .thinking {
-            transitionAssistantState(to: .idle)
-        }
+        if !keepThinking, assistantState == .thinking { transitionAssistantState(to: .idle) }
     }
 
     private func transitionAssistantState(to nextState: AssistantState) {
@@ -769,16 +596,10 @@ public final class ApplicationCore: ObservableObject {
         conversations.firstIndex { $0.id == id }
     }
 
-    private func updateMessage(
-        _ id: UUID,
-        generation: UInt64?,
-        update: (inout ConversationMessage) -> Void
-    ) {
+    private func updateMessage(_ id: UUID, generation: UInt64?, update: (inout ConversationMessage) -> Void) {
         if let generation, generationCount != generation { return }
         guard let conversationIndex = conversationIndex(activeConversationID),
-              let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == id }) else {
-            return
-        }
+              let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == id }) else { return }
         update(&conversations[conversationIndex].messages[messageIndex])
         conversations[conversationIndex].updatedAt = .now
     }
