@@ -16,6 +16,7 @@ private final class PCMBufferStore: @unchecked Sendable {
     private(set) var format: AVAudioFormat?
     private var stopped = false
     private var lastRMS: Float = 0
+    private var frameCount: Int = 0
 
     func configure(format: AVAudioFormat) {
         lock.lock(); defer { lock.unlock() }
@@ -23,12 +24,16 @@ private final class PCMBufferStore: @unchecked Sendable {
         chunks.removeAll(keepingCapacity: true)
         stopped = false
         lastRMS = 0
+        frameCount = 0
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock(); defer { lock.unlock() }
         guard !stopped else { return }
-        if let data = Self.copyPCMData(from: buffer), !data.isEmpty { chunks.append(data) }
+        if let data = Self.copyPCMData(from: buffer), !data.isEmpty {
+            chunks.append(data)
+            frameCount += Int(buffer.frameLength)
+        }
         lastRMS = Self.rms(of: buffer)
     }
 
@@ -37,11 +42,11 @@ private final class PCMBufferStore: @unchecked Sendable {
         return lastRMS
     }
 
-    func finish() -> (format: AVAudioFormat, chunks: [Data])? {
+    func finish() -> (format: AVAudioFormat, chunks: [Data], frames: Int)? {
         lock.lock(); defer { lock.unlock() }
         stopped = true
         guard let format else { return nil }
-        let result = (format, chunks)
+        let result = (format, chunks, frameCount)
         chunks = []
         return result
     }
@@ -52,6 +57,7 @@ private final class PCMBufferStore: @unchecked Sendable {
         chunks = []
         format = nil
         lastRMS = 0
+        frameCount = 0
     }
 
     private static func rms(of buffer: AVAudioPCMBuffer) -> Float {
@@ -107,6 +113,7 @@ private final class PCMBufferStore: @unchecked Sendable {
     }
 }
 
+/// macOS mic capture: tap on input node using hardware outputFormat, offline 16 kHz mono WAV.
 public actor MicrophoneService: MicrophoneCapturing {
     private var audioEngine: AVAudioEngine?
     private let store = PCMBufferStore()
@@ -130,20 +137,34 @@ public actor MicrophoneService: MicrophoneCapturing {
         let granted = await requestPermission()
         guard granted else { throw VoiceError.microphonePermissionDenied }
 
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        engine.prepare()
-        var inputFormat = input.inputFormat(forBus: 0)
-        if inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0 {
-            inputFormat = input.outputFormat(forBus: 0)
-        }
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw VoiceError.microphoneUnavailable
+        // Tear down any stale engine first.
+        if let existing = audioEngine {
+            existing.inputNode.removeTap(onBus: 0)
+            existing.stop()
+            audioEngine = nil
         }
 
-        store.configure(format: inputFormat)
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+
+        // On macOS the reliable tap format is the node's outputFormat (hardware stream).
+        engine.prepare()
+        var format = input.outputFormat(forBus: 0)
+        if format.sampleRate <= 0 || format.channelCount == 0 {
+            format = input.inputFormat(forBus: 0)
+        }
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw VoiceError.recordingFailed(
+                "Invalid input format (rate=\(format.sampleRate), channels=\(format.channelCount)). Check System Settings → Sound → Input."
+            )
+        }
+
+        store.configure(format: format)
         let store = self.store
-        input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { buffer, _ in
+
+        // Remove any previous tap defensively.
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             store.append(buffer)
         }
 
@@ -154,12 +175,21 @@ public actor MicrophoneService: MicrophoneCapturing {
             store.reset()
             throw VoiceError.recordingFailed("AVAudioEngine failed to start: \(error.localizedDescription)")
         }
+
+        // Brief settle so the first buffers arrive before VAD samples silence.
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
         audioEngine = engine
         isRecording = true
+        JARVISLogger.info("Mic recording started (\(Int(format.sampleRate)) Hz, \(format.channelCount) ch)")
     }
 
     public func stopRecording() async throws -> Data {
         guard isRecording else { throw VoiceError.microphoneUnavailable }
+
+        // Allow a couple of buffers after the user releases the button.
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -170,11 +200,20 @@ public actor MicrophoneService: MicrophoneCapturing {
         guard let captured = store.finish() else {
             throw VoiceError.recordingFailed("Capture store was not configured.")
         }
-        guard !captured.chunks.isEmpty else {
-            throw VoiceError.recordingFailed("No audio buffers captured (mic silent or tap failed).")
+        guard !captured.chunks.isEmpty, captured.frames > 0 else {
+            throw VoiceError.recordingFailed(
+                "No audio buffers captured. Check mic permission, input device, and that the app is not muted."
+            )
         }
+
         do {
-            return try Self.renderWAV(chunks: captured.chunks, sourceFormat: captured.format, targetSampleRate: targetSampleRate)
+            let data = try Self.renderWAV(
+                chunks: captured.chunks,
+                sourceFormat: captured.format,
+                targetSampleRate: targetSampleRate
+            )
+            JARVISLogger.info("Mic captured \(captured.frames) frames → \(data.count) byte WAV")
+            return data
         } catch let error as VoiceError {
             throw error
         } catch {
@@ -195,17 +234,35 @@ public actor MicrophoneService: MicrophoneCapturing {
     }
 
     private static func renderWAV(chunks: [Data], sourceFormat: AVAudioFormat, targetSampleRate: Double) throws -> Data {
-        guard let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: targetSampleRate, channels: 1, interleaved: true) else {
+        guard let targetFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: targetSampleRate,
+            channels: 1,
+            interleaved: true
+        ) else {
             throw VoiceError.microphoneUnavailable
         }
-        let sourceBuffers = try makeSourceBuffers(chunks: chunks, format: sourceFormat)
-        guard !sourceBuffers.isEmpty else { throw VoiceError.recordingFailed("Decoded zero source buffers.") }
 
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis-mic-\(UUID().uuidString).wav")
+        let sourceBuffers = try makeSourceBuffers(chunks: chunks, format: sourceFormat)
+        guard !sourceBuffers.isEmpty else {
+            throw VoiceError.recordingFailed("Decoded zero source buffers.")
+        }
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jarvis-mic-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let file = try AVAudioFile(forWriting: url, settings: targetFormat.settings, commonFormat: .pcmFormatInt16, interleaved: true)
-        if sourceFormat.sampleRate == targetFormat.sampleRate && sourceFormat.channelCount == 1 && sourceFormat.commonFormat == .pcmFormatInt16 {
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: targetFormat.settings,
+            commonFormat: .pcmFormatInt16,
+            interleaved: true
+        )
+
+        if sourceFormat.sampleRate == targetFormat.sampleRate
+            && sourceFormat.channelCount == 1
+            && sourceFormat.commonFormat == .pcmFormatInt16
+        {
             for buffer in sourceBuffers { try file.write(from: buffer) }
         } else {
             guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
@@ -213,8 +270,11 @@ public actor MicrophoneService: MicrophoneCapturing {
             }
             try convert(buffers: sourceBuffers, using: converter, targetFormat: targetFormat, into: file)
         }
+
         let data = try Data(contentsOf: url)
-        guard data.count > 44 else { throw VoiceError.recordingFailed("WAV too small (\(data.count) bytes).") }
+        guard data.count > 44 else {
+            throw VoiceError.recordingFailed("WAV too small (\(data.count) bytes).")
+        }
         return data
     }
 
@@ -248,14 +308,22 @@ public actor MicrophoneService: MicrophoneCapturing {
                     }
                 }
             } else if let mData = buffer.audioBufferList.pointee.mBuffers.mData {
-                chunk.copyBytes(to: mData.assumingMemoryBound(to: UInt8.self), count: min(chunk.count, Int(buffer.audioBufferList.pointee.mBuffers.mDataByteSize)))
+                chunk.copyBytes(
+                    to: mData.assumingMemoryBound(to: UInt8.self),
+                    count: min(chunk.count, Int(buffer.audioBufferList.pointee.mBuffers.mDataByteSize))
+                )
             }
             buffers.append(buffer)
         }
         return buffers
     }
 
-    private static func convert(buffers: [AVAudioPCMBuffer], using converter: AVAudioConverter, targetFormat: AVAudioFormat, into file: AVAudioFile) throws {
+    private static func convert(
+        buffers: [AVAudioPCMBuffer],
+        using converter: AVAudioConverter,
+        targetFormat: AVAudioFormat,
+        into file: AVAudioFile
+    ) throws {
         var index = 0
         var inputExhausted = false
         while !inputExhausted {

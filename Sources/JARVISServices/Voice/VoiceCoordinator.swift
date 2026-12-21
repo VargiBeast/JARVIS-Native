@@ -2,7 +2,6 @@ import Foundation
 import JARVISCore
 
 /// Orchestrates mic → STT → (caller sends to Ollama) → TTS → playback.
-/// Supports hold-to-talk and silence-based auto-stop (VAD).
 @MainActor
 public final class VoiceCoordinator: ObservableObject {
     @Published public private(set) var status = VoiceStatus()
@@ -29,6 +28,10 @@ public final class VoiceCoordinator: ObservableObject {
         if config.fishVoiceID.isEmpty {
             config.fishVoiceID = JARVISVoiceIDs.fishPrimary
         }
+        // Keep free-tier default; map legacy free id.
+        if config.fishModel.isEmpty || config.fishModel == "s2.1-pro-free" {
+            config.fishModel = FishAudioService.recommendedFreeModel
+        }
         self.configuration = config
         self.microphone = microphone ?? MicrophoneService()
         self.recognizer = recognizer ?? HybridSpeechRecognitionService()
@@ -39,13 +42,11 @@ public final class VoiceCoordinator: ObservableObject {
     }
 
     public func refreshCredentialStatus() {
-        let source = configuration.fishAPIKeySource
-        status.fishKeySource = source.rawValue
+        status.fishKeySource = configuration.fishAPIKeySource.rawValue
     }
 
     public func refreshMicrophonePermission() async {
-        let granted = await microphone.requestPermission()
-        status.microphonePermissionGranted = granted
+        status.microphonePermissionGranted = await microphone.requestPermission()
     }
 
     public func beginListening() async {
@@ -111,8 +112,6 @@ public final class VoiceCoordinator: ObservableObject {
         if status.phase == .processing { status.phase = .idle }
     }
 
-    // MARK: - VAD
-
     private func startVADMonitor() {
         vadTask?.cancel()
         let threshold = configuration.speechRMSThreshold
@@ -144,12 +143,8 @@ public final class VoiceCoordinator: ObservableObject {
                     silenceAccumMs += tick
                 }
 
-                let shouldStopForSilence = speechSeen
-                    && speechAccumMs >= minSpeech
-                    && silenceAccumMs >= silenceLimit
-                let shouldStopForMax = elapsedMsTotal >= maxRecord
-
-                if shouldStopForSilence || shouldStopForMax {
+                if (speechSeen && speechAccumMs >= minSpeech && silenceAccumMs >= silenceLimit)
+                    || elapsedMsTotal >= maxRecord {
                     _ = await self.endListeningAndTranscribeFromVAD()
                     return
                 }
@@ -158,7 +153,6 @@ public final class VoiceCoordinator: ObservableObject {
     }
 
     private func isStillListening() -> Bool { status.phase == .listening }
-
     private func publishLevel(_ level: Float) { status.inputLevel = level }
 
     private func endListeningAndTranscribeFromVAD() async -> String? {
@@ -200,10 +194,6 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
-    // MARK: - TTS routing
-
-    /// Primary engine only, then *configured* fallbackTTS.
-    /// Does **not** silently cascade to system voice unless fallbackTTS == .system.
     private func runSpeak(_ text: String) async {
         status.phase = .speaking
         status.usingFallback = false
@@ -216,15 +206,12 @@ public final class VoiceCoordinator: ObservableObject {
         let primary = configuration.primaryTTS
         let fallback = configuration.fallbackTTS
 
-        // Preflight Fish key so the failure reason is explicit before any network call.
         if primary == .fishAudio {
             let source = configuration.fishAPIKeySource
             status.fishKeySource = source.rawValue
-            if source == .missing {
-                JARVISLogger.info("TTS: Fish primary selected but API key missing (env + Keychain)")
-            } else {
-                JARVISLogger.info("TTS: Fish API key available via \(source.rawValue)")
-            }
+            JARVISLogger.info(source == .missing
+                ? "TTS: Fish primary selected but API key missing"
+                : "TTS: Fish API key available via \(source.rawValue); model=\(configuration.fishModel)")
         }
 
         do {
@@ -242,7 +229,6 @@ public final class VoiceCoordinator: ObservableObject {
             let primaryError = error.localizedDescription
             JARVISLogger.error("TTS primary \(primary.displayName) failed: \(primaryError)")
 
-            // Only the *configured* fallback — never an implicit third-tier system voice.
             if fallback != primary {
                 do {
                     status.usingFallback = true
@@ -260,7 +246,6 @@ public final class VoiceCoordinator: ObservableObject {
                     status.lastError = "\(primaryError) | Fallback \(fallback.displayName) failed: \(error.localizedDescription)"
                     status.activeEngine = nil
                     status.metrics.engineUsed = nil
-                    JARVISLogger.error("TTS fallback failed: \(error.localizedDescription)")
                     return
                 }
             } else {
@@ -278,6 +263,7 @@ public final class VoiceCoordinator: ObservableObject {
         status.phase = .idle
     }
 
+    /// Fish path: merge sentences into larger chunks, prefetch next audio while current plays.
     private func speakWithEngine(
         _ engine: TTSEngineKind,
         text: String,
@@ -287,25 +273,44 @@ public final class VoiceCoordinator: ObservableObject {
         status.activeEngine = engine.displayName
         switch engine {
         case .fishAudio:
-            guard configuration.hasFishAPIKey else {
-                throw VoiceError.fishAudioUnauthorized
-            }
+            guard configuration.hasFishAPIKey else { throw VoiceError.fishAudioUnauthorized }
             var voiceID = configuration.fishVoiceID.trimmingCharacters(in: .whitespacesAndNewlines)
             if voiceID.isEmpty { voiceID = JARVISVoiceIDs.fishPrimary }
             var config = configuration
             config.fishVoiceID = voiceID
+            if config.fishModel.isEmpty || config.fishModel == "s2.1-pro-free" {
+                config.fishModel = FishAudioService.recommendedFreeModel
+            }
 
-            let sentences = FishAudioService.splitSentences(text)
-            let chunks = sentences.isEmpty ? [text] : sentences
-            for chunk in chunks {
+            let chunks = FishAudioService.splitSentences(text)
+            let parts = chunks.isEmpty ? [text] : chunks
+            guard !parts.isEmpty else { return }
+
+            // Prefetch pipeline: synthesize next while current plays.
+            var nextIndex = 0
+            var prefetch: Task<(Data, String), Error> = Task {
+                try await self.fish.synthesize(text: parts[0], configuration: config)
+            }
+
+            while nextIndex < parts.count {
                 try Task.checkCancellation()
-                let (data, mime) = try await fish.synthesize(text: chunk, configuration: config)
+                let (data, mime) = try await prefetch.value
                 if !firstAudioLogged {
                     status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
                     firstAudioLogged = true
                 }
+
+                nextIndex += 1
+                if nextIndex < parts.count {
+                    let idx = nextIndex
+                    prefetch = Task {
+                        try await self.fish.synthesize(text: parts[idx], configuration: config)
+                    }
+                }
+
                 try await playback.play(data: data, mimeType: mime)
             }
+
         case .kokoro:
             let (data, mime) = try await kokoro.synthesize(text: text, configuration: configuration)
             if !firstAudioLogged {
@@ -313,6 +318,7 @@ public final class VoiceCoordinator: ObservableObject {
                 firstAudioLogged = true
             }
             try await playback.play(data: data, mimeType: mime)
+
         case .system:
             if !firstAudioLogged {
                 status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)

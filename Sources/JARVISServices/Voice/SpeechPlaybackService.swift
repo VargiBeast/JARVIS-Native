@@ -8,8 +8,7 @@ public protocol SpeechPlaying: AnyObject, Sendable {
     var isPlaying: Bool { get async }
 }
 
-/// Ordered playback queue: items play back-to-back without tearing down the session between chunks.
-/// Cancellation aborts the current item and drops the rest of the queue.
+/// Ordered playback queue: consecutive chunks play with minimal gap.
 public actor SpeechPlaybackService: SpeechPlaying {
     private struct Item {
         let id: UInt64
@@ -22,12 +21,14 @@ public actor SpeechPlaybackService: SpeechPlaying {
     private var retainedPlayerDelegate: PlayerDelegate?
     private var queue: [Item] = []
     private var currentItem: Item?
-    private var generation: UInt64 = 0
+    private var activePlayCont: CheckedContinuation<Void, Error>?
     private var itemCounter: UInt64 = 0
     private var draining = false
+    private var cancelled = false
     private let synthesizer = AVSpeechSynthesizer()
     private let synthDelegate = SynthDelegate()
     private var playContinuation: CheckedContinuation<Void, Error>?
+    private var generation: UInt64 = 0
 
     public init() {}
 
@@ -37,13 +38,15 @@ public actor SpeechPlaybackService: SpeechPlaying {
         return synthesizer.isSpeaking
     }
 
-    /// Enqueue audio and wait until this specific item finishes (or is cancelled).
     public func play(data: Data, mimeType: String) async throws {
+        if cancelled {
+            // Allow new speak sessions after a prior stop.
+            cancelled = false
+        }
         itemCounter &+= 1
         let id = itemCounter
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let item = Item(id: id, data: data, mimeType: mimeType, continuation: cont)
-            queue.append(item)
+            queue.append(Item(id: id, data: data, mimeType: mimeType, continuation: cont))
             if !draining {
                 draining = true
                 Task { await self.drainQueue() }
@@ -53,6 +56,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
 
     public func playSystemSpeech(_ text: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate) async throws {
         await stop()
+        cancelled = false
         generation &+= 1
         let current = generation
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -72,6 +76,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
     }
 
     public func stop() async {
+        cancelled = true
         generation &+= 1
         let pending = queue
         queue.removeAll()
@@ -82,30 +87,40 @@ public actor SpeechPlaybackService: SpeechPlaying {
         for item in pending {
             item.continuation.resume(throwing: VoiceError.cancelled)
         }
+        if let cont = activePlayCont {
+            activePlayCont = nil
+            cont.resume(throwing: VoiceError.cancelled)
+        }
         if let cont = playContinuation {
             playContinuation = nil
             cont.resume(throwing: VoiceError.cancelled)
         }
-        stopInternal()
+        player?.stop()
+        player = nil
+        retainedPlayerDelegate = nil
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
         draining = false
     }
 
     private func drainQueue() async {
-        while !queue.isEmpty {
+        while !queue.isEmpty && !cancelled {
             let item = queue.removeFirst()
             currentItem = item
             do {
                 try await playItemNow(item)
-                item.continuation.resume()
+                if !cancelled {
+                    item.continuation.resume()
+                }
             } catch {
-                item.continuation.resume(throwing: error)
-                // On non-cancel failure, fail remaining items so callers don't hang.
-                if !(error is CancellationError) && !isCancelledError(error) {
+                if !cancelled {
+                    item.continuation.resume(throwing: error)
+                }
+                if !isCancel(error) {
                     let rest = queue
                     queue.removeAll()
-                    for r in rest {
-                        r.continuation.resume(throwing: error)
-                    }
+                    for r in rest { r.continuation.resume(throwing: error) }
                     currentItem = nil
                     draining = false
                     return
@@ -116,9 +131,9 @@ public actor SpeechPlaybackService: SpeechPlaying {
         draining = false
     }
 
-    private func isCancelledError(_ error: Error) -> Bool {
+    private func isCancel(_ error: Error) -> Bool {
         if let v = error as? VoiceError, v == .cancelled { return true }
-        return false
+        return error is CancellationError
     }
 
     private func playItemNow(_ item: Item) async throws {
@@ -129,32 +144,33 @@ public actor SpeechPlaybackService: SpeechPlaying {
 
         let audioPlayer = try AVAudioPlayer(contentsOf: url)
         audioPlayer.prepareToPlay()
-        // Slight volume ramp avoids clicks between chunks without adding silence.
         audioPlayer.volume = 1.0
         player = audioPlayer
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            self.activePlayCont = cont
+            let expectedID = item.id
             let delegate = PlayerDelegate { [weak self] in
                 Task {
                     try? FileManager.default.removeItem(at: url)
-                    await self?.notePlayerFinished(itemID: item.id, cont: cont)
+                    await self?.finishPlayer(expectedID: expectedID)
                 }
             }
             self.retainedPlayerDelegate = delegate
             audioPlayer.delegate = delegate
             if !audioPlayer.play() {
                 try? FileManager.default.removeItem(at: url)
+                self.activePlayCont = nil
                 cont.resume(throwing: VoiceError.playbackFailed("AVAudioPlayer failed to start"))
             }
         }
     }
 
-    private func notePlayerFinished(itemID: UInt64, cont: CheckedContinuation<Void, Error>) {
-        // Only complete if this is still the active item.
-        if currentItem?.id == itemID {
+    private func finishPlayer(expectedID: UInt64) {
+        guard currentItem?.id == expectedID else { return }
+        if let cont = activePlayCont {
+            activePlayCont = nil
             cont.resume()
-        } else {
-            // Stopped/cancelled path already resumed.
         }
         player = nil
         retainedPlayerDelegate = nil
@@ -165,15 +181,6 @@ public actor SpeechPlaybackService: SpeechPlaying {
         if let cont = playContinuation {
             playContinuation = nil
             cont.resume()
-        }
-    }
-
-    private func stopInternal() {
-        player?.stop()
-        player = nil
-        retainedPlayerDelegate = nil
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
         }
     }
 
