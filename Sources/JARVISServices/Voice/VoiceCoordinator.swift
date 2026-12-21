@@ -7,6 +7,8 @@ import JARVISCore
 public final class VoiceCoordinator: ObservableObject {
     @Published public private(set) var status = VoiceStatus()
     @Published public var configuration: VoiceConfiguration
+    @Published public private(set) var outputLevel: Float = 0
+    private var meterTask: Task<Void, Never>?
 
     private let broadcastTranscripts: Bool
     private let microphone: any MicrophoneCapturing
@@ -126,6 +128,9 @@ public final class VoiceCoordinator: ObservableObject {
     public func stopSpeaking() {
         speakTask?.cancel()
         speakTask = nil
+        meterTask?.cancel()
+        meterTask = nil
+        outputLevel = 0
         playbackStop = Task { [playback, previous = playbackStop] in
             await previous?.value
             await playback.stop()
@@ -243,6 +248,15 @@ public final class VoiceCoordinator: ObservableObject {
 
     private func runSpeak(_ text: String) async {
         status.phase = .speaking
+        meterTask?.cancel()
+        meterTask = Task { [weak self, playback] in
+            while !Task.isCancelled {
+                let level = await playback.currentLevel()
+                guard !Task.isCancelled, let self else { return }
+                self.outputLevel = level
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
         status.usingFallback = false
         status.lastError = nil
         status.activeEngine = nil
@@ -253,6 +267,14 @@ public final class VoiceCoordinator: ObservableObject {
         status.metrics.timeToFirstAudioMs = nil
         status.metrics.speechGenerationMs = nil
         status.metrics.playbackMs = nil
+        defer {
+            // A cancelled previous utterance must not reset a newer meter.
+            if !Task.isCancelled {
+                meterTask?.cancel()
+                meterTask = nil
+                outputLevel = 0
+            }
+        }
         let primary: TTSEngineKind = configuration.primaryTTS == .fishAudio && !allowCloudSpeech
             ? .system : configuration.primaryTTS
         let fallback: TTSEngineKind = configuration.fallbackTTS == .fishAudio && !allowCloudSpeech
@@ -271,8 +293,10 @@ public final class VoiceCoordinator: ObservableObject {
             try Task.checkCancellation()
             status.metrics.engineUsed = primary.displayName
             status.activeEngine = primary.displayName
-            status.metrics.usedFallback = false
-            status.usingFallback = false
+            let consentFallback = primary != configuration.primaryTTS
+            status.metrics.usedFallback = consentFallback
+            status.usingFallback = consentFallback
+            if consentFallback { status.lastError = "Fish Audio is disabled. Enable cloud speech in Settings." }
             JARVISLogger.info("TTS engine used: \(primary.displayName) (primary)")
         } catch is CancellationError {
             return

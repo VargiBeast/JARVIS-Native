@@ -188,7 +188,9 @@ public final class CameraStudio: ObservableObject {
         guard let still else { problem = "Start the camera and capture a subject first."; return }
         let action = intent ?? CameraIntent.classify(question, hasDrawing: drawing != nil)
         let history = turns.suffix(6).map { "Q: \($0.question)\nA: \($0.answer)" }.joined(separator: "\n")
-        let direction = turns.filter(\.generated).map(\.question).joined(separator: ", ")
+        let direction = turns.filter(\.generated).suffix(3).map { turn in
+            "Request: \(turn.question) — Result: \(turn.answer)"
+        }.joined(separator: "\n")
         problem = nil
         busy = true
         job = UUID()

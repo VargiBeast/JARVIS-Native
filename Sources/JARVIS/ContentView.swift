@@ -5,70 +5,93 @@ import JARVISServices
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
-
-    @AppStorage("rotatingEarth") private var rotatingEarth = false
+    @EnvironmentObject private var voice: VoiceCoordinator
+    @State private var lastSpoken: UUID?
 
     var body: some View {
         ZStack {
-            // 1. Deep space midnight navy background + atmospheric flares + subtle orbital arcs
-            CosmicBackdropView()
-            if appState.selectedDestination == .home && !rotatingEarth {
-                Projection(active: intelligence.isGenerating)
-            }
-
-            // 2. Main shell matching reference layout:
-            //    Top bar full width, Sidebar tall floating on left,
-            //    Destination view + bottom InputBar sharing right workspace.
-            VStack(spacing: 0) {
-                TopStatusBar()
-                    .frame(height: 72)
-
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(spacing: 8) {
-                        SidebarView()
-                        SignalBars(active: intelligence.isGenerating).frame(height: 24)
-                    }.frame(width: 204)
-
-                    VStack(spacing: 9) {
-                        destinationView
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        if appState.selectedDestination != .camera { InputBar() }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color(red: 0.012, green: 0.024, blue: 0.043).ignoresSafeArea()
+            RadialGradient(colors: [Color.cyan.opacity(0.16), Color.blue.opacity(0.10), .clear],
+                           center: .center, startRadius: 10, endRadius: 470).ignoresSafeArea()
+            VStack(spacing: 12) {
+                HStack {
+                    Button { appState.selectedDestination = .home } label: {
+                        Label("Home", systemImage: "circle.dotted").labelStyle(.iconOnly)
+                    }.help("Assistant home")
+                    Spacer()
+                    Text("J A R V I S")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .tracking(4).foregroundStyle(.cyan)
+                    Spacer()
+                    Menu {
+                        ForEach(NavigationDestination.allCases) { destination in
+                            Button(destination.title, systemImage: destination.systemImage) {
+                                appState.selectedDestination = destination
+                            }
+                        }
+                        Divider()
+                        Button("Recent email") { intelligence.sendMessage("Show my recent emails") }
+                        Button("Calendar") { intelligence.sendMessage("Show my calendar") }
+                        Button("Call my phone") { intelligence.sendMessage("Call my phone") }
+                    } label: { Image(systemName: "slider.horizontal.3").help("Workspace and settings") }
+                    .menuStyle(.borderlessButton).fixedSize()
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 14)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 28).padding(.top, 24)
+
+                if appState.selectedDestination == .home {
+                    Spacer(minLength: 4)
+                    ReactiveCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel,
+                                 active: voice.status.phase == .listening || voice.status.phase == .speaking || intelligence.isGenerating,
+                                 thinking: intelligence.isGenerating && voice.status.phase != .speaking)
+                        .frame(maxWidth: 410, maxHeight: 410)
+                        .aspectRatio(1, contentMode: .fit)
+                        .accessibilityHidden(true)
+                    VoiceStatusChip()
+                    if let error = voice.status.lastError {
+                        Text(error).font(.caption).foregroundStyle(.orange)
+                            .lineLimit(2).textSelection(.enabled)
+                    }
+                    if let messages = intelligence.activeConversation?.messages {
+                        VStack(spacing: 6) {
+                            if let user = messages.last(where: { $0.role == .user }) {
+                                Text(user.content).font(.caption).foregroundStyle(.cyan.opacity(0.85)).lineLimit(2)
+                            }
+                            if let reply = messages.last(where: { $0.role == .assistant }), !reply.content.isEmpty {
+                                ScrollView {
+                                    Text(reply.content).font(.system(size: 15)).foregroundStyle(.white)
+                                        .textSelection(.enabled).frame(maxWidth: .infinity)
+                                }.frame(maxHeight: 110)
+                            }
+                        }.frame(maxWidth: 650)
+                    }
+                    Spacer(minLength: 4)
+                } else { destinationView.frame(maxWidth: .infinity, maxHeight: .infinity) }
+
+                if appState.selectedDestination != .camera {
+                    InputBar().frame(maxWidth: 900).padding(.horizontal, 22).padding(.bottom, 16)
+                }
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .overlay(
-            // Subtle luminous blue window perimeter rim (matches reference screenshot)
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            JARVISTheme.Colors.cyan.opacity(0.32),
-                            JARVISTheme.Colors.blue.opacity(0.22),
-                            JARVISTheme.Colors.cyan.opacity(0.18),
-                            JARVISTheme.Colors.blue.opacity(0.30)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
-                .ignoresSafeArea(.container, edges: .top)
-                .allowsHitTesting(false)
-        )
-        .frame(minWidth: 1050, minHeight: 650)
+        .frame(minWidth: 760, minHeight: 560)
         .preferredColorScheme(.dark)
+        .onChange(of: intelligence.isGenerating) { _, generating in
+            guard !generating else { voice.stopSpeaking(); return }
+            voice.markProcessingComplete()
+            guard voice.configuration.autoSpeakEnabled,
+                  intelligence.autonomyProgress?.needsApproval != true,
+                  let message = intelligence.activeConversation?.messages.last,
+                  message.role == .assistant, message.status == .complete,
+                  message.id != lastSpoken, !message.content.isEmpty,
+                  voice.status.phase != .listening && voice.status.phase != .transcribing else { return }
+            lastSpoken = message.id
+            voice.speak(message.content)
+        }
     }
 
-    @ViewBuilder
-    private var destinationView: some View {
+    @ViewBuilder private var destinationView: some View {
         switch appState.selectedDestination {
-        case .home: HomeView()
+        case .home: EmptyView()
         case .conversations: ConversationsView()
         case .computer: ComputerView()
         case .camera: CameraView()
@@ -77,6 +100,72 @@ struct ContentView: View {
         case .skills: SkillsView()
         case .intelligence: IntelligenceView()
         case .settings: SettingsView()
+        }
+    }
+}
+
+private struct ReactiveCore: View {
+    let level: Float
+    let active: Bool
+    let thinking: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || scenePhase != .active)) { timeline in
+            let time: Double = reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
+            Canvas { context, size in
+                draw(context: context, size: size, time: time)
+            }
+            .overlay { glowingCenter }
+        }
+    }
+
+    private var glowingCenter: some View {
+        let diameter: CGFloat = 100 + CGFloat(level) * 45
+        return Circle()
+            .fill(RadialGradient(colors: [Color.white, Color.cyan, Color.blue.opacity(0.55), Color.clear],
+                                 center: .center, startRadius: 2, endRadius: 49))
+            .frame(width: diameter, height: diameter)
+            .shadow(color: Color.cyan.opacity(active ? 0.9 : 0.5), radius: active ? 24 : 14)
+    }
+
+    private func draw(context: GraphicsContext, size: CGSize, time: Double) {
+        let d: Double = Double(min(size.width, size.height))
+        let cx = Double(size.width) / 2
+        let cy = Double(size.height) / 2
+        let amp: Double = Double(min(Float(1), max(Float(0), level))) * 0.75
+        let pulse: Double = active ? 0.06 + amp : 0.02
+        let cyan = Color(red: 0.24, green: 0.88, blue: 1.0)
+        for ring in 0..<4 {
+            let factor: Double = 0.18 + Double(ring) * 0.053
+            let r: Double = d * factor * (1 + pulse * 0.08)
+            let rect = CGRect(x: cx-r, y: cy-r, width: 2*r, height: 2*r)
+            let opacity: Double = 0.18 + Double(ring % 2) * 0.25
+            context.stroke(Path(ellipseIn: rect), with: .color(cyan.opacity(opacity)), lineWidth: 0.8)
+        }
+        let speed: Double = thinking ? 0.14 : 0.035
+        for i in 0..<96 {
+            let angle: Double = Double(i) * Double.pi / 48 + time * speed
+            let wave: Double = abs(sin(Double(i) * 0.73 + time * 5))
+            let inner: Double = d * 0.30
+            let extensionFactor: Double = 0.017 + wave * (0.028 + pulse * 0.045)
+            let outer: Double = inner + d * extensionFactor
+            let cosAngle = cos(angle), sinAngle = sin(angle)
+            var path = Path()
+            path.move(to: CGPoint(x: cx + cosAngle * inner, y: cy + sinAngle * inner))
+            path.addLine(to: CGPoint(x: cx + cosAngle * outer, y: cy + sinAngle * outer))
+            let opacity: Double = i % 8 == 0 ? 0.95 : 0.36 + pulse * 0.45
+            let thickness: CGFloat = i % 8 == 0 ? 1.8 : 0.8
+            context.stroke(path, with: .color(cyan.opacity(opacity)), lineWidth: thickness)
+        }
+        for i in 0..<145 {
+            let a: Double = Double(i) * 2.399963 + time * 0.022
+            let r: Double = d * (0.365 + Double((i * 37) % 100) * 0.001)
+            let x = cx + cos(a) * r
+            let y = cy + sin(a) * r
+            let dot: Double = i % 13 == 0 ? 2.2 : 1.1
+            let opacity: Double = 0.14 + Double(i % 7) * 0.055
+            context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: dot, height: dot)), with: .color(cyan.opacity(opacity)))
         }
     }
 }

@@ -1,0 +1,253 @@
+import AppKit
+import SwiftUI
+import EventKit
+import JARVISCore
+import JARVISServices
+
+@MainActor
+final class WorkspaceModel: ObservableObject {
+    let kind: WorkspaceKind
+    @Published var rows: [WorkspaceRow] = []
+    @Published var selectedID: String?
+    @Published var unreadOnly = false
+    @Published var loading = false
+    @Published var error: String?
+    var visibleRows: [WorkspaceRow] { unreadOnly ? rows.filter(\.unread) : rows }
+    init(kind: WorkspaceKind) { self.kind = kind }
+}
+
+@MainActor
+final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
+    private var panels: [WorkspaceKind: NSPanel] = [:]
+    private var models: [WorkspaceKind: WorkspaceModel] = [:]
+    private var tasks: [WorkspaceKind: Task<Void, Never>] = [:]
+    private var active: WorkspaceKind?
+    private let eventStore = EKEventStore()
+    private var calling = false
+    private var lastCall: Date?
+
+    func handle(_ text: String, voice: VoiceCoordinator) -> Bool {
+        let current = focusedKind
+        guard let intent = WorkspaceIntent.parse(text, hasPanel: current != nil) else { return false }
+        voice.markProcessingComplete()
+        switch intent {
+        case .show(let kind):
+            show(kind)
+        case .unread:
+            guard current == .mail, let model = models[.mail] else { return false }
+            model.unreadOnly = true; model.selectedID = nil
+            UserDefaults.standard.set(true, forKey: "jarvis.workspace.unread")
+        case .allMail:
+            guard current == .mail, let model = models[.mail] else { return false }
+            model.unreadOnly = false; model.selectedID = nil
+            UserDefaults.standard.set(false, forKey: "jarvis.workspace.unread")
+        case .refresh:
+            if let current { refresh(current) }
+        case .close:
+            if let current { panels[current]?.close(); clear(current) }
+        case .enlarge:
+            if let current, let panel = panels[current], let screen = panel.screen ?? NSScreen.main {
+                let frame = screen.visibleFrame
+                let size = NSSize(width: min(frame.width, panel.frame.width + 180), height: min(frame.height, panel.frame.height + 120))
+                panel.setFrame(NSRect(x: frame.midX - size.width/2, y: frame.midY - size.height/2, width: size.width, height: size.height), display: true, animate: true)
+            }
+        case .select(let index):
+            guard current == .mail, let model = models[.mail], model.visibleRows.indices.contains(index) else { return false }
+            model.selectedID = model.visibleRows[index].id
+        case .callOwner:
+            requestCall()
+        }
+        return true
+    }
+
+    private var focusedKind: WorkspaceKind? {
+        if let key = NSApp.keyWindow, let match = panels.first(where: { $0.value === key && $0.value.isVisible }) { return match.key }
+        if let active, panels[active]?.isVisible == true { return active }
+        return WorkspaceKind.allCases.first { panels[$0]?.isVisible == true }
+    }
+
+    private func show(_ kind: WorkspaceKind) {
+        active = kind
+        if let panel = panels[kind] {
+            panel.makeKeyAndOrderFront(nil)
+            refresh(kind)
+            return
+        }
+        let model = WorkspaceModel(kind: kind)
+        if kind == .mail { model.unreadOnly = UserDefaults.standard.bool(forKey: "jarvis.workspace.unread") }
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 470),
+                            styleMask: [.titled, .closable, .resizable, .utilityWindow],
+                            backing: .buffered, defer: false)
+        panel.delegate = self
+        panel.title = kind.title
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 420, height: 300)
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.contentView = NSHostingView(rootView: WorkspacePanel(model: model,
+            refresh: { [weak self] in self?.refresh(kind) },
+            close: { [weak self] in self?.panels[kind]?.close(); self?.clear(kind) }))
+        panel.center()
+        panel.setFrameAutosaveName("jarvis.workspace.\(kind.rawValue)")
+        models[kind] = model
+        panels[kind] = panel
+        panel.makeKeyAndOrderFront(nil)
+        refresh(kind)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let kind = panels.first(where: { $0.value === window })?.key else { return }
+        clear(kind)
+    }
+
+    private func clear(_ kind: WorkspaceKind) {
+        tasks[kind]?.cancel()
+        models[kind]?.rows = []
+        models[kind]?.selectedID = nil
+        models[kind]?.loading = false
+        if active == kind { active = nil }
+    }
+
+    private func refresh(_ kind: WorkspaceKind) {
+        guard let model = models[kind] else { return }
+        tasks[kind]?.cancel()
+        model.loading = true; model.error = nil
+        tasks[kind] = Task { [weak self, weak model] in
+            guard let self, let model else { return }
+            do {
+                let result: [WorkspaceRow]
+                switch kind {
+                case .mail: result = try await MailWorkspaceReader.recent()
+                case .calendar: result = try await self.calendarRows()
+                }
+                try Task.checkCancellation()
+                guard self.panels[kind]?.isVisible == true else { return }
+                model.rows = result
+                if !result.contains(where: { $0.id == model.selectedID }) { model.selectedID = nil }
+                model.loading = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                model.error = error.localizedDescription
+                model.loading = false
+            }
+        }
+    }
+
+    private func calendarRows() async throws -> [WorkspaceRow] {
+        let allowed: Bool = try await withCheckedThrowingContinuation { continuation in
+            eventStore.requestFullAccessToEvents { granted, error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume(returning: granted) }
+            }
+        }
+        guard allowed else {
+            throw WorkspaceFailure("Allow Calendar access in System Settings → Privacy & Security.")
+        }
+        let now = Date(), end = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(604800)
+        let predicate = eventStore.predicateForEvents(withStart: now, end: end, calendars: nil)
+        return eventStore.events(matching: predicate).sorted { $0.startDate < $1.startDate }.prefix(40).map { event in
+            WorkspaceRow(id: (event.eventIdentifier ?? UUID().uuidString) + String(event.startDate.timeIntervalSince1970),
+                         title: event.title ?? "Untitled event",
+                         subtitle: event.startDate.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened),
+                         detail: [event.calendar.title, event.location, event.notes].compactMap { $0 }.joined(separator: "\n"))
+        }
+    }
+
+    private func requestCall() {
+        guard !calling, lastCall.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        let configuration = PhoneCallConfiguration.fromEnvironment()
+        guard let configuration else {
+            notice("Phone calling is not configured", "Set the Twilio credentials and your verified recipient number using the setup instructions.")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Call your phone?"
+        alert.informativeText = "JARVIS will place one outbound call to \(configuration.to). Your phone provider may charge for it. This test speaks a short greeting."
+        alert.addButton(withTitle: "Call")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        calling = true
+        lastCall = .now
+        Task {
+            defer { calling = false }
+            do {
+                try await PhoneCallService.call(configuration)
+                notice("Call requested", "The provider accepted the request. Your phone should ring if the number is reachable.")
+            } catch {
+                notice("Call not confirmed", error.localizedDescription + " Check the provider before trying again.")
+            }
+        }
+    }
+
+    private func notice(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
+    }
+}
+
+struct WorkspaceFailure: LocalizedError, Sendable {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+private struct WorkspacePanel: View {
+    @ObservedObject var model: WorkspaceModel
+    let refresh: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(model.kind.title, systemImage: model.kind == .mail ? "envelope" : "calendar")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh).disabled(model.loading)
+                Button("Close", systemImage: "xmark", action: close).labelStyle(.iconOnly)
+            }.foregroundStyle(.cyan)
+            if model.kind == .mail {
+                Toggle("Unread only", isOn: $model.unreadOnly).toggleStyle(.switch)
+                    .onChange(of: model.unreadOnly) { _, value in
+                        model.selectedID = nil
+                        UserDefaults.standard.set(value, forKey: "jarvis.workspace.unread")
+                    }
+            }
+            if model.loading { ProgressView("Loading…") }
+            if let error = model.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
+            if model.visibleRows.isEmpty && !model.loading && model.error == nil {
+                ContentUnavailableView("Nothing to show", systemImage: model.kind == .mail ? "tray" : "calendar")
+            } else {
+                HSplitView {
+                    List(selection: $model.selectedID) {
+                        ForEach(model.visibleRows) { row in
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    if row.unread { Circle().fill(.cyan).frame(width: 6, height: 6) }
+                                    Text(row.title).font(.headline).lineLimit(2)
+                                }
+                                Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }.padding(.vertical, 5).tag(row.id)
+                        }
+                    }.frame(minWidth: 180)
+                    ScrollView {
+                        if let row = model.visibleRows.first(where: { $0.id == model.selectedID }) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(row.title).font(.title3.weight(.semibold))
+                                Text(row.subtitle).foregroundStyle(.secondary)
+                                Divider()
+                                Text(row.detail).textSelection(.enabled)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        } else { Text("Select an item").foregroundStyle(.secondary).padding() }
+                    }.frame(minWidth: 150)
+                }
+            }
+        }
+        .padding(20)
+        .background(Color(red: 0.018, green: 0.045, blue: 0.078))
+        .preferredColorScheme(.dark)
+    }
+}

@@ -121,16 +121,6 @@ struct InputBar: View {
             .shadow(color: JARVISTheme.Colors.cyan.opacity(0.22), radius: 24, x: 0, y: 5)
         }
         .onAppear { isFocused = true }
-        .onChange(of: intelligence.isGenerating) { _, generating in
-            guard !generating else { voice.stopSpeaking(); return }
-            voice.markProcessingComplete()
-            guard voice.configuration.autoSpeakEnabled,
-                  let message = intelligence.activeConversation?.messages.last,
-                  message.role == .assistant, message.status == .complete,
-                  !message.content.isEmpty, intelligence.lastRoutedModel != nil,
-                  voice.status.phase != .listening && voice.status.phase != .transcribing else { return }
-            voice.speak(message.content)
-        }
     }
 
     private var controlRing: some View {
@@ -164,7 +154,6 @@ struct InputBar: View {
         draft = ""
         voice.stopSpeaking()
         intelligence.sendMessage(message)
-        appState.selectedDestination = .conversations
         isFocused = true
     }
 }

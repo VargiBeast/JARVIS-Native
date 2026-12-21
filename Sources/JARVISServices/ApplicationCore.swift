@@ -30,6 +30,8 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var computerControlEnabledPreference = UserDefaults.standard.bool(forKey: "jarvis.computerControlEnabled")
     @Published public private(set) var emergencyStopped = false
     @Published public private(set) var activity: [ActivityItem] = []
+    // Trusted app-owned commands are routed before desktop automation.
+    public var nativeCommandHandler: (@MainActor (String) -> Bool)?
     private let orchestrator: AutonomyOrchestrator
 
     private func record(_ title: String, detail: String? = nil) {
@@ -390,6 +392,9 @@ public final class ApplicationCore: ObservableObject {
         if ["stop", "cancel", "emergency stop"].contains(text.lowercased()), isGenerating || autonomyProgress?.needsApproval == true || text.lowercased() == "emergency stop" {
             stopGeneration()
             Task { await emergencyStopComputerControl() }
+            return
+        }
+        if computerPreview == nil, approvalID == nil, nativeCommandHandler?(text) == true {
             return
         }
         if let approvalID {

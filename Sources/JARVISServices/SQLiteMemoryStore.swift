@@ -658,23 +658,21 @@ public actor SQLiteMemoryStore: MemoryEngine {
         defer { sqlite3_finalize(statement) }
 
         var threads: [String: (UUID, Int)] = [:]
-        try transaction {
+        // Keep this legacy SQLite statement within the actor's synchronous scope.
+        try execute("SAVEPOINT jarvis_write")
+        do {
             while true {
                 try Task.checkCancellation()
                 let status = sqlite3_step(statement)
                 if status == SQLITE_DONE { break }
                 guard status == SQLITE_ROW else { throw MemoryEngineError.importFailed("Legacy read interrupted") }
-                let conversationLegacyID = conversationColumn.flatMap { column in
-                    textColumn(statement, columnIndex(column, messageColumns))
-                } ?? "legacy"
-                let roleText = roleColumn.flatMap { column in
-                    textColumn(statement, columnIndex(column, messageColumns))
-                }?.lowercased()
+                let conversationLegacyID = conversationColumn == nil ? "legacy" :
+                    (textColumn(statement, columnIndex(conversationColumn, messageColumns)) ?? "legacy")
+                let roleText = roleColumn == nil ? nil :
+                    textColumn(statement, columnIndex(roleColumn, messageColumns))?.lowercased()
                 let content = textColumn(statement, columnIndex(contentColumn, messageColumns)) ?? ""
-                let legacyID = idColumn.flatMap { column in
-                    textColumn(statement, columnIndex(column, messageColumns))
-                }
-                    ?? "legacy:\(conversationLegacyID):\(roleText ?? ""):\(content)"
+                let explicitID = idColumn == nil ? nil : textColumn(statement, columnIndex(idColumn, messageColumns))
+                let legacyID = explicitID ?? "legacy:\(conversationLegacyID):\(roleText ?? ""):\(content)"
                 guard try !legacyImportExists(sourcePath: url.path, legacyID: legacyID) else {
                     skipped += 1
                     continue
@@ -718,6 +716,11 @@ public actor SQLiteMemoryStore: MemoryEngine {
                 try recordLegacyImport(sourcePath: url.path, legacyID: legacyID, conversationID: conversationUUID)
                 importedMessages += 1
             }
+            try execute("RELEASE jarvis_write")
+        } catch {
+            try? execute("ROLLBACK TO jarvis_write")
+            try? execute("RELEASE jarvis_write")
+            throw error
         }
 
         return LegacyImportResult(

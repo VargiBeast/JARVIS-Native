@@ -106,8 +106,8 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
 
-                        Toggle("Allow Fish Audio this session", isOn: $voice.allowCloudSpeech)
-                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. When disabled, Fish selections use macOS speech.")
+                        Toggle("Allow Fish Audio (remember consent)", isOn: $voice.allowCloudSpeech)
+                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, Fish selections use macOS speech.")
                             .font(.caption).foregroundStyle(.secondary)
                         if let ms = voice.status.metrics.transcriptionMs {
                             Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
@@ -117,6 +117,12 @@ struct SettingsView: View {
                         }
                         if let ms = voice.status.metrics.playbackMs {
                             Text(String(format: "Playback service %.0f ms", ms)).monospacedDigit()
+                        }
+                        Button("Test selected voice", systemImage: "speaker.wave.2") {
+                            voice.speak("Good evening, boss. JARVIS is online.")
+                        }
+                        if voice.status.phase == .speaking {
+                            Button("Stop test") { voice.stopSpeaking() }
                         }
                         Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
                             ForEach(STTEngineKind.allCases) { engine in
@@ -136,6 +142,7 @@ struct SettingsView: View {
                             }
                         }
 
+                        configurationField("Fish model", text: $voice.configuration.fishModel)
                         configurationField("Fish Audio voice ID (reference_id)", text: $fishVoiceID)
                             .onChange(of: fishVoiceID) { _, value in
                                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

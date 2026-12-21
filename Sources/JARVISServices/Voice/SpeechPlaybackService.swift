@@ -38,6 +38,13 @@ public actor SpeechPlaybackService: SpeechPlaying {
         return synthesizer.isSpeaking
     }
 
+    public func currentLevel() -> Float {
+        guard let player, player.isPlaying else { return 0 }
+        player.updateMeters()
+        let db = player.averagePower(forChannel: 0)
+        return min(1, max(0, pow(10, db / 20)))
+    }
+
     public func play(data: Data, mimeType: String) async throws {
         try Task.checkCancellation()
         if cancelled {
@@ -145,6 +152,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
 
     private func playItemNow(_ item: Item) async throws {
         let audioPlayer = try AVAudioPlayer(data: item.data)
+        audioPlayer.isMeteringEnabled = true
         audioPlayer.prepareToPlay()
         audioPlayer.volume = 1.0
         player = audioPlayer
@@ -161,6 +169,8 @@ public actor SpeechPlaybackService: SpeechPlaying {
             audioPlayer.delegate = delegate
             if !audioPlayer.play() {
                 self.activePlayCont = nil
+                self.player = nil
+                self.retainedPlayerDelegate = nil
                 cont.resume(throwing: VoiceError.playbackFailed("AVAudioPlayer failed to start"))
             }
         }
