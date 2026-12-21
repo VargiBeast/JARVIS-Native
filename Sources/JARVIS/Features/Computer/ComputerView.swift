@@ -2,11 +2,45 @@ import SwiftUI
 import JARVISCore
 import JARVISServices
 
+@MainActor
+final class AutonomySession: ObservableObject {
+    @Published var progress: AutonomyTaskProgress?
+    @Published var isRunning = false
+    @Published var lastError: String?
+
+    private let orchestrator = AutonomyOrchestrator()
+
+    func run(goal: String, allowExecution: Bool) async {
+        isRunning = true
+        lastError = nil
+        let result = await orchestrator.start(goal: goal, allowExecution: allowExecution)
+        progress = result
+        if result.phase == .failed {
+            lastError = result.statusMessage
+        }
+        isRunning = false
+    }
+
+    func approve() async {
+        guard let id = progress?.id else { return }
+        isRunning = true
+        await orchestrator.approve(taskID: id)
+        progress = await orchestrator.progress(id: id)
+        isRunning = false
+    }
+
+    func emergencyStop() async {
+        await orchestrator.requestEmergencyStop()
+        if let id = progress?.id {
+            progress = await orchestrator.progress(id: id)
+        }
+    }
+}
+
 struct ComputerView: View {
-    @EnvironmentObject private var intelligence: ApplicationCore
+    @StateObject private var session = AutonomySession()
     @State private var goalDraft = ""
     @State private var allowExecution = false
-    @State private var isRunning = false
 
     var body: some View {
         ScrollView {
@@ -27,37 +61,45 @@ struct ComputerView: View {
                         Toggle("Allow real computer control (requires Accessibility)", isOn: $allowExecution)
                             .font(.system(size: 12))
 
-                        Text("Dry-run is the default: observe → imagine → plan without moving the mouse. Enable execution only when Accessibility is granted.")
+                        Text("Dry-run is the default: observe → imagine → plan without moving the mouse.")
                             .font(.system(size: 11))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
                         HStack(spacing: 10) {
                             Button {
-                                runGoal()
+                                let goal = goalDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !goal.isEmpty else { return }
+                                Task { await session.run(goal: goal, allowExecution: allowExecution) }
                             } label: {
-                                if isRunning { ProgressView().controlSize(.small) }
+                                if session.isRunning { ProgressView().controlSize(.small) }
                                 else { Label("Run pipeline", systemImage: "play.fill") }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(isRunning || goalDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(session.isRunning || goalDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                             Button("Emergency stop") {
-                                Task { await intelligence.emergencyStopAutonomy() }
+                                Task { await session.emergencyStop() }
                             }
                             .buttonStyle(.bordered)
                             .tint(JARVISTheme.Colors.statusError)
 
-                            if intelligence.autonomyProgress?.needsApproval == true {
+                            if session.progress?.needsApproval == true {
                                 Button("Approve") {
-                                    Task { await intelligence.approveAutonomy() }
+                                    Task { await session.approve() }
                                 }
                                 .buttonStyle(.borderedProminent)
                             }
                         }
+
+                        if let err = session.lastError {
+                            Text(err)
+                                .font(.system(size: 11))
+                                .foregroundStyle(JARVISTheme.Colors.statusError)
+                        }
                     }
                 }
 
-                if let progress = intelligence.autonomyProgress {
+                if let progress = session.progress {
                     statusPanel(progress)
                     actionsPanel(progress)
                 }
@@ -108,7 +150,6 @@ struct ComputerView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 }
-                metricsRow(progress.metrics)
             }
         }
     }
@@ -152,26 +193,6 @@ struct ComputerView: View {
             .foregroundStyle(JARVISTheme.Colors.textTertiary)
     }
 
-    private func metricsRow(_ m: AutonomyMetrics) -> some View {
-        HStack(spacing: 14) {
-            metric("Perception", m.perceptionMs)
-            metric("Planning", m.planningMs)
-            metric("First action", m.firstActionMs)
-            metric("Total", m.totalMs)
-        }
-    }
-
-    private func metric(_ title: String, _ ms: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(JARVISTheme.Colors.textTertiary)
-            Text(ms.map { String(format: "%.0f ms", $0) } ?? "—")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(JARVISTheme.Colors.textSecondary)
-        }
-    }
-
     private func statusColor(_ status: ComputerActionStatus) -> Color {
         switch status {
         case .succeeded: return JARVISTheme.Colors.statusOnline
@@ -179,16 +200,6 @@ struct ComputerView: View {
         case .running: return JARVISTheme.Colors.cyanBright
         case .needsApproval: return JARVISTheme.Colors.statusWarning
         default: return JARVISTheme.Colors.textTertiary
-        }
-    }
-
-    private func runGoal() {
-        let goal = goalDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !goal.isEmpty else { return }
-        isRunning = true
-        Task {
-            await intelligence.runAutonomy(goal: goal, allowExecution: allowExecution)
-            isRunning = false
         }
     }
 }
