@@ -14,11 +14,11 @@ public actor LiveViewService {
     public init(
         capturer: any ScreenCapturing,
         worldModel: InMemoryWorldModel = InMemoryWorldModel(),
-        observationIntervalSeconds: Double = 1.5
+        observationIntervalSeconds: Double = 1.0
     ) {
         self.capturer = capturer
         self.worldModel = worldModel
-        self.minimumInterval = max(0.5, observationIntervalSeconds)
+        self.minimumInterval = max(0.35, observationIntervalSeconds)
         self.status = LiveViewStatus(observationIntervalSeconds: self.minimumInterval)
     }
 
@@ -67,6 +67,7 @@ public actor LiveViewService {
         loopTask = nil
         status.state = .inactive
         status.isProcessingVision = false
+        status.lastFramePNG = nil
     }
 
     private func startLoop() {
@@ -90,6 +91,9 @@ public actor LiveViewService {
             let changed = (lastHash == nil) || (lastHash != hash)
             lastHash = hash
 
+            // Always keep the latest frame for the Live View preview.
+            status.lastFramePNG = data
+
             var observation = ScreenObservation(
                 target: target,
                 contentHash: hash,
@@ -100,10 +104,9 @@ public actor LiveViewService {
                 provenance: .observed
             )
 
-            // Only invoke vision path on meaningful change; record local metadata always.
             if changed {
                 status.isProcessingVision = true
-                observation.summary = "Frame \(width)x\(height) hash=\(hash.prefix(8))"
+                observation.summary = "\(width)x\(height)"
                 observation.detectedAppName = target.applicationName
                 observation.detectedWindowTitle = target.kind == .applicationWindow ? target.displayName : nil
                 observation.visionModel = visionModelName
@@ -114,7 +117,6 @@ public actor LiveViewService {
 
             status.lastObservation = observation
             status.lastError = nil
-            _ = data // retained for future vision payload plumbing
         } catch is CancellationError {
             status.lastError = ScreenCaptureError.cancelled.localizedDescription
         } catch {

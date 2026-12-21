@@ -81,6 +81,8 @@ public struct LiveViewStatus: Codable, Sendable, Equatable {
     public var state: LiveViewState
     public var target: LiveViewTarget?
     public var lastObservation: ScreenObservation?
+    /// Latest captured frame as PNG bytes for the Live View preview.
+    public var lastFramePNG: Data?
     public var activeVisionModel: String?
     public var isProcessingVision: Bool
     public var framesCaptured: Int
@@ -92,6 +94,7 @@ public struct LiveViewStatus: Codable, Sendable, Equatable {
         state: LiveViewState = .inactive,
         target: LiveViewTarget? = nil,
         lastObservation: ScreenObservation? = nil,
+        lastFramePNG: Data? = nil,
         activeVisionModel: String? = nil,
         isProcessingVision: Bool = false,
         framesCaptured: Int = 0,
@@ -102,6 +105,7 @@ public struct LiveViewStatus: Codable, Sendable, Equatable {
         self.state = state
         self.target = target
         self.lastObservation = lastObservation
+        self.lastFramePNG = lastFramePNG
         self.activeVisionModel = activeVisionModel
         self.isProcessingVision = isProcessingVision
         self.framesCaptured = framesCaptured
