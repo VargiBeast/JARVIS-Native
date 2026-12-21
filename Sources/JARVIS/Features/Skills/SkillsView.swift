@@ -12,7 +12,7 @@ struct SkillsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Skills").font(.largeTitle.bold())
                 Text("Choose a capability to inspect its settings or try it.").foregroundStyle(.secondary)
-                row(.conversations, "Local conversation", core.backendStatus.title + " · " + core.configuration.model)
+                row(.conversations, "Conversation", core.backendStatus.title + " · " + core.configuration.displayName)
                 row(.computer, "Application and button control",
                     core.emergencyStopped ? "Stopped" : core.computerControlEnabledPreference ? "Enabled · Button presses require approval" : "Preview only")
                 row(.home, "Live View", "Apple Vision · " + core.liveViewStatus.state.rawValue)

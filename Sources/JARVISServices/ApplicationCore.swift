@@ -17,6 +17,10 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var liveElapsedSeconds: Double = 0
     @Published public private(set) var liveTimeToFirstTokenSeconds: Double?
     @Published public private(set) var memoryError: String?
+    @Published public private(set) var localConfiguration: ModelConfiguration
+    @Published public private(set) var localModels: [String] = []
+    @Published public private(set) var localDiscoveryStatus: String?
+    @Published public private(set) var isDiscoveringLocalModels = false
     @Published public private(set) var configuration: ModelConfiguration
     @Published public var performanceProfile: PerformanceProfile = .turbo
     @Published public private(set) var liveViewStatus = LiveViewStatus()
@@ -99,6 +103,7 @@ public final class ApplicationCore: ObservableObject {
         activeConversationID = initialConversation.id
         self.provider = provider
         self.configuration = configuration
+        self.localConfiguration = configuration.isLocalEndpoint ? configuration : ModelConfiguration()
         self.memoryEngine = memoryEngine
         let sharedWorld = worldModel ?? InMemoryWorldModel()
         self.worldModel = sharedWorld
@@ -302,8 +307,27 @@ public final class ApplicationCore: ObservableObject {
         }
         providerAvailability = result
         backendStatus = result.backendStatus
+        if checkedConfiguration.isLocalEndpoint {
+            localModels = result.installedModels.filter {
+                ModelConfiguration(host: checkedConfiguration.host, model: $0).isLocalEndpoint
+            }.sorted()
+            localDiscoveryStatus = result.errorMessage
+        }
         record(checkedConfiguration.usesGemini ? "Gemini" : "Ollama", detail: result.backendStatus.title)
         modelAvailability = result.availability(of: configuration.model)
+    }
+
+    public func refreshLocalModels() async {
+        guard !isDiscoveringLocalModels else { return }
+        isDiscoveringLocalModels = true
+        defer { isDiscoveringLocalModels = false }
+        let local = localConfiguration
+        let result = await provider.checkAvailability(configuration: local)
+        guard local.host == localConfiguration.host else { return }
+        localModels = result.installedModels.filter {
+            ModelConfiguration(host: local.host, model: $0).isLocalEndpoint
+        }.sorted()
+        localDiscoveryStatus = result.errorMessage ?? (localModels.isEmpty ? "No local models found." : nil)
     }
 
     public func configure(host: String, model: String) async {
@@ -319,6 +343,13 @@ public final class ApplicationCore: ObservableObject {
             fastModel = ""
             cancelActiveGeneration(incrementGeneration: true)
             if assistantState == .thinking { transitionAssistantState(to: .idle) }
+            if updated.isLocalEndpoint {
+                if updated.host != localConfiguration.host {
+                    localModels = []
+                    localDiscoveryStatus = nil
+                }
+                localConfiguration = updated
+            }
             configuration = updated
             providerAvailability = ProviderAvailability(backendStatus: .notConfigured)
             backendStatus = .notConfigured

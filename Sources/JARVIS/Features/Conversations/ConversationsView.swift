@@ -128,7 +128,7 @@ struct ConversationsView: View {
                         Text(intelligence.activeConversation?.title ?? "Conversation")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                        Text("\(intelligence.configuration.model) · \(intelligence.performanceProfile.displayName)")
+                        Text("\(intelligence.configuration.displayName) · \(intelligence.performanceProfile.displayName)")
                             .font(.system(size: 11))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary)
                     }
@@ -208,7 +208,7 @@ struct ConversationsView: View {
                                 ContentUnavailableView(
                                     "Start a conversation",
                                     systemImage: "bubble.left.and.bubble.right",
-                                    description: Text("Enter a message below. J.A.R.V.I.S. will respond using the configured local Ollama model.")
+                                    description: Text("Enter a message below. J.A.R.V.I.S. will respond using the selected model.")
                                 )
                                 .frame(maxWidth: .infinity, minHeight: 300)
                             } else {

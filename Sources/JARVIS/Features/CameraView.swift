@@ -73,7 +73,7 @@ struct CameraView: View {
             if !notice.isEmpty { Text(notice).font(.caption) }
             composer
             HStack {
-                Text("\(core.configuration.model) · \(core.configuration.host)").lineLimit(1)
+                Text(core.configuration.displayName).lineLimit(1)
                 Spacer()
                 Toggle(core.configuration.usesGemini ? "Allow Gemini camera requests this session" : "Allow HTTPS vision for this session", isOn: $remote)
                     .disabled(studio.busy)
@@ -97,7 +97,11 @@ struct CameraView: View {
             }
             await refresh()
         }
-        .onChange(of: core.configuration) { remote = false }
+        .onChange(of: core.configuration) {
+            remote = false
+            studio.cancel()
+            endVoice()
+        }
         .onChange(of: core.activeConversationID) { stop() }
         .onChange(of: scenePhase) {
             if scenePhase != .active {

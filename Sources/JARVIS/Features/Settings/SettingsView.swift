@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage("rotatingEarth") private var rotatingEarth = false
     @State private var host = "http://localhost:11434"
     @State private var model = "qwen3.5:9b"
+    @State private var geminiKey = ""
+    @State private var geminiKeyStatus: String?
     @State private var isApplying = false
     @State private var isWarming = false
     @State private var fishVoiceID = JARVISVoiceIDs.fishPrimary
@@ -22,10 +24,21 @@ struct SettingsView: View {
                 sectionHeader("AI PROVIDER")
                 GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(intelligence.configuration.usesGemini ? "Active model · Gemini 3.1 Flash-Lite" : "Active provider · Ollama")
+                        Text(intelligence.configuration.displayName)
                             .font(.headline)
                         Text("Gemini sends chat messages and recent conversation history to Google. Camera images require separate consent.")
                             .font(.caption)
+                        HStack {
+                            SecureField("Gemini API key", text: $geminiKey)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Save key") { updateGeminiKey(remove: false) }
+                                .disabled(geminiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isApplying)
+                            Button("Remove saved key") { updateGeminiKey(remove: true) }
+                                .disabled(isApplying)
+                        }
+                        if let geminiKeyStatus {
+                            Text(geminiKeyStatus).font(.caption).foregroundStyle(.secondary)
+                        }
                         Button("Use Gemini 3.1 Flash-Lite") {
                             isApplying = true
                             Task {
@@ -201,10 +214,8 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .onAppear {
-            if !intelligence.configuration.usesGemini {
-                host = intelligence.configuration.host
-                model = intelligence.configuration.model
-            }
+            host = intelligence.localConfiguration.host
+            model = intelligence.localConfiguration.model
             let id = voice.configuration.fishVoiceID
             fishVoiceID = id.isEmpty ? JARVISVoiceIDs.fishPrimary : id
             if voice.configuration.fishVoiceID.isEmpty {
@@ -212,6 +223,22 @@ struct SettingsView: View {
             }
             voice.refreshCredentialStatus()
         }
+    }
+
+    private func updateGeminiKey(remove: Bool) {
+        do {
+            if remove {
+                try GeminiCredentialStore.remove()
+                geminiKeyStatus = "Saved key removed. A launch environment key can still be used."
+            } else {
+                try GeminiCredentialStore.save(geminiKey)
+                geminiKeyStatus = "Gemini key saved to macOS Keychain."
+            }
+            geminiKey = ""
+            if intelligence.configuration.usesGemini {
+                Task { await intelligence.refreshAvailability() }
+            }
+        } catch { geminiKeyStatus = error.localizedDescription }
     }
 
     private var fishKeyPillTitle: String {

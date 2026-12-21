@@ -10,9 +10,8 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
     }
 
     private func request(method: String, body: [String: Any]? = nil) throws -> URLRequest {
-        guard let key = ProcessInfo.processInfo.environment["GEMINI_API_KEY"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
-            throw Failure(message: "Set GEMINI_API_KEY before launching JARVIS.")
+        guard let key = GeminiCredentialStore.key() else {
+            throw Failure(message: "Add your Gemini API key in Settings → AI Provider.")
         }
         let model = ModelConfiguration.gemini.model
         var url = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model)")!
