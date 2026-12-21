@@ -33,17 +33,21 @@ final class AutonomyTests: XCTestCase {
     }
 
     func testAutonomyDryRunCompletesWithoutExecution() async {
+        let mockExec = MockComputerActionExecutor()
         let orch = AutonomyOrchestrator(
             perception: MockPerceptionService(),
-            executor: MockComputerActionExecutor()
+            executor: mockExec
         )
         let progress = await orch.start(goal: "Open settings", allowExecution: false)
         XCTAssertEqual(progress.phase, .completed)
         XCTAssertFalse(progress.actions.isEmpty)
-        XCTAssertTrue(progress.statusMessage.contains("Dry-run") || progress.statusMessage.contains("Plan ready"))
-        let executed = await (orch /* cannot access private */)
-        _ = executed
-        // Mock executor should not have been asked to run in dry-run path before continueExecution
+        XCTAssertTrue(
+            progress.statusMessage.contains("Plan ready") ||
+            progress.statusMessage.contains("Execution not enabled") ||
+            progress.statusMessage.contains("Dry-run")
+        )
+        let executed = await mockExec.executed
+        XCTAssertTrue(executed.isEmpty, "Dry-run must not invoke the executor")
     }
 
     func testAutonomyWithExecutionUsesMockExecutor() async {
