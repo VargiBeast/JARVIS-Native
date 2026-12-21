@@ -14,12 +14,14 @@ struct VoiceStatusChip: View {
             Text(phaseLabel)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(phaseColor)
-            if let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
+                .lineLimit(1)
+            if voice.status.phase != .error,
+               let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
                 Text("· \(engine)")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
                     .lineLimit(1)
-            } else if voice.status.usingFallback {
+            } else if voice.status.usingFallback && voice.status.phase != .error {
                 Text("· Fallback TTS")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
@@ -38,28 +40,44 @@ struct VoiceStatusChip: View {
                 .overlay(Capsule().strokeBorder(JARVISTheme.Colors.borderMedium, lineWidth: 0.8))
         )
         .opacity(voice.status.phase == .idle && voice.status.lastError == nil ? 0.55 : 1)
-        .help(voice.status.lastError ?? phaseLabel)
+        .help(helpText)
     }
 
+    private var helpText: String {
+        if let err = voice.status.lastError, !err.isEmpty { return err }
+        return phaseLabel
+    }
+
+    /// Prefer the real error message when phase is `.error` so "Voice error" is not a dead end.
     private var phaseLabel: String {
+        if voice.status.phase == .error {
+            if let err = voice.status.lastError, !err.isEmpty {
+                // Keep chip readable — full text is in tooltip / Settings.
+                if err.count > 48 {
+                    return String(err.prefix(45)) + "…"
+                }
+                return err
+            }
+            return "Voice error"
+        }
         switch voice.status.phase {
-        case .idle: "Voice ready"
-        case .requestingMicrophone: "Mic…"
-        case .listening: "Listening"
-        case .transcribing: "Transcribing"
-        case .processing: "Thinking"
-        case .speaking: "Speaking"
-        case .error: "Voice error"
+        case .idle: return "Voice ready"
+        case .requestingMicrophone: return "Mic…"
+        case .listening: return "Listening"
+        case .transcribing: return "Transcribing"
+        case .processing: return "Thinking"
+        case .speaking: return "Speaking"
+        case .error: return "Voice error"
         }
     }
 
     private var phaseColor: Color {
         switch voice.status.phase {
-        case .listening: JARVISTheme.Colors.statusOnline
-        case .transcribing, .processing: JARVISTheme.Colors.cyanBright
-        case .speaking: JARVISTheme.Colors.blue
-        case .error: JARVISTheme.Colors.statusError
-        default: JARVISTheme.Colors.textSecondary
+        case .listening: return JARVISTheme.Colors.statusOnline
+        case .transcribing, .processing: return JARVISTheme.Colors.cyanBright
+        case .speaking: return JARVISTheme.Colors.blue
+        case .error: return JARVISTheme.Colors.statusError
+        default: return JARVISTheme.Colors.textSecondary
         }
     }
 }
@@ -78,7 +96,9 @@ struct PushToTalkButton: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        if voice.status.phase != .listening && voice.status.phase != .requestingMicrophone {
+                        if voice.status.phase != .listening
+                            && voice.status.phase != .requestingMicrophone
+                            && voice.status.phase != .transcribing {
                             Task { await voice.beginListening() }
                         }
                     }
@@ -92,26 +112,26 @@ struct PushToTalkButton: View {
                     appState.selectedDestination = .conversations
                 }
             }
-            .help("Hold to talk · releases on silence")
+            .help(voice.status.lastError ?? "Hold to talk · releases on silence")
             .animation(.easeInOut(duration: 0.15), value: voice.status.phase)
     }
 
     private var iconName: String {
         switch voice.status.phase {
-        case .listening: "waveform"
-        case .transcribing, .processing: "ellipsis.circle.fill"
-        case .speaking: "speaker.wave.2.fill"
-        case .error: "mic.slash.fill"
-        default: "mic.fill"
+        case .listening: return "waveform"
+        case .transcribing, .processing: return "ellipsis.circle.fill"
+        case .speaking: return "speaker.wave.2.fill"
+        case .error: return "mic.slash.fill"
+        default: return "mic.fill"
         }
     }
 
     private var iconColor: Color {
         switch voice.status.phase {
-        case .listening: JARVISTheme.Colors.statusOnline
-        case .speaking: JARVISTheme.Colors.cyanBright
-        case .error: JARVISTheme.Colors.statusError
-        default: JARVISTheme.Colors.cyanBright
+        case .listening: return JARVISTheme.Colors.statusOnline
+        case .speaking: return JARVISTheme.Colors.cyanBright
+        case .error: return JARVISTheme.Colors.statusError
+        default: return JARVISTheme.Colors.cyanBright
         }
     }
 
@@ -120,7 +140,10 @@ struct PushToTalkButton: View {
             voice.stopSpeaking()
             return
         }
-        guard voice.status.phase == .listening || voice.status.phase == .requestingMicrophone else { return }
+        // Already finishing via VAD or a previous release — do not double-stop.
+        guard voice.status.phase == .listening || voice.status.phase == .requestingMicrophone else {
+            return
+        }
         guard let transcript = await voice.endListeningAndTranscribe() else { return }
         intelligence.sendMessage(transcript)
         appState.selectedDestination = .conversations
