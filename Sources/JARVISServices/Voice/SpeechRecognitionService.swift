@@ -8,7 +8,23 @@ public protocol SpeechRecognizing: Sendable {
 
 /// Holds the recognition task so ARC cannot cancel mid-flight.
 private final class SpeechTaskBox: @unchecked Sendable {
-    var task: SFSpeechRecognitionTask?
+    private let lock = NSLock()
+    private var _task: SFSpeechRecognitionTask?
+    private var _settled = false
+
+    var task: SFSpeechRecognitionTask? {
+        get { lock.lock(); defer { lock.unlock() }; return _task }
+        set { lock.lock(); _task = newValue; lock.unlock() }
+    }
+
+    /// Returns true only the first time settle succeeds.
+    func markSettled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if _settled { return false }
+        _settled = true
+        return true
+    }
 }
 
 public struct AppleSpeechRecognitionService: SpeechRecognizing {
@@ -41,14 +57,15 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
             throw VoiceError.transcriptionFailed("Could not create SFSpeechRecognizer for en-US.")
         }
         guard recognizer.isAvailable else {
-            throw VoiceError.transcriptionFailed("SFSpeechRecognizer unavailable (network/on-device). Try again or check Speech Recognition privacy.")
+            throw VoiceError.transcriptionFailed(
+                "SFSpeechRecognizer unavailable (network/on-device). Try again or check Speech Recognition privacy."
+            )
         }
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("jarvis-stt-\(UUID().uuidString).wav")
         try audioWAV.write(to: url)
 
-        // Prefer on-device when available, but fall back to network recognition if needed.
         do {
             let text = try await runRecognition(
                 recognizer: recognizer,
@@ -59,7 +76,6 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
             return text
         } catch {
             if recognizer.supportsOnDeviceRecognition {
-                // Retry without forcing on-device.
                 do {
                     let text = try await runRecognition(recognizer: recognizer, url: url, onDeviceOnly: false)
                     try? FileManager.default.removeItem(at: url)
@@ -79,64 +95,64 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
         url: URL,
         onDeviceOnly: Bool
     ) async throws -> String {
+        try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask {
+                try await Self.recognizeOnce(
+                    recognizer: recognizer,
+                    url: url,
+                    onDeviceOnly: onDeviceOnly
+                )
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: 25_000_000_000)
+                throw VoiceError.transcriptionFailed("Speech recognition timed out after 25s.")
+            }
+
+            // First finished child wins; cancel the other.
+            let value = try await group.next()!
+            group.cancelAll()
+            return value
+        }
+    }
+
+    private static func recognizeOnce(
+        recognizer: SFSpeechRecognizer,
+        url: URL,
+        onDeviceOnly: Bool
+    ) async throws -> String {
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
         request.requiresOnDeviceRecognition = onDeviceOnly
 
         let box = SpeechTaskBox()
 
-        return try await withCheckedThrowingContinuation { continuation in
-            let lock = NSLock()
-            var settled = false
-
-            func settle(_ body: () -> Void) {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !settled else { return }
-                settled = true
-                body()
-            }
-
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             box.task = recognizer.recognitionTask(with: request) { result, error in
                 if let error {
-                    settle {
-                        box.task = nil
-                        let ns = error as NSError
-                        // Cancelled / no-speech often surfaces as domain errors — map clearly.
-                        if ns.domain == "kAFAssistantErrorDomain" || ns.localizedDescription.lowercased().contains("no speech") {
-                            continuation.resume(throwing: VoiceError.emptyTranscript)
-                        } else {
-                            continuation.resume(
-                                throwing: VoiceError.transcriptionFailed(error.localizedDescription)
-                            )
-                        }
+                    guard box.markSettled() else { return }
+                    box.task = nil
+                    let ns = error as NSError
+                    if ns.domain == "kAFAssistantErrorDomain"
+                        || ns.localizedDescription.lowercased().contains("no speech") {
+                        continuation.resume(throwing: VoiceError.emptyTranscript)
+                    } else {
+                        continuation.resume(
+                            throwing: VoiceError.transcriptionFailed(error.localizedDescription)
+                        )
                     }
                     return
                 }
-                guard let result else { return }
-                if result.isFinal {
-                    settle {
-                        box.task = nil
-                        let text = result.bestTranscription.formattedString
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if text.isEmpty {
-                            continuation.resume(throwing: VoiceError.emptyTranscript)
-                        } else {
-                            continuation.resume(returning: text)
-                        }
-                    }
-                }
-            }
 
-            // Safety timeout so UI never sticks on "Transcribing".
-            Task {
-                try? await Task.sleep(nanoseconds: 25_000_000_000)
-                settle {
-                    box.task?.cancel()
-                    box.task = nil
-                    continuation.resume(
-                        throwing: VoiceError.transcriptionFailed("Speech recognition timed out after 25s.")
-                    )
+                guard let result, result.isFinal else { return }
+                guard box.markSettled() else { return }
+                box.task = nil
+
+                let text = result.bestTranscription.formattedString
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.isEmpty {
+                    continuation.resume(throwing: VoiceError.emptyTranscript)
+                } else {
+                    continuation.resume(returning: text)
                 }
             }
         }
@@ -159,7 +175,11 @@ public struct MLXWhisperSpeechRecognitionService: SpeechRecognizing {
         let cmd = configuration.mlxWhisperCommand
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [cmd, url.path, "--model", "mlx-community/whisper-large-v3-turbo", "--output-format", "txt"]
+        process.arguments = [
+            cmd, url.path,
+            "--model", "mlx-community/whisper-large-v3-turbo",
+            "--output-format", "txt"
+        ]
         let stdout = Pipe()
         let stderr = Pipe()
         process.standardOutput = stdout
@@ -250,12 +270,10 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
             do {
                 return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
             } catch let primary as VoiceError {
-                // Empty transcript should not waste time on MLX.
                 if case .emptyTranscript = primary { throw primary }
                 do {
                     return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
                 } catch {
-                    // Prefer the clearer Apple / permission error over a missing-module MLX error.
                     throw primary
                 }
             } catch {
