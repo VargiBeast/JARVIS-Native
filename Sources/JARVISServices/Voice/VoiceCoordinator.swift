@@ -8,6 +8,7 @@ public final class VoiceCoordinator: ObservableObject {
     @Published public private(set) var status = VoiceStatus()
     @Published public var configuration: VoiceConfiguration
 
+    private let broadcastTranscripts: Bool
     private let microphone: any MicrophoneCapturing
     private let recognizer: any SpeechRecognizing
     private let fish: FishAudioService
@@ -28,7 +29,8 @@ public final class VoiceCoordinator: ObservableObject {
         recognizer: (any SpeechRecognizing)? = nil,
         fish: FishAudioService = FishAudioService(),
         kokoro: KokoroService = KokoroService(),
-        playback: SpeechPlaybackService = SpeechPlaybackService()
+        playback: SpeechPlaybackService = SpeechPlaybackService(),
+        broadcastTranscripts: Bool = true
     ) {
         var config = configuration
         if config.fishVoiceID.isEmpty {
@@ -38,6 +40,7 @@ public final class VoiceCoordinator: ObservableObject {
             config.fishModel = FishAudioService.recommendedFreeModel
         }
         self.configuration = config
+        self.broadcastTranscripts = broadcastTranscripts
         self.microphone = microphone ?? MicrophoneService()
         self.recognizer = recognizer ?? HybridSpeechRecognitionService()
         self.fish = fish
@@ -98,6 +101,10 @@ public final class VoiceCoordinator: ObservableObject {
         captureID = UUID()
         vadTask?.cancel()
         vadTask = nil
+        if !broadcastTranscripts {
+            status.lastTranscript = nil
+            markProcessingComplete()
+        }
         await microphone.cancel()
         if status.phase == .listening || status.phase == .requestingMicrophone || status.phase == .transcribing {
             status.phase = .idle
@@ -180,7 +187,7 @@ public final class VoiceCoordinator: ObservableObject {
         vadTask = nil
         guard status.phase == .listening else { return nil }
         let text = await finishCaptureAndTranscribe()
-        if let text {
+        if broadcastTranscripts, let text {
             NotificationCenter.default.post(
                 name: .jarvisVoiceTranscriptReady,
                 object: nil,

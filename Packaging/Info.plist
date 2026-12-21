@@ -10,6 +10,7 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSCameraUsageDescription</key><string>Show a live preview and capture stills for questions or drawings when you start Camera Mode.</string>
     <key>NSMicrophoneUsageDescription</key><string>Record speech when you press the microphone to send a voice request.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe voice requests using on-device Apple Speech when selected or used as a fallback.</string>
 </dict>

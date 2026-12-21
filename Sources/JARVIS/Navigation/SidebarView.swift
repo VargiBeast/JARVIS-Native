@@ -114,7 +114,7 @@ private struct SidebarItem: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 6)
             .background(background)
         }
         .buttonStyle(.plain)
@@ -126,6 +126,7 @@ private struct SidebarItem: View {
         case .home: return isSelected ? "house.fill" : "house"
         case .conversations: return isSelected ? "ellipsis.bubble.fill" : "ellipsis.bubble"
         case .computer: return "desktopcomputer"
+        case .camera: return isSelected ? "camera.fill" : "camera"
         case .memory: return isSelected ? "cylinder.split.1x2.fill" : "cylinder.split.1x2"
         case .activity: return "waveform.path.ecg"
         case .skills: return isSelected ? "star.fill" : "star"

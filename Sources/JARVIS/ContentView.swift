@@ -33,7 +33,7 @@ struct ContentView: View {
                         destinationView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        InputBar()
+                        if appState.selectedDestination != .camera { InputBar() }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -71,6 +71,7 @@ struct ContentView: View {
         case .home: HomeView()
         case .conversations: ConversationsView()
         case .computer: ComputerView()
+        case .camera: CameraView()
         case .memory: MemoryView()
         case .activity: ActivityView()
         case .skills: SkillsView()
