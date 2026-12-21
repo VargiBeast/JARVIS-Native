@@ -4,37 +4,25 @@ import JARVISServices
 
 struct SettingsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
+    @EnvironmentObject private var voice: VoiceCoordinator
     @State private var host = "http://localhost:11434"
     @State private var model = "qwen3.5:9b"
     @State private var isApplying = false
     @State private var isWarming = false
+    @State private var fishVoiceID = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("OLLAMA CONNECTION")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(1)
-                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
-
-                GlassPanel(
-                    cornerRadius: 16,
-                    padding: 18,
-                    tint: JARVISTheme.Colors.blue.opacity(0.5),
-                    glowIntensity: 0.85
-                ) {
+                sectionHeader("OLLAMA CONNECTION")
+                GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {
                         configurationField("Host URL", text: $host)
                         configurationField("Model name", text: $model)
-
-                        Text("M2 Max 32GB sweet spot: qwen3.5:9b (fast dense). For coding MoE try qwen3-coder. Prefer MLX/NVFP4 tags when Ollama lists them. Keep model warm.")
+                        Text("M2 Max 32GB sweet spot: qwen3.5:9b (fast dense). Prefer MLX/NVFP4 tags when Ollama lists them.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
-
                         HStack {
-                            Text("Session-only until you re-apply.")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(JARVISTheme.Colors.textTertiary)
                             Spacer()
                             Button {
                                 isApplying = true
@@ -44,11 +32,8 @@ struct SettingsView: View {
                                     isApplying = false
                                 }
                             } label: {
-                                if isApplying {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Text("Apply, check & warm")
-                                }
+                                if isApplying { ProgressView().controlSize(.small) }
+                                else { Text("Apply, check & warm") }
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(isApplying || host.isEmpty || model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -56,17 +41,8 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("PERFORMANCE")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(1)
-                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
-
-                GlassPanel(
-                    cornerRadius: 16,
-                    padding: 18,
-                    tint: JARVISTheme.Colors.cyan.opacity(0.4),
-                    glowIntensity: 0.8
-                ) {
+                sectionHeader("PERFORMANCE")
+                GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.4), glowIntensity: 0.8) {
                     VStack(alignment: .leading, spacing: 12) {
                         Picker("Profile", selection: $intelligence.performanceProfile) {
                             ForEach(PerformanceProfile.allCases) { profile in
@@ -74,31 +50,68 @@ struct SettingsView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-
                         Text(intelligence.performanceProfile.description)
                             .font(.system(size: 11))
                             .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                        Button {
+                            isWarming = true
+                            Task {
+                                await intelligence.warmModel()
+                                isWarming = false
+                            }
+                        } label: {
+                            if isWarming { ProgressView().controlSize(.small) }
+                            else { Label("Warm model (keep in memory)", systemImage: "bolt.fill") }
+                        }
+                        .disabled(isWarming)
+                    }
+                }
 
-                        Text("Turbo keeps num_ctx≈1k and num_batch≈1024 for sub-second first token after warm.")
+                sectionHeader("VOICE")
+                GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.35), glowIntensity: 0.85) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
+
+                        Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
+                            ForEach(STTEngineKind.allCases) { engine in
+                                Text(engine.displayName).tag(engine)
+                            }
+                        }
+
+                        Picker("Primary TTS", selection: $voice.configuration.primaryTTS) {
+                            ForEach(TTSEngineKind.allCases) { engine in
+                                Text(engine.displayName).tag(engine)
+                            }
+                        }
+
+                        Picker("Fallback TTS", selection: $voice.configuration.fallbackTTS) {
+                            ForEach(TTSEngineKind.allCases) { engine in
+                                Text(engine.displayName).tag(engine)
+                            }
+                        }
+
+                        configurationField("Fish Audio voice ID (reference_id)", text: $fishVoiceID)
+                            .onChange(of: fishVoiceID) { _, value in
+                                voice.configuration.fishVoiceID = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+
+                        Text("API key: set FISH_API_KEY in your environment (never commit it). Voice IDs: open fish.audio, pick a male British voice, copy the model id from the URL.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
 
-                        HStack {
-                            Button {
-                                isWarming = true
-                                Task {
-                                    await intelligence.warmModel()
-                                    isWarming = false
-                                }
-                            } label: {
-                                if isWarming {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Label("Warm model (keep in memory)", systemImage: "bolt.fill")
-                                }
+                        HStack(spacing: 12) {
+                            statusPill(title: "Fish key", ok: voice.configuration.hasFishAPIKey)
+                            statusPill(title: "Mic", ok: voice.status.microphonePermissionGranted == true)
+                            if voice.status.usingFallback {
+                                statusPill(title: "Fallback TTS", ok: true)
                             }
-                            .disabled(isWarming)
-                            Spacer()
+                        }
+
+                        if let err = voice.status.lastError {
+                            Text(err)
+                                .font(.system(size: 11))
+                                .foregroundStyle(JARVISTheme.Colors.statusError)
+                                .textSelection(.enabled)
                         }
                     }
                 }
@@ -117,7 +130,15 @@ struct SettingsView: View {
         .onAppear {
             host = intelligence.configuration.host
             model = intelligence.configuration.model
+            fishVoiceID = voice.configuration.fishVoiceID
         }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(1)
+            .foregroundStyle(JARVISTheme.Colors.textSecondary)
     }
 
     private func configurationField(_ title: String, text: Binding<String>) -> some View {
@@ -129,5 +150,17 @@ struct SettingsView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12))
         }
+    }
+
+    private func statusPill(title: String, ok: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(ok ? JARVISTheme.Colors.statusOnline : JARVISTheme.Colors.statusError).frame(width: 6, height: 6)
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(JARVISTheme.Colors.textSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
     }
 }
