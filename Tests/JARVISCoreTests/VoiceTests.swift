@@ -41,7 +41,7 @@ final class VoiceTests: XCTestCase {
 
     func testVoiceConfigurationDefaults() {
         let config = VoiceConfiguration()
-        XCTAssertEqual(config.fishModel, "s3-pro")
+        XCTAssertEqual(config.fishModel, "s3-pro-free")
         XCTAssertTrue(config.autoSpeakEnabled)
         XCTAssertEqual(config.primaryTTS, .fishAudio)
         XCTAssertEqual(config.fallbackTTS, .kokoro)

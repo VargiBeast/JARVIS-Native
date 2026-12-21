@@ -188,7 +188,7 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         fallbackTTS: TTSEngineKind = .kokoro,
         primarySTT: STTEngineKind = .appleSpeech,
         fishVoiceID: String = JARVISVoiceIDs.fishPrimary,
-        fishModel: String = "s3-pro",
+        fishModel: String = "s3-pro-free",
         fishBaseURL: String = "https://api.fish.audio",
         speechRate: Double = 1.0,
         kokoroVoice: String = "bm_george",
