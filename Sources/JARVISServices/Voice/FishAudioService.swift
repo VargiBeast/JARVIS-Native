@@ -6,7 +6,7 @@ public protocol TextToSpeechSynthesizing: Sendable {
 }
 
 /// Fish Audio S3 Pro via POST /v1/tts (HTTP).
-/// API (Dec 2026): Authorization Bearer, header model: s3-pro, JSON body with reference_id.
+/// Voice: reference_id (default JARVIS voice 05b36da8574341d0803391491850db20).
 public actor FishAudioService: TextToSpeechSynthesizing {
     private let session: URLSession
 
@@ -24,6 +24,11 @@ public actor FishAudioService: TextToSpeechSynthesizing {
             throw VoiceError.fishAudioFailed("Invalid Fish Audio base URL")
         }
 
+        var voiceID = configuration.fishVoiceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if voiceID.isEmpty {
+            voiceID = JARVISVoiceIDs.fishPrimary
+        }
+
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -36,11 +41,9 @@ public actor FishAudioService: TextToSpeechSynthesizing {
             "format": "mp3",
             "latency": configuration.latencyMode,
             "normalize": true,
-            "chunk_length": 200
+            "chunk_length": 200,
+            "reference_id": voiceID
         ]
-        if !configuration.fishVoiceID.isEmpty {
-            body["reference_id"] = configuration.fishVoiceID
-        }
         if abs(configuration.speechRate - 1.0) > 0.01 {
             body["prosody"] = ["speed": configuration.speechRate]
         }
@@ -60,35 +63,25 @@ public actor FishAudioService: TextToSpeechSynthesizing {
             throw VoiceError.fishAudioRateLimited
         default:
             let message = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw VoiceError.fishAudioFailed(message)
+            throw VoiceError.fishAudioFailed("HTTP \(http.statusCode): \(message)")
         }
     }
 
-    /// Split on `.`, `!`, `?` while keeping the terminator with its sentence.
-    /// Does not merge distinct sentences (short or long).
     public static func splitSentences(_ text: String) -> [String] {
         let trimmedAll = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedAll.isEmpty else { return [] }
-
         var parts: [String] = []
         var current = ""
-
         for character in text {
             current.append(character)
             if character == "." || character == "!" || character == "?" {
                 let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    parts.append(trimmed)
-                }
+                if !trimmed.isEmpty { parts.append(trimmed) }
                 current = ""
             }
         }
-
         let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tail.isEmpty {
-            parts.append(tail)
-        }
-
+        if !tail.isEmpty { parts.append(tail) }
         return parts
     }
 }
