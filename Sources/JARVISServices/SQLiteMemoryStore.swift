@@ -53,7 +53,9 @@ public actor SQLiteMemoryStore: MemoryEngine {
             SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
             nil
         ) == SQLITE_OK else {
-            throw databaseError("Unable to open the database.")
+            let failure = databaseError("Unable to open the database.")
+            closeDatabase()
+            throw failure
         }
     }
 
@@ -88,11 +90,12 @@ public actor SQLiteMemoryStore: MemoryEngine {
             .appendingPathComponent("jarvis.sqlite.corrupt-\(stamp)-\(UUID().uuidString)")
         // Never delete an earlier recovery copy.
         try fm.moveItem(at: databaseURL, to: quarantineURL)
-        // Remove WAL/SHM sidecars so a clean file is created on reopen.
+        // Preserve any remaining sidecars alongside the quarantined database.
         let wal = URL(fileURLWithPath: databaseURL.path + "-wal")
         let shm = URL(fileURLWithPath: databaseURL.path + "-shm")
-        try? fm.removeItem(at: wal)
-        try? fm.removeItem(at: shm)
+        for file in [wal, shm] where fm.fileExists(atPath: file.path) {
+            try fm.moveItem(at: file, to: URL(fileURLWithPath: quarantineURL.path + String(file.path.suffix(4))))
+        }
     }
 
     private func textQuery(_ sql: String) throws -> String {

@@ -144,7 +144,10 @@ public actor AutonomyOrchestrator {
             guard launch || observing || pressing else {
                 return finish(&task, .failed, "No safe, verifiable action for this goal. Try one app or named button.")
             }
-            if !launch || perception.isAccessibilityTrusted() {
+            if launch, perception is AccessibilityPerceptionService {
+                // Opening an app requires no inspection of the currently focused window.
+                task.perception = PerceptionSnapshot(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+            } else {
                 task.perception = try await perception.captureSnapshot(maxElements: 80)
                 try check(task.id)
                 if let snapshot = task.perception { await integratePerception(snapshot) }
@@ -240,7 +243,10 @@ public actor AutonomyOrchestrator {
                     throw ComputerControlError.needsApproval(action.description)
                 }
                 let fresh = try await perception.captureSnapshot(maxElements: 80)
-                guard let label = action.elementLabel, DesktopPrediction.button(label: label, in: fresh) == prediction else {
+                let decision = await imagination.evaluateDesktop(prediction, from: fresh)
+                try check(task.id)
+                guard decision == .act, let label = action.elementLabel,
+                      DesktopPrediction.button(label: label, in: fresh) == prediction else {
                     throw ComputerControlError.verificationFailed("Target changed. Replan and approve the new target.")
                 }
             }
@@ -264,8 +270,7 @@ public actor AutonomyOrchestrator {
                 try await Task.sleep(for: .milliseconds(delay))
                 try check(task.id)
                 let observed: PerceptionSnapshot
-                if action.kind == .activateApp, !perception.isAccessibilityTrusted(),
-                   perception is AccessibilityPerceptionService {
+                if action.kind == .activateApp, perception is AccessibilityPerceptionService {
                     observed = PerceptionSnapshot(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
                 } else {
                     guard let snap = try? await perception.captureSnapshot(maxElements: 80) else { continue }

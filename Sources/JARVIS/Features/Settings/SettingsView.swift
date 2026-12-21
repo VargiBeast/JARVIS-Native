@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var fishVoiceID = JARVISVoiceIDs.fishPrimary
     @State private var fishAPIKeyDraft = ""
     @State private var keySaveMessage: String?
+    @State private var confirmRemoval = false
 
     var body: some View {
         ScrollView {
@@ -124,6 +125,17 @@ struct SettingsView: View {
                                 .buttonStyle(.borderedProminent)
                                 .disabled(fishAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
+                                Button("Remove saved key", role: .destructive) { confirmRemoval = true }
+                                    .confirmationDialog("Remove this app’s saved Fish key?", isPresented: $confirmRemoval) {
+                                        Button("Remove from Keychain", role: .destructive) {
+                                            voice.allowCloudSpeech = false
+                                            FishAudioCredentialStore.deleteAPIKey()
+                                            voice.refreshCredentialStatus()
+                                            keySaveMessage = voice.configuration.hasFishAPIKey
+                                                ? "A key is still available. Check Keychain and environment overrides."
+                                                : "No Fish key is available."
+                                        }
+                                    }
                                 Button("Clear draft") {
                                     fishAPIKeyDraft = ""
                                 }

@@ -508,11 +508,14 @@ struct EarthSceneView: NSViewRepresentable {
     }
 
     private func loadEarthTexture() -> NSImage? {
-        if let url = Bundle.module.url(forResource: "earth-day", withExtension: "jpg"),
+        let packaged = Bundle.main.url(forResource: "JARVIS_JARVIS", withExtension: "bundle")
+            .flatMap { Bundle(url: $0) }
+        let resources = packaged ?? Bundle.module
+        if let url = resources.url(forResource: "earth-day", withExtension: "jpg"),
            let img = NSImage(contentsOf: url) {
             return img
         }
-        if let url = Bundle.module.url(forResource: "earth-day", withExtension: "jpg", subdirectory: "Earth"),
+        if let url = resources.url(forResource: "earth-day", withExtension: "jpg", subdirectory: "Earth"),
            let img = NSImage(contentsOf: url) {
             return img
         }

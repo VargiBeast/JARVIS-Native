@@ -12,7 +12,6 @@ public actor LiveViewService {
     private var capturing: Int?
     private var lastHash: String?
     private var minimumInterval: Double
-    private var visionModelName: String?
 
     public init(
         capturer: any ScreenCapturing,
@@ -28,7 +27,6 @@ public actor LiveViewService {
     public func currentStatus() -> LiveViewStatus { status }
 
     public func setVisionModel(_ name: String?) {
-        visionModelName = name
         status.activeVisionModel = name
     }
 
@@ -72,6 +70,7 @@ public actor LiveViewService {
     public func stop() {
         revision += 1
         lastHash = nil
+        status.lastError = nil
         status.target = nil
         status.lastObservation = nil
         status.state = .stopping

@@ -651,7 +651,7 @@ public final class ApplicationCore: ObservableObject {
             for try await chunk in stream {
                 guard isCurrent(generation, cancellationID) else { return }
                 if !chunk.content.isEmpty {
-                    if firstTokenAt == nil {
+                    if firstTokenAt == nil && !chunk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         firstTokenAt = .now
                         if let submittedAt {
                             liveTimeToFirstTokenSeconds = Self.seconds(from: ContinuousClock.now - submittedAt)
