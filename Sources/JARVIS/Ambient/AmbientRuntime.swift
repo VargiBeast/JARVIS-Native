@@ -9,42 +9,10 @@ import SwiftUI
 import JARVISCore
 import JARVISServices
 
-struct AmbientPreferences: Codable, Equatable {
-    var wakeEnabled = false
-    var sensitivity = 0.65
-    var clapGap = 0.75
-    var phoneSharing = false
-    var cloudContextSpeech = false
-    var appleMail = false
-    var localEmailSummary = true
-    var modelLayouts = false
-    var musicEnabled = false
-    var weatherEnabled = false
-    var latitude = ""
-    var longitude = ""
-    var weatherLabel = ""
-    var morningBriefing = false
-    var proactive = false
-    var proactiveDevice = true
-    var proactiveProvider = true
-    var proactiveCalendar = false
-    var proactiveTask = true
-    var spokenBriefing = false
-    var briefingMail = false
-    var briefingCalendar = false
-    var briefingPhone = false
-    var briefingWeather = false
-    var quietStart = 22
-    var quietEnd = 7
-    static func load() -> Self {
-        guard let data = UserDefaults.standard.data(forKey: "jarvis.ambient.preferences"),
-              let value = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
-        return value
-    }
-}
-
 @MainActor
 final class AmbientRuntime: ObservableObject {
+    private let preferenceStore = NativePreferenceStore()
+    @Published private(set) var preferenceSaveError: String?
     let appState = AppState()
     let intelligence: ApplicationCore
     let voice: VoiceCoordinator
@@ -146,10 +114,11 @@ final class AmbientRuntime: ObservableObject {
     private let voicePanel = AmbientVoicePanel()
     private var showVoicePanel = false
     private let wake = WakeListener()
-    @Published var preferences = AmbientPreferences.load() {
+    @Published var preferences = NativePreferenceStore().loadAmbient() {
         didSet {
-            if let data = try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data, forKey: "jarvis.ambient.preferences") }
-            UserDefaults.standard.set(preferences.appleMail, forKey: "jarvis.ambient.appleMail")
+            do {
+                try preferenceStore.saveAmbient(preferences); preferenceSaveError = nil
+            } catch { preferenceSaveError = "Ambient settings could not be saved." }
             if oldValue.wakeEnabled != preferences.wakeEnabled || oldValue.sensitivity != preferences.sensitivity || oldValue.clapGap != preferences.clapGap { wake.stop(); reconcileWake() }
             if oldValue.phoneSharing != preferences.phoneSharing { if preferences.phoneSharing && !suspended { battery.enable() } else { battery.stop() } }
             if oldValue.proactive != preferences.proactive { configureProactive() }
@@ -180,14 +149,18 @@ final class AmbientRuntime: ObservableObject {
     private var lastBriefingDate: String { Calendar.current.startOfDay(for: .now).timeIntervalSince1970.description }
 
     init() {
-        intelligence = ApplicationCore(configuration: Self.savedLocalModel())
-        voice = VoiceCoordinator(configuration: Self.savedVoice())
+        let saved = NativePreferenceStore()
+        intelligence = ApplicationCore(configuration: saved.selectedConfiguration,
+                                       savedLocalConfiguration: saved.localConfiguration)
+        voice = VoiceCoordinator(configuration: saved.loadVoice())
+        intelligence.performanceProfile = saved.performanceProfile
+        intelligence.fastModel = saved.fastModel
     }
 
     func start() {
         guard !started else { return }; started = true
         DiagnosticLog.shared.record(.applicationStarted)
-        voice.allowCloudSpeech = UserDefaults.standard.bool(forKey: "jarvis.voice.cloudConsent")
+        voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
             guard let self else { return }
             self.computerRequest?.cancel(); self.approvalTask?.cancel(); self.approving = false; self.switchingToTarget = false
@@ -242,12 +215,25 @@ final class AmbientRuntime: ObservableObject {
                 self.reconcileWake()
             }
         }.store(in: &subscriptions)
-        voice.$configuration.dropFirst().sink { value in
-            if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: "jarvis.voice.configuration") }
+        voice.$configuration.dropFirst().removeDuplicates().sink { [weak self] value in
+            guard let self else { return }
+            do { try self.preferenceStore.saveVoice(value); self.preferenceSaveError = nil }
+            catch { self.preferenceSaveError = "Voice settings could not be saved." }
         }.store(in: &subscriptions)
-        voice.$allowCloudSpeech.dropFirst().sink { UserDefaults.standard.set($0, forKey: "jarvis.voice.cloudConsent") }.store(in: &subscriptions)
-        intelligence.$localConfiguration.dropFirst().sink { local in
-            UserDefaults.standard.set(local.host, forKey: "jarvis.ollama.host"); UserDefaults.standard.set(local.model, forKey: "jarvis.ollama.model")
+        voice.$allowCloudSpeech.dropFirst().removeDuplicates().sink { [weak self] allowed in
+            self?.preferenceStore.saveCloudSpeech(allowed)
+        }.store(in: &subscriptions)
+        intelligence.$localConfiguration.dropFirst().removeDuplicates().sink { [weak self] local in
+            self?.preferenceStore.saveLocal(local)
+        }.store(in: &subscriptions)
+        intelligence.$configuration.dropFirst().removeDuplicates().sink { [weak self] selected in
+            self?.preferenceStore.saveSelected(selected)
+        }.store(in: &subscriptions)
+        intelligence.$performanceProfile.dropFirst().removeDuplicates().sink { [weak self] profile in
+            self?.preferenceStore.savePerformance(profile)
+        }.store(in: &subscriptions)
+        intelligence.$fastModel.dropFirst().removeDuplicates().sink { [weak self] model in
+            self?.preferenceStore.saveFastModel(model)
         }.store(in: &subscriptions)
         intelligence.$isGenerating.removeDuplicates().dropFirst().sink { [weak self] generating in
             Task { @MainActor in self?.generationChanged(generating) }
@@ -805,24 +791,5 @@ final class AmbientRuntime: ObservableObject {
         case .notFound: loginStatus = "Package JARVIS as an app first"
         @unknown default: loginStatus = "Unknown"
         }
-    }
-    private static func savedVoice() -> VoiceConfiguration {
-        let env = ProcessInfo.processInfo.environment
-        let defaults = UserDefaults.standard
-        var result = VoiceConfiguration.fromEnvironment()
-        if let data = defaults.data(forKey: "jarvis.voice.configuration"), let saved = try? JSONDecoder().decode(VoiceConfiguration.self, from: data) {
-            result = saved
-            if env["FISH_VOICE_ID"] != nil { result.fishVoiceID = VoiceConfiguration.fromEnvironment().fishVoiceID }
-            if env["FISH_MODEL"] != nil { result.fishModel = VoiceConfiguration.fromEnvironment().fishModel }
-            if env["JARVIS_STT"] != nil { result.primarySTT = VoiceConfiguration.fromEnvironment().primarySTT }
-            if env["JARVIS_AUTO_SPEAK"] != nil { result.autoSpeakEnabled = VoiceConfiguration.fromEnvironment().autoSpeakEnabled }
-        }
-        return result
-    }
-    private static func savedLocalModel() -> ModelConfiguration {
-        let defaults = UserDefaults.standard
-        let selection = ModelConfiguration(host: defaults.string(forKey: "jarvis.ollama.host") ?? "http://localhost:11434",
-            model: defaults.string(forKey: "jarvis.ollama.model") ?? "qwen3.5:9b")
-        return selection.isLocalEndpoint ? selection : ModelConfiguration()
     }
 }

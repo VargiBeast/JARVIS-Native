@@ -23,7 +23,7 @@ jobs:
       - run: bash scripts/distribute-mac.sh
       - uses: actions/upload-artifact@v7.0.0
         with:
-          name: JARVIS-macos-0.7.4
+          name: JARVIS-macos-verification
           path: dist/
           if-no-files-found: error
           retention-days: 14

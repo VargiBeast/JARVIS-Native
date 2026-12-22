@@ -1,0 +1,97 @@
+import Foundation
+
+/// Non-secret ambient preferences. Missing or malformed fields fall back individually,
+/// so upgrades never discard unrelated device, voice, or privacy choices.
+public struct AmbientPreferences: Codable, Equatable, Sendable {
+    public var wakeEnabled = false
+    public var sensitivity = 0.65
+    public var clapGap = 0.75
+    public var phoneSharing = false
+    public var cloudContextSpeech = false
+    public var appleMail = false
+    public var localEmailSummary = true
+    public var modelLayouts = false
+    public var musicEnabled = false
+    public var weatherEnabled = false
+    public var latitude = ""
+    public var longitude = ""
+    public var weatherLabel = ""
+    public var morningBriefing = false
+    public var proactive = false
+    public var proactiveDevice = true
+    public var proactiveProvider = true
+    public var proactiveCalendar = false
+    public var proactiveTask = true
+    public var spokenBriefing = false
+    public var briefingMail = false
+    public var briefingCalendar = false
+    public var briefingPhone = false
+    public var briefingWeather = false
+    public var quietStart = 22
+    public var quietEnd = 7
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case wakeEnabled
+        case sensitivity
+        case clapGap
+        case phoneSharing
+        case cloudContextSpeech
+        case appleMail
+        case localEmailSummary
+        case modelLayouts
+        case musicEnabled
+        case weatherEnabled
+        case latitude
+        case longitude
+        case weatherLabel
+        case morningBriefing
+        case proactive
+        case proactiveDevice
+        case proactiveProvider
+        case proactiveCalendar
+        case proactiveTask
+        case spokenBriefing
+        case briefingMail
+        case briefingCalendar
+        case briefingPhone
+        case briefingWeather
+        case quietStart
+        case quietEnd
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wakeEnabled = (try? c.decode(Bool.self, forKey: .wakeEnabled)) ?? wakeEnabled
+        sensitivity = (try? c.decode(Double.self, forKey: .sensitivity)) ?? sensitivity
+        clapGap = (try? c.decode(Double.self, forKey: .clapGap)) ?? clapGap
+        phoneSharing = (try? c.decode(Bool.self, forKey: .phoneSharing)) ?? phoneSharing
+        cloudContextSpeech = (try? c.decode(Bool.self, forKey: .cloudContextSpeech)) ?? cloudContextSpeech
+        appleMail = (try? c.decode(Bool.self, forKey: .appleMail)) ?? appleMail
+        localEmailSummary = (try? c.decode(Bool.self, forKey: .localEmailSummary)) ?? localEmailSummary
+        modelLayouts = (try? c.decode(Bool.self, forKey: .modelLayouts)) ?? modelLayouts
+        musicEnabled = (try? c.decode(Bool.self, forKey: .musicEnabled)) ?? musicEnabled
+        weatherEnabled = (try? c.decode(Bool.self, forKey: .weatherEnabled)) ?? weatherEnabled
+        latitude = (try? c.decode(String.self, forKey: .latitude)) ?? latitude
+        longitude = (try? c.decode(String.self, forKey: .longitude)) ?? longitude
+        weatherLabel = (try? c.decode(String.self, forKey: .weatherLabel)) ?? weatherLabel
+        morningBriefing = (try? c.decode(Bool.self, forKey: .morningBriefing)) ?? morningBriefing
+        proactive = (try? c.decode(Bool.self, forKey: .proactive)) ?? proactive
+        proactiveDevice = (try? c.decode(Bool.self, forKey: .proactiveDevice)) ?? proactiveDevice
+        proactiveProvider = (try? c.decode(Bool.self, forKey: .proactiveProvider)) ?? proactiveProvider
+        proactiveCalendar = (try? c.decode(Bool.self, forKey: .proactiveCalendar)) ?? proactiveCalendar
+        proactiveTask = (try? c.decode(Bool.self, forKey: .proactiveTask)) ?? proactiveTask
+        spokenBriefing = (try? c.decode(Bool.self, forKey: .spokenBriefing)) ?? spokenBriefing
+        briefingMail = (try? c.decode(Bool.self, forKey: .briefingMail)) ?? briefingMail
+        briefingCalendar = (try? c.decode(Bool.self, forKey: .briefingCalendar)) ?? briefingCalendar
+        briefingPhone = (try? c.decode(Bool.self, forKey: .briefingPhone)) ?? briefingPhone
+        briefingWeather = (try? c.decode(Bool.self, forKey: .briefingWeather)) ?? briefingWeather
+        quietStart = (try? c.decode(Int.self, forKey: .quietStart)) ?? quietStart
+        quietEnd = (try? c.decode(Int.self, forKey: .quietEnd)) ?? quietEnd
+        sensitivity = sensitivity.isFinite ? min(1, max(0.2, sensitivity)) : 0.65
+        clapGap = clapGap.isFinite ? min(1.2, max(0.35, clapGap)) : 0.75
+        quietStart = min(23, max(0, quietStart)); quietEnd = min(23, max(0, quietEnd))
+    }
+}

@@ -246,7 +246,7 @@ struct CommandDeck<Popup: View>: View {
     private var services: some View {
         panel("SERVICES", "waveform.path") {
             statusRow("Model", intelligence.configuration.displayName, tint: .white)
-            statusRow("Local AI", intelligence.backendStatus.detail, tint: intelligence.backendStatus.isConnected ? CommandPalette.gold : .orange)
+            statusRow("AI service", intelligence.backendStatus.detail, tint: intelligence.backendStatus.isConnected ? CommandPalette.gold : .orange)
             statusRow("Voice", voice.status.activeEngine ?? voice.status.phase.rawValue.capitalized,
                       tint: voice.status.phase == .error ? .orange : CommandPalette.gold)
             statusRow("Wake", runtime.wakeStatus, tint: .secondary)

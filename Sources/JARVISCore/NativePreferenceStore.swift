@@ -1,0 +1,107 @@
+import Foundation
+
+/// Stable local settings keys. Credentials are deliberately not part of this
+/// store; the existing Keychain stores own them.
+public struct NativePreferenceStore {
+    private let defaults: UserDefaults
+    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    public var localConfiguration: ModelConfiguration {
+        let candidate = ModelConfiguration(host: defaults.string(forKey: "jarvis.ollama.host") ?? ModelConfiguration().host,
+                                           model: defaults.string(forKey: "jarvis.ollama.model") ?? ModelConfiguration().model)
+        return candidate.isLocalEndpoint && (try? candidate.validatedBaseURL()) != nil ? candidate : ModelConfiguration()
+    }
+
+    public var selectedConfiguration: ModelConfiguration {
+        defaults.string(forKey: "jarvis.ai.provider") == "gemini" ? .gemini : localConfiguration
+    }
+
+    public func saveLocal(_ configuration: ModelConfiguration) {
+        guard configuration.isLocalEndpoint, (try? configuration.validatedBaseURL()) != nil else { return }
+        defaults.set(configuration.host, forKey: "jarvis.ollama.host")
+        defaults.set(configuration.model, forKey: "jarvis.ollama.model")
+    }
+
+    public func saveSelected(_ configuration: ModelConfiguration) {
+        if configuration.usesGemini {
+            // Only save an explicitly selected provider; never infer consent
+            // merely from an environment API key.
+            defaults.set("gemini", forKey: "jarvis.ai.provider")
+        } else if configuration.isLocalEndpoint, (try? configuration.validatedBaseURL()) != nil {
+            saveLocal(configuration)
+            defaults.set("ollama", forKey: "jarvis.ai.provider")
+        }
+    }
+
+    public var performanceProfile: PerformanceProfile {
+        PerformanceProfile(rawValue: defaults.string(forKey: "jarvis.ai.performance") ?? "") ?? .turbo
+    }
+    public func savePerformance(_ value: PerformanceProfile) { defaults.set(value.rawValue, forKey: "jarvis.ai.performance") }
+
+    public var fastModel: String { defaults.string(forKey: "jarvis.ai.fastModel") ?? "" }
+    public func saveFastModel(_ value: String) { defaults.set(value, forKey: "jarvis.ai.fastModel") }
+
+    public var cloudSpeechAllowed: Bool { defaults.bool(forKey: "jarvis.voice.cloudConsent") }
+    public func saveCloudSpeech(_ allowed: Bool) { defaults.set(allowed, forKey: "jarvis.voice.cloudConsent") }
+
+    public func loadAmbient() -> AmbientPreferences {
+        guard let data = defaults.data(forKey: "jarvis.ambient.preferences") else { return .init() }
+        return (try? JSONDecoder().decode(AmbientPreferences.self, from: data)) ?? .init()
+    }
+
+    public func saveAmbient(_ preferences: AmbientPreferences) throws {
+        defaults.set(try JSONEncoder().encode(preferences), forKey: "jarvis.ambient.preferences")
+        defaults.set(preferences.appleMail, forKey: "jarvis.ambient.appleMail")
+    }
+
+    public func loadVoice(base: VoiceConfiguration = .fromEnvironment(),
+                          environment: [String: String] = ProcessInfo.processInfo.environment) -> VoiceConfiguration {
+        guard let data = defaults.data(forKey: "jarvis.voice.configuration"),
+              var result = try? JSONDecoder().decode(VoiceConfiguration.self, from: data) else { return base }
+        // Explicit launch environment values take precedence over saved values.
+        if environment["FISH_VOICE_ID"] != nil { result.fishVoiceID = base.fishVoiceID }
+        if environment["FISH_MODEL"] != nil { result.fishModel = base.fishModel }
+        if environment["FISH_BASE_URL"] != nil { result.fishBaseURL = base.fishBaseURL }
+        if environment["JARVIS_SPEECH_RATE"] != nil { result.speechRate = base.speechRate }
+        if environment["KOKORO_VOICE"] != nil { result.kokoroVoice = base.kokoroVoice }
+        if environment["KOKORO_PYTHON"] != nil { result.kokoroPythonPath = base.kokoroPythonPath }
+        if environment["MLX_WHISPER_CMD"] != nil { result.mlxWhisperCommand = base.mlxWhisperCommand }
+        if environment["WHISPER_CLI"] != nil { result.whisperCLIPath = base.whisperCLIPath }
+        if environment["WHISPER_MODEL"] != nil { result.whisperModelPath = base.whisperModelPath }
+        if environment["WHISPER_LANG"] != nil { result.whisperLanguage = base.whisperLanguage }
+        if environment["JARVIS_STT"] != nil { result.primarySTT = base.primarySTT }
+        if environment["JARVIS_AUTO_SPEAK"] != nil { result.autoSpeakEnabled = base.autoSpeakEnabled }
+        if environment["JARVIS_SILENCE_MS"] != nil { result.silenceTimeoutMs = base.silenceTimeoutMs }
+        if environment["JARVIS_MAX_RECORD_MS"] != nil { result.maxRecordingMs = base.maxRecordingMs }
+        return result
+    }
+
+    public func saveVoice(_ configuration: VoiceConfiguration) throws {
+        defaults.set(try JSONEncoder().encode(configuration), forKey: "jarvis.voice.configuration")
+    }
+}
+
+public enum LaunchParticleQuality: String, CaseIterable, Identifiable, Sendable {
+    case efficient, adaptive, ultra
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .efficient: "Efficient"
+        case .adaptive: "Adaptive"
+        case .ultra: "Ultra"
+        }
+    }
+    public var initialCount: Int {
+        switch self {
+        case .efficient: 65_536
+        case .adaptive: 262_144
+        case .ultra: 524_288
+        }
+    }
+    public var ceiling: Int {
+        switch self {
+        case .efficient: 262_144
+        case .adaptive, .ultra: 1_048_576
+        }
+    }
+}

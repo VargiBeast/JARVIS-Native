@@ -3,9 +3,12 @@ import JARVISCore
 import JARVISServices
 
 struct SettingsView: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
-    @AppStorage("rotatingEarth") private var rotatingEarth = false
+    @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
+    @AppStorage("jarvis.particleQuality") private var particleQuality = LaunchParticleQuality.adaptive
+    @AppStorage("jarvis.particleTrails") private var particleTrails = true
     @State private var host = "http://localhost:11434"
     @State private var model = "qwen3.5:9b"
     @State private var geminiKey = ""
@@ -21,6 +24,25 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Text("Settings").font(.title2.weight(.semibold))
+                if let issue = runtime.preferenceSaveError {
+                    Label(issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                } else {
+                    Text("Preferences save automatically on this Mac. Apply provider changes and save API keys explicitly.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                sectionHeader("INTERFACE")
+                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Cinematic startup", isOn: $cinematicStartup)
+                        Picker("Particle quality", selection: $particleQuality) {
+                            ForEach(LaunchParticleQuality.allCases) { Text($0.displayName).tag($0) }
+                        }
+                        Toggle("Particle motion trails", isOn: $particleTrails)
+                        Text("Adaptive targets display refresh; Ultra begins with more particles. Reduce Motion always skips the intro.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Text("Ambient & connected ecosystem").font(.title2.weight(.semibold))
                 AmbientSettings()
                 Divider()
@@ -255,14 +277,17 @@ struct SettingsView: View {
         do {
             if remove {
                 try GeminiCredentialStore.remove()
-                geminiKeyStatus = "Saved key removed. A launch environment key can still be used."
+                geminiKeyStatus = "Saved key removed. JARVIS returns to your local provider; a launch environment key may still be available."
             } else {
                 try GeminiCredentialStore.save(geminiKey)
                 geminiKeyStatus = "Gemini key saved to macOS Keychain."
             }
             geminiKey = ""
             if intelligence.configuration.usesGemini {
-                Task { await intelligence.refreshAvailability() }
+                Task {
+                    if remove { await intelligence.configure(intelligence.localConfiguration) }
+                    else { await intelligence.refreshAvailability() }
+                }
             }
         } catch { geminiKeyStatus = error.localizedDescription }
     }

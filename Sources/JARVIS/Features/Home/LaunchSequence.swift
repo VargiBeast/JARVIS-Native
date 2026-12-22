@@ -56,7 +56,7 @@ struct LaunchSequence: View {
                         .opacity(fading ? 0 : 1)
                 }
                 .padding(.horizontal, 28)
-                LaunchParticleBurst(startedAt: startedAt)
+                LaunchParticleBurst(startedAt: startedAt, orbDiameter: dial)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(false)
                 VStack {

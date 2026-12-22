@@ -4,7 +4,11 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**Current development version: 0.7.4 (M7.4).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
+**Current development version: 0.8.0 (cinematic Mac preview).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
+
+## Install the Mac app
+
+Download the versioned DMG or ZIP from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases) when the release workflow completes. See [0.8.0 notes](docs/RELEASE-0.8.0.md) for architecture, checksums, signing and requirements. The preview is ad-hoc signed, not Apple-notarized.
 
 ## Get started
 
@@ -29,7 +33,7 @@ The launcher builds and opens a fresh development bundle. It prints the commit, 
 
 ## Cinematic command deck
 
-JARVIS opens with a short, skippable native ignition sequence and a live command deck. Its procedural particle core responds to actual microphone and playback levels; Mac traces come from measured CPU, memory and disk samples. The deck displays authenticated phone reports with their freshness and the configured model, voice and activity status. Use **Chat / Deck** in the header to switch views, and **Replay startup** or **Cinematic startup** in the top-right menu. Reduce Motion skips the intro and pauses particle animation. No service connection or permission is added by the deck.
+JARVIS opens with a short, skippable native ignition sequence and a live command deck. The core visibly forms, bursts into GPU-adaptive particles from its own spherical surface, then reforms. Settings offers Efficient, Adaptive and Ultra particle quality and optional motion trails. Its procedural particle core responds to actual microphone and playback levels; Mac traces come from measured CPU, memory and disk samples. The deck displays authenticated phone reports with their freshness and the configured model, voice and activity status. Use **Chat / Deck** in the header to switch views, and **Replay startup** or **Cinematic startup** in the top-right menu. Reduce Motion skips the intro and pauses particle animation. No service connection or permission is added by the deck.
 
 ## One assistant, one conversation
 

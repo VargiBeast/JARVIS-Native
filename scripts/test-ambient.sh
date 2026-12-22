@@ -129,6 +129,7 @@ let historicalCard = historicalPhone.presentation(at: t0.addingTimeInterval(60))
 check("stale phone report remains visible without a live gauge", historicalCard.unavailable && historicalCard.metrics.first?.value == "72%" && historicalCard.metrics.first?.fraction == nil && historicalCard.observedAt == t0)
 print("\(passed) passed, 0 failed")
 SWIFT
-# Every platform-neutral core file is compiled, including the desktop safety policy.
-swiftc -swift-version 6 $(find Sources/JARVISCore -name '*.swift' ! -name DeviceCrypto.swift ! -name VoiceTypes.swift | sort) "$work/main.swift" -o "$work/test-ambient"
+# Platform-neutral core files are compiled here; Keychain-dependent voice preferences
+# are exercised by the full Swift package tests on macOS.
+swiftc -swift-version 6 $(find Sources/JARVISCore -name '*.swift' ! -name DeviceCrypto.swift ! -name VoiceTypes.swift ! -name NativePreferenceStore.swift | sort) "$work/main.swift" -o "$work/test-ambient"
 "$work/test-ambient"

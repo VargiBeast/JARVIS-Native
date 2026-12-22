@@ -1,0 +1,78 @@
+name: Publish Mac preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Packaging/Info.plist'
+      - '.github/workflows/release-mac.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 50
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read release version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Packaging/Info.plist)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -f "docs/RELEASE-$version.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: xcodebuild -version
+      - run: swift test --jobs 2
+      - run: swift build --jobs 2 -Xswiftc -strict-concurrency=complete
+      - run: swift test -c release --jobs 2
+      - run: plutil -lint Packaging/Info.plist
+      - name: Package and verify app, DMG and ZIP
+        run: bash scripts/distribute-mac.sh
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: mac-preview-installers
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-preview-installers
+          path: dist
+      - name: Verify checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          for checksum in *.sha256; do shasum -a 256 -c "$checksum"; done
+      - name: Publish versioned prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$VERSION already exists; published assets will not be overwritten."
+            exit 0
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "JARVIS Native $VERSION (Mac preview)" \
+            --notes-file "docs/RELEASE-$VERSION.md" --prerelease \
+            dist/*.zip dist/*.dmg dist/*.sha256
