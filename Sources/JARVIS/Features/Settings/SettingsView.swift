@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var fishAPIKeyDraft = ""
     @State private var keySaveMessage: String?
     @State private var confirmRemoval = false
+    @State private var diagnostics = false
 
     var body: some View {
         ScrollView {
@@ -109,7 +110,7 @@ struct SettingsView: View {
                         Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
 
                         Toggle("Allow Fish Audio (remember consent)", isOn: $voice.allowCloudSpeech)
-                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, Fish selections use macOS speech.")
+                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, local Kokoro is tried before system speech.")
                             .font(.caption).foregroundStyle(.secondary)
                         if let ms = voice.status.metrics.transcriptionMs {
                             Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
@@ -126,6 +127,18 @@ struct SettingsView: View {
                         if voice.status.phase == .speaking {
                             Button("Stop test") { voice.stopSpeaking() }
                         }
+                        Button("Check microphone permission") { Task { await voice.refreshMicrophonePermission() } }
+                        if let health = voice.microphoneHealth {
+                            Text("\(health.device) · \(health.sampleRate) Hz · \(health.channels) ch · \(health.frames) frames")
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        } else { Text("Input uses the device selected in macOS Sound → Input. Start listening to verify audio frames.").font(.caption).foregroundStyle(.secondary) }
+                        configurationField("Recognition language (auto, en, no, …)", text: $voice.configuration.whisperLanguage)
+                        configurationField("Whisper executable", text: $voice.configuration.whisperCLIPath)
+                        configurationField("Whisper model path", text: $voice.configuration.whisperModelPath)
+                        configurationField("Kokoro Python (optional absolute path)", text: $voice.configuration.kokoroPythonPath)
+                        configurationField("Kokoro voice", text: $voice.configuration.kokoroVoice)
+                        Text("Provision Kokoro once using scripts/setup-kokoro.sh. Runtime synthesis stays offline.").font(.caption).foregroundStyle(.secondary)
+                        Button("Test local Kokoro", systemImage: "waveform") { voice.testKokoro() }
                         Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
                             ForEach(STTEngineKind.allCases) { engine in
                                 Text(engine.displayName).tag(engine)
@@ -211,6 +224,9 @@ struct SettingsView: View {
                     }
                 }
 
+                sectionHeader("DIAGNOSTICS")
+                Button("Open diagnostic log", systemImage: "doc.text.magnifyingglass") { diagnostics = true }
+                Text("Private, rotating event log. No transcripts, pairing keys or credentials.").font(.caption).foregroundStyle(.secondary)
                 if let error = intelligence.lastError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
@@ -222,6 +238,7 @@ struct SettingsView: View {
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .sheet(isPresented: $diagnostics) { DiagnosticLogView() }
         .onAppear {
             host = intelligence.localConfiguration.host
             model = intelligence.localConfiguration.model

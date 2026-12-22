@@ -45,6 +45,11 @@ struct InputBar: View {
                     }
                 }.padding(.horizontal, 8)
             }
+            if let error = voice.status.lastError, voice.status.phase == .error || voice.status.usingFallback {
+                Label(error, systemImage: voice.status.phase == .error ? "exclamationmark.triangle" : "waveform")
+                    .font(.caption).foregroundStyle(voice.status.phase == .error ? Color.orange : Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding(.horizontal, 8)
+            }
             VStack(alignment: .leading, spacing: 12) {
                 if runtime.cameraAttached {
                     Label("Camera attached · questions use the captured frame", systemImage: "camera")

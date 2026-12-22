@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import Network
 import JARVISCore
+import JARVISServices
 
 /// Pairing tokens are independent credentials stored in Keychain. A token can
 /// enroll one installation UUID; only that UUID may use it afterwards.
@@ -15,9 +16,15 @@ final class BatteryLink: ObservableObject {
     private var connections: [UUID: NWConnection] = [:]
     private var revision = UUID()
     private let registryKey = "jarvis.device.registry.v2"
+    private let readingsKey = "jarvis.device.lastReports.v1"
+    private var enabled = false
+    private var retryTask: Task<Void, Never>?
+    private var retry = BatteryRetry()
+    var sharingActive: Bool { enabled && listener != nil }
     var current: PhoneBatterySnapshot? { freshDevices.first }
     var freshDevices: [PhoneBatterySnapshot] {
-        devices.values.filter { $0.isCurrent() }.sorted { $0.observedAt > $1.observedAt }
+        guard sharingActive else { return [] }
+        return devices.values.filter { $0.isCurrent() }.sorted { $0.observedAt > $1.observedAt }
     }
 
     init() {
@@ -32,7 +39,19 @@ final class BatteryLink: ObservableObject {
                 DevicePairing.deleteSecret(account: "mac")
             }
         }
+        if let data = UserDefaults.standard.data(forKey: readingsKey),
+           let saved = try? JSONDecoder().decode([PhoneBatterySnapshot].self, from: data) {
+            let ids = Set(registrations.compactMap(\.deviceID))
+            for report in saved.prefix(16) where ids.contains(report.deviceID) && report.validReading {
+                devices[report.deviceID] = report
+            }
+        }
         updatePendingSecret()
+    }
+    private func persistReadings() {
+        if let data = try? JSONEncoder().encode(Array(devices.values.prefix(16))) {
+            UserDefaults.standard.set(data, forKey: readingsKey)
+        }
     }
     private func persist() {
         if let data = try? JSONEncoder().encode(registrations) { UserDefaults.standard.set(data, forKey: registryKey) }
@@ -52,7 +71,9 @@ final class BatteryLink: ObservableObject {
         } catch { status = error.localizedDescription }
     }
     func enable() {
+        enabled = true; retryTask?.cancel(); retryTask = nil
         guard listener == nil else { return }
+        DiagnosticLog.shared.record(.phoneListenerStarting)
         if registrations.isEmpty { addEnrollment() }
         guard !registrations.isEmpty else { return }
         do {
@@ -66,8 +87,9 @@ final class BatteryLink: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.revision == token else { return }
                     switch state {
-                    case .ready: self.status = "Ready for paired iPhone"
-                    case .failed(let e): self.stop(); self.status = e.localizedDescription
+                    case .ready: self.retry.succeeded(); self.status = "Ready for paired iPhone"; DiagnosticLog.shared.record(.phoneListenerReady)
+                    case .failed(let e): self.listenerFailed(code: (e as NSError).code)
+                    case .waiting: self.status = "Waiting for local network"; DiagnosticLog.shared.record(.phoneOffline, .warning)
                     default: break
                     }
                 }
@@ -79,26 +101,44 @@ final class BatteryLink: ObservableObject {
                 }
             }
             listener = next; status = "Starting local sharing"; next.start(queue: .global(qos: .utility))
-        } catch { status = error.localizedDescription }
+        } catch { listenerFailed(code: (error as NSError).code) }
+    }
+    private func listenerFailed(code: Int) {
+        revision = UUID(); listener?.cancel(); listener = nil
+        connections.values.forEach { $0.cancel() }; connections.removeAll()
+        DiagnosticLog.shared.record(.phoneListenerError, .warning, value: code)
+        guard enabled else { return }
+        retry.failed(); status = "Local listener unavailable · retrying"
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await Task.sleep(for: .seconds(self.retry.delay)) } catch { return }
+            if self.enabled { self.enable() }
+        }
     }
     func stop() {
+        enabled = false; retryTask?.cancel(); retryTask = nil
         revision = UUID(); listener?.cancel(); listener = nil
-        connections.values.forEach { $0.cancel() }; connections.removeAll(); devices.removeAll()
+        connections.values.forEach { $0.cancel() }; connections.removeAll()
+        persistReadings()
         status = "Sharing disabled"
+        DiagnosticLog.shared.record(.phoneStopped)
     }
     func revoke(_ id: UUID) {
         guard let row = registrations.first(where: { $0.id == id }) else { return }
         DevicePairing.deleteSecret(account: row.account)
         registrations.removeAll { $0.id == id }
         if let deviceID = row.deviceID { devices.removeValue(forKey: deviceID) }
-        persist(); updatePendingSecret()
+        persist(); persistReadings(); updatePendingSecret()
         status = "Pairing removed"
+        DiagnosticLog.shared.record(.phoneRevoked)
     }
     func revoke() {
         stop()
         for row in registrations { DevicePairing.deleteSecret(account: row.account) }
         DevicePairing.deleteSecret(account: "mac")
-        registrations = []; persist(); secret = nil
+        registrations = []; devices.removeAll(); persist(); persistReadings(); secret = nil
+        DiagnosticLog.shared.record(.phoneRevoked)
     }
     private struct KeyCandidate: Sendable {
         let id: UUID
@@ -109,6 +149,7 @@ final class BatteryLink: ObservableObject {
         guard connections.count < 8, !keys.isEmpty, let challenge = try? DevicePairing.challenge() else { connection.cancel(); return }
         let id = UUID(), token = revision
         connections[id] = connection
+        DiagnosticLog.shared.record(.phoneConnected, session: id)
         connection.start(queue: .global(qos: .utility))
         connection.send(content: challenge, completion: .contentProcessed { [weak self] error in
             guard error == nil else { Task { @MainActor in self?.finish(id) }; return }
@@ -129,6 +170,7 @@ final class BatteryLink: ObservableObject {
                         guard let self, self.revision == token, self.connections[id] != nil else { connection.cancel(); return }
                         guard error == nil, let (candidate, report) = decoded,
                               let index = DeviceRegistration.acceptedIndex(slot: candidate.id, device: report.deviceID, in: self.registrations) else {
+                            DiagnosticLog.shared.record(.phoneRejected, .warning, session: id)
                             self.finish(id); return
                         }
                         // Bind the secret only after successful authentication. A
@@ -138,10 +180,15 @@ final class BatteryLink: ObservableObject {
                             self.registrations[index].name = report.deviceName
                             self.registrations[index].enrolledAt = .now
                             self.persist(); self.updatePendingSecret()
+                            DiagnosticLog.shared.record(.phoneEnrolled, session: id)
                         }
-                        self.devices = self.devices.filter { $0.value.isCurrent() }
-                        self.devices[report.deviceID] = report
+                        // Never replace a newer authenticated reading with an out-of-order report.
+                        if self.devices[report.deviceID].map({ $0.observedAt <= report.observedAt }) ?? true {
+                            self.devices[report.deviceID] = report
+                            self.persistReadings()
+                        }
                         self.status = "Authenticated battery report received"
+                        DiagnosticLog.shared.record(.phoneReport, session: id)
                         if let ack = try? DevicePairing.acknowledgement(challenge: challenge, secret: candidate.key) {
                             connection.send(content: ack, completion: .contentProcessed { [weak self] _ in
                                 Task { @MainActor in self?.finish(id) }
@@ -156,14 +203,17 @@ final class BatteryLink: ObservableObject {
     private func finish(_ id: UUID) { connections.removeValue(forKey: id)?.cancel() }
 
     func presentation() -> HUDPresentation {
-        let reports = freshDevices
-        if reports.count == 1, let report = reports.first { return report.presentation() }
+        let reports = devices.values.sorted { $0.observedAt > $1.observedAt }
+        if reports.count == 1, let report = reports.first { return report.presentation(forceStale: !sharingActive) }
         guard !reports.isEmpty else {
-            return .unavailable(.phoneBattery, registrations.isEmpty ? "No enrolled iPhone. Turn on sharing and pair the companion in Settings." : "No fresh battery report. Open the paired iPhone companion on the same local network.")
+            return .unavailable(.phoneBattery, registrations.isEmpty ? "No enrolled iPhone. Enable local sharing and pair the companion in Settings." : "No authenticated battery report yet. Keep both devices on the same local network. iOS background updates are opportunistic.")
         }
-        let speech = reports.map { "\($0.deviceName): \($0.percent) percent, \($0.charging ? "charging" : "not charging")." }.joined(separator: " ")
-        return .init(topic: .phoneBattery, subtitle: "\(reports.count) authenticated devices", speech: speech, metrics: reports.prefix(12).enumerated().map { i, report in
-            .init(String(report.deviceName.prefix(65)) + " · \(i + 1)", "\(report.percent)% · \(report.charging ? "Charging" : "Not charging")", fraction: Double(report.percent) / 100)
-        }, observedAt: reports.map(\.observedAt).min() ?? .now)
+        let cards = reports.prefix(8).map { $0.presentation(forceStale: !sharingActive) }
+        return .init(topic: .phoneBattery, subtitle: "\(freshDevices.count) current · \(reports.count - freshDevices.count) stale",
+                     speech: String(cards.map(\.speech).joined(separator: " ").prefix(4000)),
+                     entries: zip(reports.prefix(8), cards).map { report, card in
+                         .init(id: report.deviceID.uuidString, title: report.deviceName, subtitle: "\(report.percent)% · " + (card.unavailable ? "Last known · stale" : "Current"),
+                               detail: (report.charging ? "Charging" : "Not charging") + " at " + report.observedAt.formatted(date: .abbreviated, time: .standard))
+                     }, observedAt: reports.first?.observedAt ?? .now, unavailable: freshDevices.isEmpty)
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Network
+import BackgroundTasks
 
 @main
 struct JARVISPhoneApp: App {
@@ -10,123 +11,254 @@ struct JARVISPhoneApp: App {
         WindowGroup {
             PhoneScreen(link: link)
                 .preferredColorScheme(.dark)
-                .onChange(of: scene) { _, state in if state == .active { link.start() } else { link.stop() } }
-                .onAppear { link.start() }
+                .onChange(of: scene) { _, state in
+                    if state == .active { link.enterForeground() }
+                    else if state == .background { link.enterBackground() }
+                }
+                .onAppear { if scene == .active { link.enterForeground() } }
+        }
+        .backgroundTask(.appRefresh(PhoneLink.refreshIdentifier)) {
+            await link.backgroundRefresh()
         }
     }
 }
 @MainActor
 final class PhoneLink: ObservableObject {
+    static let refreshIdentifier = (Bundle.main.bundleIdentifier ?? "com.jarvis.native.phone") + ".battery.refresh"
     @Published var secret = DevicePairing.loadSecret(account: "phone") ?? ""
     @Published private(set) var status = "Not paired"
     @Published private(set) var percent: Int?
     @Published private(set) var hosts: [NWEndpoint] = []
     @Published var selectedHost: NWEndpoint? {
-        didSet { if oldValue != selectedHost, selectedHost != nil { sendBattery() } }
+        didSet { if oldValue != selectedHost, selectedHost != nil { nextAttempt = .distantPast; sendBattery() } }
     }
-    @Published private(set) var lastConfirmed: Date?
+    @Published private(set) var lastConfirmed: Date? = UserDefaults.standard.object(forKey: "jarvis.phone.lastConfirmed") as? Date
+    @Published var backgroundSharing = UserDefaults.standard.object(forKey: "jarvis.phone.background") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(backgroundSharing, forKey: "jarvis.phone.background")
+            if backgroundSharing { scheduleRefresh() }
+            else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier); transitionTask?.cancel() }
+        }
+    }
+    @Published private(set) var backgroundStatus = "iOS decides when background refresh is allowed."
     private var browserRevision = UUID()
-    private var observers: [NSObjectProtocol] = []
     private var browser: NWBrowser?
-    private var task: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var heartbeat: Task<Void, Never>?
+    private var transitionTask: Task<Void, Never>?
     private var connection: NWConnection?
+    private var deadline: Task<Void, Never>?
+    private var retry = BatteryRetry()
+    private var nextAttempt = Date.distantPast
+    private var lastAttempt = Date.distantPast
+    private var nextDiscovery = Date.distantPast
+    private var foreground = false
+    private var backgroundWork = false
+    private var shortTask = UIBackgroundTaskIdentifier.invalid
     private let deviceID: UUID = {
         if let raw = UserDefaults.standard.string(forKey: "jarvis.device.id"), let id = UUID(uuidString: raw) { return id }
         let id = UUID(); UserDefaults.standard.set(id.uuidString, forKey: "jarvis.device.id"); return id
     }()
+    private var paired: Bool { DevicePairing.loadSecret(account: "phone") != nil }
+
     func pair() {
-        lastConfirmed = nil
-        do { try DevicePairing.saveSecret(secret.trimmingCharacters(in: .whitespacesAndNewlines), account: "phone"); secret = DevicePairing.loadSecret(account: "phone") ?? ""; start() }
-        catch { status = error.localizedDescription }
+        do {
+            try DevicePairing.saveSecret(secret.trimmingCharacters(in: .whitespacesAndNewlines), account: "phone")
+            secret = DevicePairing.loadSecret(account: "phone") ?? ""
+            lastConfirmed = nil
+            UserDefaults.standard.removeObject(forKey: "jarvis.phone.lastConfirmed")
+            UserDefaults.standard.removeObject(forKey: "jarvis.phone.host")
+            stopDiscovery(); retry.succeeded(); nextAttempt = .distantPast
+            enterForeground()
+        } catch { status = error.localizedDescription }
     }
-    func revoke() { stop(); DevicePairing.deleteSecret(account: "phone"); secret = ""; lastConfirmed = nil; status = "Not paired" }
-    func start() {
-        stop()
-        guard DevicePairing.loadSecret(account: "phone") != nil else { status = "Enter your Mac pairing key"; return }
+    func revoke() {
+        transitionTask?.cancel(); stopDiscovery()
+        heartbeat?.cancel(); heartbeat = nil
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier)
+        DevicePairing.deleteSecret(account: "phone")
+        UserDefaults.standard.removeObject(forKey: "jarvis.phone.host")
+        UserDefaults.standard.removeObject(forKey: "jarvis.phone.lastConfirmed")
+        secret = ""; lastConfirmed = nil; status = "Not paired"
+    }
+
+    func enterForeground() {
+        foreground = true; transitionTask?.cancel(); endShortTask()
+        scheduleRefresh()
+        guard paired else { status = "Enter your Mac pairing key"; return }
         UIDevice.current.isBatteryMonitoringEnabled = true
-        let params = NWParameters.tcp; params.requiredInterfaceType = .wifi
+        startDiscovery()
+        if observers.isEmpty {
+            for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in self?.sendBattery() }
+                })
+            }
+        }
+        guard heartbeat == nil else { return }
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.foreground, self.paired else { return }
+                self.tick()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+    }
+    func enterBackground() {
+        foreground = false
+        heartbeat?.cancel(); heartbeat = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
+        scheduleRefresh()
+        guard paired, backgroundSharing, !backgroundWork else { if !backgroundWork { stopDiscovery() }; return }
+        // If iOS grants finishing time, make one bounded attempt before suspension.
+        guard shortTask == .invalid else { return }
+        shortTask = UIApplication.shared.beginBackgroundTask(withName: "JARVIS battery report") { [weak self] in
+            Task { @MainActor in self?.transitionTask?.cancel(); self?.endShortTask() }
+        }
+        guard shortTask != .invalid else { stopDiscovery(); return }
+        transitionTask = Task { [weak self] in
+            guard let self else { return }
+            await self.syncOnce()
+            self.endShortTask()
+        }
+    }
+    private func endShortTask() {
+        if shortTask != .invalid { UIApplication.shared.endBackgroundTask(shortTask); shortTask = .invalid }
+    }
+    private func scheduleRefresh() {
+        guard paired, backgroundSharing else { return }
+        guard UIApplication.shared.backgroundRefreshStatus == .available else {
+            backgroundStatus = "Background App Refresh is disabled or restricted. Updates still work while active."
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshIdentifier)
+        request.earliestBeginDate = Date().addingTimeInterval(15 * 60)
+        do {
+            // Submitting the same identifier replaces its pending request.
+            try BGTaskScheduler.shared.submit(request)
+            backgroundStatus = "Background refresh requested; iOS chooses the actual time."
+        } catch { backgroundStatus = "Could not schedule background refresh. Active updates still work." }
+    }
+    func backgroundRefresh() async {
+        scheduleRefresh()
+        guard paired, backgroundSharing, !foreground else { return }
+        await syncOnce()
+    }
+    private func syncOnce() async {
+        guard !backgroundWork, paired, !foreground, backgroundSharing else { return }
+        backgroundWork = true
+        let previous = lastConfirmed
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        defer {
+            backgroundWork = false
+            if !foreground { stopDiscovery() }
+        }
+        nextAttempt = .distantPast; startDiscovery()
+        for _ in 0..<14 {
+            guard !Task.isCancelled, !foreground, paired, backgroundSharing else { return }
+            tick()
+            if lastConfirmed != previous { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+    private func tick() {
+        if browser == nil, Date() >= nextDiscovery { startDiscovery() }
+        if Date() >= nextAttempt { sendBattery(force: false) }
+    }
+    private static func hostKey(_ endpoint: NWEndpoint) -> String? {
+        if case let .service(name, type, domain, _) = endpoint { return [name,type,domain].joined(separator: "|") }
+        return nil
+    }
+    private func startDiscovery() {
+        guard browser == nil, paired, foreground || backgroundWork else { return }
+        let parameters = NWParameters.tcp; parameters.requiredInterfaceType = .wifi
         let token = browserRevision
-        let browser = NWBrowser(for: .bonjour(type: "_jarvis-bat._tcp", domain: nil), using: params)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
+        let next = NWBrowser(for: .bonjour(type: "_jarvis-bat._tcp", domain: "local."), using: parameters)
+        next.browseResultsChangedHandler = { [weak self] results, _ in
             let endpoints = results.map(\.endpoint)
             Task { @MainActor in
                 guard let self, self.browserRevision == token, self.browser != nil else { return }
                 self.hosts = endpoints
-                if let selected = self.selectedHost, !endpoints.contains(selected) { self.selectedHost = nil }
-                if endpoints.count == 1 { self.selectedHost = endpoints.first }
+                if let selected = self.selectedHost, !endpoints.contains(selected) {
+                    self.selectedHost = nil
+                    self.connection?.cancel(); self.connection = nil
+                }
+                let saved = UserDefaults.standard.string(forKey: "jarvis.phone.host")
+                if let saved, let match = endpoints.first(where: { Self.hostKey($0) == saved }) {
+                    self.selectedHost = match
+                } else if saved == nil && endpoints.count == 1 { self.selectedHost = endpoints.first }
+                if endpoints.isEmpty { self.status = "Waiting for Mac on local Wi-Fi" }
+                else if self.selectedHost == nil { self.status = "Select your paired Mac" }
+                self.tickSend()
             }
         }
-        browser.stateUpdateHandler = { [weak self] state in
+        next.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in
                 guard let self, self.browserRevision == token else { return }
                 switch state {
-                case .failed(let error): self.status = "Discovery failed: " + error.localizedDescription
-                case .waiting(let error): self.status = "Waiting for local network: " + error.localizedDescription
+                case .failed:
+                    self.stopDiscovery(); self.nextDiscovery = .now.addingTimeInterval(10)
+                    self.status = "Local discovery failed · retrying when available"
+                case .waiting: self.status = "Waiting for local Wi-Fi or Local Network permission"
                 default: break
                 }
             }
         }
-        self.browser = browser; browser.start(queue: .global(qos: .utility)); status = "Finding your Mac"
-        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.sendBattery() }
-            })
-        }
-        task = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.sendBattery()
-                try? await Task.sleep(for: .seconds(15))
-            }
-        }
+        browser = next; status = "Finding your Mac"
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        next.start(queue: .global(qos: .utility))
     }
-    func stop() {
-        browserRevision = UUID(); task?.cancel(); task = nil; browser?.cancel(); browser = nil
-        connection?.cancel(); connection = nil; hosts = []
-        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
+    private func tickSend() { if Date() >= nextAttempt { sendBattery(force: false) } }
+    private func stopDiscovery() {
+        browserRevision = UUID(); browser?.cancel(); browser = nil
+        deadline?.cancel(); deadline = nil; connection?.cancel(); connection = nil
+        hosts = []; selectedHost = nil
         UIDevice.current.isBatteryMonitoringEnabled = false
-        if DevicePairing.loadSecret(account: "phone") != nil { status = "Paused · open companion to update" }
+        if paired && !foreground && !backgroundWork { status = "Background updates depend on iOS scheduling" }
     }
-    func sendBattery() {
-        guard browser != nil, let endpoint = selectedHost, hosts.contains(endpoint), let key = DevicePairing.loadSecret(account: "phone") else { return }
-        let battery = UIDevice.current.batteryLevel
-        guard battery >= 0 else { status = "Battery unavailable on this device"; return }
+    func sendBattery(force: Bool = true) {
+        guard paired, foreground || backgroundWork, browser != nil, connection == nil,
+              force || Date() >= nextAttempt, Date().timeIntervalSince(lastAttempt) >= 2,
+              let endpoint = selectedHost, hosts.contains(endpoint), let key = DevicePairing.loadSecret(account: "phone") else { return }
+        let battery = UIDevice.current.batteryLevel, state = UIDevice.current.batteryState
+        guard battery >= 0, state != .unknown else { status = "Waiting for battery sensor"; return }
         let p = Int((battery * 100).rounded()); percent = p
-        let state = UIDevice.current.batteryState
-        guard state != .unknown else { status = "Waiting for battery charging status"; return }
         let report = PhoneBatterySnapshot(deviceID: deviceID, deviceName: UIDevice.current.name, percent: p, charging: state == .charging || state == .full)
-        connection?.cancel()
-        let params = NWParameters.tcp; params.requiredInterfaceType = .wifi
-        let conn = NWConnection(to: endpoint, using: params); connection = conn
+        lastAttempt = .now
+        let parameters = NWParameters.tcp; parameters.requiredInterfaceType = .wifi
+        let conn = NWConnection(to: endpoint, using: parameters); connection = conn
         conn.start(queue: .global(qos: .utility))
         conn.receive(minimumIncompleteLength: 32, maximumLength: 32) { [weak self] bytes, _, _, error in
-            guard error == nil, let bytes, let payload = try? DevicePairing.seal(report, challenge: bytes, secret: key) else {
-                conn.cancel(); Task { @MainActor in if self?.connection === conn { self?.status = "Connection failed" } }; return
+            guard error == nil, let bytes, bytes.count == 32, let payload = try? DevicePairing.seal(report, challenge: bytes, secret: key) else {
+                Task { @MainActor in self?.finished(conn, endpoint: endpoint, confirmed: false) }; return
             }
             let length = UInt32(payload.count)
             let prefix = Data([UInt8((length >> 24) & 255), UInt8((length >> 16) & 255), UInt8((length >> 8) & 255), UInt8(length & 255)])
             conn.send(content: prefix + payload, completion: .contentProcessed { [weak self] error in
-                guard error == nil else {
-                    conn.cancel(); Task { @MainActor in self?.status = "Could not send report" }; return
-                }
-                conn.receive(minimumIncompleteLength: 30, maximumLength: 30) { [weak self] ack, _, _, _ in
-                    let confirmed = ack.map { DevicePairing.verifyAcknowledgement($0, challenge: bytes, secret: key) } ?? false
-                    conn.cancel()
-                    Task { @MainActor in
-                        guard let self, self.connection === conn else { return }
-                        self.status = confirmed ? "Paired · battery confirmed by Mac" : "Mac did not authenticate receipt — check key and pairing"
-                        if confirmed { self.lastConfirmed = .now }
-                    }
+                guard error == nil else { Task { @MainActor in self?.finished(conn, endpoint: endpoint, confirmed: false) }; return }
+                conn.receive(minimumIncompleteLength: 30, maximumLength: 30) { [weak self] ack, _, _, error in
+                    let valid = error == nil && (ack.map { DevicePairing.verifyAcknowledgement($0, challenge: bytes, secret: key) } ?? false)
+                    Task { @MainActor in self?.finished(conn, endpoint: endpoint, confirmed: valid) }
                 }
             })
         }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(7))
-            guard let self, self.connection === conn else { return }
-            conn.cancel()
-            if self.lastConfirmed.map({ Date().timeIntervalSince($0) > 15 }) ?? true {
-                self.status = "No authenticated update · check local network and pairing"
-            }
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(7)) } catch { return }
+            self?.finished(conn, endpoint: endpoint, confirmed: false)
         }
+    }
+    private func finished(_ conn: NWConnection, endpoint: NWEndpoint, confirmed: Bool) {
+        guard connection === conn else { conn.cancel(); return }
+        conn.cancel(); connection = nil; deadline?.cancel(); deadline = nil
+        if confirmed {
+            retry.succeeded(); lastConfirmed = .now
+            UserDefaults.standard.set(lastConfirmed, forKey: "jarvis.phone.lastConfirmed")
+            if let key = Self.hostKey(endpoint) { UserDefaults.standard.set(key, forKey: "jarvis.phone.host") }
+            status = "Paired · battery confirmed by Mac"
+        } else {
+            retry.failed(); status = "Mac did not confirm report · retrying safely"
+        }
+        nextAttempt = .now.addingTimeInterval(retry.delay)
     }
 }
 
@@ -148,6 +280,8 @@ struct PhoneScreen: View {
                     Text("Secure pairing").font(.headline)
                     SecureField("Pairing key displayed on your Mac", text: $link.secret).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                     Button("Save pairing key") { link.pair() }.buttonStyle(.borderedProminent).tint(.cyan)
+                    Toggle("Automatic background refresh", isOn: $link.backgroundSharing)
+                        Text(link.backgroundStatus).font(.caption).foregroundStyle(.secondary)
                     if !link.hosts.isEmpty {
                         Picker("Mac", selection: $link.selectedHost) {
                             Text("Select your Mac").tag(nil as NWEndpoint?)
@@ -156,7 +290,7 @@ struct PhoneScreen: View {
                         Button("Send battery now") { link.sendBattery() }
                     }
                     Button("Remove pairing", role: .destructive) { link.revoke() }
-                    Text("Open Settings on your Mac, enable battery sharing, reveal and copy the one-device enrollment key. Paste it here, save, and select your Mac. Keep this app open for fresh battery updates. No email, contacts or location are collected.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Open Settings on your Mac, enable battery sharing, reveal and copy the one-device enrollment key. Paste it here, save, and select your Mac. Reports are automatic while active and opportunistically when iOS grants background time. A suspended or force-quit app cannot guarantee updates. No email, contacts or location are collected.").font(.footnote).foregroundStyle(.secondary)
                 }.padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 25))
             }.padding(24)
         }.background(LinearGradient(colors: [.black, Color(red: 0.02, green: 0.12, blue: 0.20)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())

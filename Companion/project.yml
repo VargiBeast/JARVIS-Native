@@ -13,6 +13,7 @@ targets:
       - Phone.swift
       - ../Sources/JARVISCore/AmbientContracts.swift
       - ../Sources/JARVISCore/DeviceCrypto.swift
+      - ../Sources/JARVISCore/VoiceAudio.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jarvis.native.phone
@@ -22,6 +23,12 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: JARVIS
+        CFBundleShortVersionString: "0.7.4"
+        CFBundleVersion: "74"
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - "$(PRODUCT_BUNDLE_IDENTIFIER).battery.refresh"
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Connect to your explicitly paired JARVIS Mac to share battery level.
         NSBonjourServices:

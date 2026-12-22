@@ -10,10 +10,10 @@ Quit older JARVIS instances first. In Terminal, run each command on its own line
 cd ~/JARVIS-Native
 git switch main
 git pull --ff-only origin main
-bash scripts/run-m7.sh
+bash scripts/distribute-mac.sh
 ```
 
-The launcher prints the exact version, commit and fresh app-bundle path. If main does not exist locally, run `git fetch origin` followed by `git switch --track origin/main`. Do not run an older app in Applications at the same time.
+Open the generated DMG in dist/, drag JARVIS into Applications, then launch it normally. Alternatively, use scripts/run-m7.sh for a development build. If main does not exist locally, run `git fetch origin` followed by `git switch --track origin/main`. Do not run an older app in Applications at the same time.
 
 ## 2. Install the iPhone companion from source
 
@@ -41,7 +41,7 @@ The companion is not bundled into the Mac executable; it must be installed on th
 2. Turn on **Accept encrypted iPhone battery reports on local network**.
 3. Reveal the one-device enrollment key and copy it. Treat it as a credential. Paste it into the iPhone companion's Secure pairing field, then tap **Save pairing key**.
 4. Allow **Local Network** access when the Mac or iPhone asks. If denied, enable the app under the respective Privacy & Security settings.
-5. Select your Mac from the discovered list; tap **Send battery now**.
+5. Select your Mac from the discovered list. The companion automatically attempts the first report; **Send battery now** is only an optional manual retry. Leave **Automatic background refresh** enabled.
 6. Confirm the phone says **Paired · battery confirmed by Mac** and the Mac displays the registered name and percentage. Connect/unplug the phone to test charging state.
 
 Each new phone gets its own key using **Enroll another iPhone**. Settings lists registered devices even after they stop reporting. Remove one device to revoke that key, or revoke all keys. A new installation UUID (e.g. after reinstall) needs a fresh enrollment. An older shared-key credential is migrated to one registered device; re-pair other phones separately.
@@ -58,7 +58,7 @@ For AI-designed panels using private connected information, start Ollama and sel
 
 ## Limitations and troubleshooting
 
-- Keep the companion open for current reporting. iOS may suspend it when backgrounded/locked, and JARVIS expires reports after 45 seconds rather than guessing; it cannot guarantee always-on iPhone telemetry.
+- The companion reports automatically while active, while iOS grants brief transition time, and via opportunistic Background App Refresh. In Settings → General → Background App Refresh enable JARVIS and Wi-Fi. With Low Power Mode, a force-quit app, background restrictions or before first unlock after reboot, refresh may be unavailable. iOS—not JARVIS—decides when scheduled requests run. The requested earliest start is 15 minutes, not a promise. Returning to Wi-Fi resumes reporting when the app is allowed to execute. The Mac marks readings older than 45 seconds stale and keeps the last authenticated percentage, charging state and timestamp until enrollment is revoked.
 - Ensure both devices are on the same LAN, discovery is allowed, and the Mac firewall does not block inbound connections for JARVIS. Guest/client isolation and VPN rules can prevent Bonjour discovery.
 - If the Mac reports a keychain error, review the actual error, allow Keychain access for the freshly signed app, and try the pairing switch again.
 - If authentication fails, revoke the obsolete enrollment, generate a new key and enter it in the companion. Do not share keys or paste them into chat.

@@ -182,6 +182,7 @@ final class AmbientRuntime: ObservableObject {
 
     func start() {
         guard !started else { return }; started = true
+        DiagnosticLog.shared.record(.applicationStarted)
         voice.allowCloudSpeech = UserDefaults.standard.bool(forKey: "jarvis.voice.cloudConsent")
         voice.beforeListening = { [weak self] in
             guard let self else { return }
@@ -189,6 +190,13 @@ final class AmbientRuntime: ObservableObject {
             self.cancelContext(); self.intelligence.stopGeneration()
             self.wake.stop(); self.wakeStatus = "Wake microphone paused during speech"
         }
+        voice.beforeSpeaking = { [weak self] in
+            self?.wake.stop()
+            self?.wakeStatus = "Wake microphone paused during playback"
+        }
+        intelligence.$lastError.compactMap { $0 }.sink { _ in
+            DiagnosticLog.shared.record(.applicationError, .warning)
+        }.store(in: &subscriptions)
         intelligence.nativeCommandHandler = { [weak self] text in self?.handle(text) ?? false }
         generatedWindows.refresh = { [weak self] document in self?.refreshDocument(document, float: true) }
         generatedWindows.details = { [weak self] topic in
@@ -262,12 +270,14 @@ final class AmbientRuntime: ObservableObject {
         }
     }
     func shutdown() {
+        DiagnosticLog.shared.record(.applicationStopped)
         suspend(); timerTask?.cancel(); startupTask?.cancel(); subscriptions.removeAll()
         lifecycle.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; lifecycle.removeAll()
         started = false
     }
     private func suspend() {
         guard !suspended else { return }
+        DiagnosticLog.shared.record(.applicationSuspended)
         suspended = true; proactiveTask?.cancel(); proactiveTask = nil; voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl(); await intelligence.flushMemoryWrites() }
@@ -275,6 +285,7 @@ final class AmbientRuntime: ObservableObject {
     }
     private func resume() {
         guard started, suspended else { return }; suspended = false
+        DiagnosticLog.shared.record(.applicationResumed)
         if preferences.phoneSharing { battery.enable() }
         reconcileWake(); configureProactive()
         Task { await intelligence.refreshAvailability() }
@@ -311,6 +322,7 @@ final class AmbientRuntime: ObservableObject {
         }
     }
     func listen() {
+        guard ![.listening, .requestingMicrophone, .transcribing].contains(voice.status.phase) else { return }
         wake.stop(); cancelContext(); intelligence.stopGeneration(); showVoicePanel = !NSApp.isActive
         Task { await voice.beginListening() }
     }

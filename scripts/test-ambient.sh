@@ -115,6 +115,18 @@ check("destructive compound goal never gets automatic browser plan", DesktopGoal
 check("model cannot invent arbitrary website host", DesktopGoalPlan.siteURL("https://notrequested.com", goal: "open google") == nil)
 check("explicit host accepted without arbitrary query", DesktopGoalPlan.siteURL("https://example.com", goal: "open example.com")?.host == "example.com")
 check("URL injection rejected", DesktopGoalPlan.siteURL("https://example.com?x=secret", goal: "open example.com") == nil)
+let wav = VoiceAudio.wav16(samples: [0, 1000, -1000, 0])
+check("PCM16 WAV has finalized header and data", wav.count == 52 && VoiceAudio.validWAV(wav))
+check("truncated PCM WAV rejected", !VoiceAudio.validWAV(Data(wav.dropLast())))
+check("audio meter reflects actual amplitude", VoiceAudio.meter(0) == 0 && VoiceAudio.meter(0.1) > VoiceAudio.meter(0.01))
+var retry = BatteryRetry()
+for _ in 0..<100 { retry.failed() }
+check("battery retry bounded", retry.delay == 120)
+retry.succeeded()
+check("battery retry reset", retry.delay == 15)
+let historicalPhone = PhoneBatterySnapshot(deviceID: UUID(), deviceName: "Phone", percent: 72, charging: true, observedAt: t0)
+let historicalCard = historicalPhone.presentation(at: t0.addingTimeInterval(60))
+check("stale phone report remains visible without a live gauge", historicalCard.unavailable && historicalCard.metrics.first?.value == "72%" && historicalCard.metrics.first?.fraction == nil && historicalCard.observedAt == t0)
 print("\(passed) passed, 0 failed")
 SWIFT
 # Every platform-neutral core file is compiled, including the desktop safety policy.

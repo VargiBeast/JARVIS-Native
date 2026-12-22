@@ -30,7 +30,7 @@ private struct VoiceWakeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "waveform.circle").font(.system(size: 27, weight: .light)).foregroundStyle(.cyan)
+                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: voice.status.phase != .idle, phase: voice.status.phase).frame(width: 42, height: 42)
                 VStack(alignment: .leading) {
                     Text("J.A.R.V.I.S.").font(.headline)
                     Text(voice.status.phase.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)

@@ -189,7 +189,7 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         mlxWhisperCommand: String = "mlx_whisper",
         whisperCLIPath: String = "/opt/homebrew/bin/whisper-cli",
         whisperModelPath: String = "~/.local/share/whisper/ggml-small.bin",
-        whisperLanguage: String = "no",
+        whisperLanguage: String = "auto",
         latencyMode: String = "balanced",
         silenceTimeoutMs: Int = 1200,
         minimumSpeechMs: Int = 350,
@@ -363,5 +363,19 @@ public enum VoiceError: Error, LocalizedError, Sendable, Equatable {
         case .notConfigured(let message):
             return message
         }
+    }
+}
+
+public extension VoiceConfiguration {
+    /// Explicit voice preferences first, but Kokoro is always available as a
+    /// local fallback candidate before the final system-voice safety net.
+    func speechChain(allowFish: Bool) -> [TTSEngineKind] {
+        var chain: [TTSEngineKind] = []
+        let first: TTSEngineKind = primaryTTS == .fishAudio && !allowFish ? .kokoro : primaryTTS
+        for engine in [first, .kokoro, fallbackTTS == .fishAudio && !allowFish ? .kokoro : fallbackTTS, .system] {
+            guard (allowFish || engine != .fishAudio), !chain.contains(engine) else { continue }
+            chain.append(engine)
+        }
+        return chain
     }
 }

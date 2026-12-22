@@ -113,9 +113,15 @@ private struct BatterySettings: View {
                         HStack {
                             Label(row.name, systemImage: "iphone")
                             Spacer()
-                            if let id = row.deviceID, let phone = link.devices[id], phone.isCurrent(at: timeline.date) {
-                                Text("\(phone.percent)%").monospacedDigit().foregroundStyle(.green)
-                            } else { Text(row.deviceID == nil ? "Awaiting pairing" : "Offline").font(.caption).foregroundStyle(.secondary) }
+                            if let id = row.deviceID, let phone = link.devices[id] {
+                                let fresh = link.sharingActive && phone.isCurrent(at: timeline.date)
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    Text("\(phone.percent)% · " + (phone.charging ? "Charging" : "Not charging"))
+                                        .monospacedDigit().foregroundStyle(fresh ? Color.green : .secondary)
+                                    Text((fresh ? "Current" : "Last known · stale") + " · " + phone.observedAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                            } else { Text(row.deviceID == nil ? "Awaiting pairing" : "No report yet").font(.caption).foregroundStyle(.secondary) }
                             Button("Remove", systemImage: "xmark.circle") { pendingRemoval = row }
                                 .labelStyle(.iconOnly).buttonStyle(.plain).help("Revoke this device")
                         }
@@ -124,7 +130,7 @@ private struct BatterySettings: View {
                 Button("Revoke all device pairings", role: .destructive) { confirm = true }
                     .confirmationDialog("Revoke all devices and rotate pairing access?", isPresented: $confirm) { Button("Revoke", role: .destructive, action: revoke) }
             }
-            Text("The companion shares battery in the foreground over your local network. A Mac on Ethernet works if the iPhone is on Wi-Fi on the same LAN. Reports expire after 45 seconds.").font(.caption).foregroundStyle(.secondary)
+            Text("The companion sends automatically while active and during iOS-permitted background refresh. Mac Ethernet works on the same LAN. Readings older than 45 seconds are retained as last known, not current.").font(.caption).foregroundStyle(.secondary)
         }
         .confirmationDialog("Revoke this device?", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })) {
             Button("Revoke device", role: .destructive) {

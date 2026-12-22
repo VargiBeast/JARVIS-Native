@@ -8,7 +8,7 @@ permissions:
 jobs:
   macos:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -16,9 +16,25 @@ jobs:
       - run: xcodebuild -version
       - run: swift --version
       - run: bash scripts/test-ambient.sh
-      - run: swift test
-      - run: swift build
+      - run: swift test --jobs 2
+      - run: swift build --jobs 2 -Xswiftc -strict-concurrency=complete
+      - run: swift test -c release --jobs 2
       - run: plutil -lint Packaging/Info.plist
+      - run: bash scripts/distribute-mac.sh
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: JARVIS-macos-0.7.4
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  kokoro:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-kokoro.sh
   ios:
     runs-on: macos-15
     timeout-minutes: 25

@@ -2,430 +2,311 @@ import Combine
 import Foundation
 import JARVISCore
 
-/// Orchestrates mic → STT → (caller sends to Ollama) → TTS → playback.
+/// One microphone session, one recognition task, one ordered playback session.
 @MainActor
 public final class VoiceCoordinator: ObservableObject {
     @Published public private(set) var status = VoiceStatus()
     @Published public var configuration: VoiceConfiguration
     @Published public private(set) var outputLevel: Float = 0
+    @Published public private(set) var microphoneHealth: MicrophoneHealth?
     private var meterTask: Task<Void, Never>?
-
     private let broadcastTranscripts: Bool
     private let microphone: any MicrophoneCapturing
     private let recognizer: any SpeechRecognizing
     private let fish: FishAudioService
     private let kokoro: KokoroService
     private let playback: SpeechPlaybackService
-    @Published public var allowCloudSpeech = false {
-        didSet { if !allowCloudSpeech { stopSpeaking() } }
-    }
+    @Published public var allowCloudSpeech = false { didSet { if !allowCloudSpeech { stopSpeaking() } } }
     public var beforeListening: (@MainActor () -> Void)?
-    private var captureID = UUID()
+    public var beforeSpeaking: (@MainActor () -> Void)?
+    private var captureID = UUID(), speechID = UUID()
+    private var cancellingCapture = false
     private var playbackStop: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
     private var vadTask: Task<Void, Never>?
+    private var captureTask: Task<String?, Never>?
     private var interactionStarted: ContinuousClock.Instant?
 
-    public init(
-        configuration: VoiceConfiguration = .fromEnvironment(),
-        microphone: (any MicrophoneCapturing)? = nil,
-        recognizer: (any SpeechRecognizing)? = nil,
-        fish: FishAudioService = FishAudioService(),
-        kokoro: KokoroService = KokoroService(),
-        playback: SpeechPlaybackService = SpeechPlaybackService(),
-        broadcastTranscripts: Bool = true
-    ) {
+    public init(configuration: VoiceConfiguration = .fromEnvironment(),
+                microphone: (any MicrophoneCapturing)? = nil,
+                recognizer: (any SpeechRecognizing)? = nil,
+                fish: FishAudioService = FishAudioService(), kokoro: KokoroService = KokoroService(),
+                playback: SpeechPlaybackService = SpeechPlaybackService(), broadcastTranscripts: Bool = true) {
         var config = configuration
-        if config.fishVoiceID.isEmpty {
-            config.fishVoiceID = JARVISVoiceIDs.fishPrimary
-        }
-        if config.fishModel.isEmpty || config.fishModel == "s2.1-pro-free" {
-            config.fishModel = FishAudioService.recommendedFreeModel
-        }
-        self.configuration = config
-        self.broadcastTranscripts = broadcastTranscripts
-        self.microphone = microphone ?? MicrophoneService()
-        self.recognizer = recognizer ?? HybridSpeechRecognitionService()
-        self.fish = fish
-        self.kokoro = kokoro
-        self.playback = playback
+        if config.fishVoiceID.isEmpty { config.fishVoiceID = JARVISVoiceIDs.fishPrimary }
+        if config.fishModel.isEmpty || config.fishModel == "s2.1-pro-free" { config.fishModel = FishAudioService.recommendedFreeModel }
+        self.configuration = config; self.broadcastTranscripts = broadcastTranscripts
+        self.microphone = microphone ?? MicrophoneService(); self.recognizer = recognizer ?? HybridSpeechRecognitionService()
+        self.fish = fish; self.kokoro = kokoro; self.playback = playback
         refreshCredentialStatus()
     }
-
-    public func refreshCredentialStatus() {
-        status.fishKeySource = configuration.fishAPIKeySource.rawValue
-    }
-
+    public func refreshCredentialStatus() { status.fishKeySource = configuration.fishAPIKeySource.rawValue }
     public func refreshMicrophonePermission() async {
         status.microphonePermissionGranted = await microphone.requestPermission()
+        DiagnosticLog.shared.record(.microphonePermission, value: status.microphonePermissionGranted == true ? 1 : 0)
     }
 
     public func beginListening() async {
-        guard ![.listening, .transcribing, .requestingMicrophone].contains(status.phase) else { return }
+        guard !cancellingCapture, captureTask == nil,
+              ![.listening, .transcribing, .requestingMicrophone].contains(status.phase) else { return }
         beforeListening?()
         stopSpeaking()
-        captureID = UUID()
-        let session = captureID
-        vadTask?.cancel()
-        status.lastError = nil
-        status.phase = .requestingMicrophone
-        status.inputLevel = 0
+        let session = UUID(); captureID = session
+        vadTask?.cancel(); status.lastError = nil; status.lastTranscript = nil; status.metrics = .init()
+        status.phase = .requestingMicrophone; status.inputLevel = 0; microphoneHealth = nil
         interactionStarted = .now
-        let micStart = ContinuousClock.now
+        let start = ContinuousClock.now
         do {
             await playbackStop?.value
-            guard captureID == session else { return }
-            try await microphone.startRecording()
-            guard captureID == session else { await microphone.cancel(); return }
+            guard session == captureID, !Task.isCancelled else { return }
+            try await DiagnosticContext.$session.withValue(session) { try await microphone.startRecording() }
+            guard session == captureID, !Task.isCancelled else { return }
             status.microphonePermissionGranted = true
-            status.metrics.microphoneStartMs = elapsedMs(since: micStart)
+            status.metrics.microphoneStartMs = elapsedMs(since: start)
+            microphoneHealth = await microphone.health()
+            guard session == captureID else { return }
             status.phase = .listening
-            startVADMonitor()
-        } catch let error as VoiceError {
-            status.phase = .error
-            status.lastError = error.localizedDescription
-            if case .microphonePermissionDenied = error {
-                status.microphonePermissionGranted = false
-            }
+            DiagnosticLog.shared.record(.orbListening, session: session)
+            startVADMonitor(session)
         } catch {
-            status.phase = .error
-            status.lastError = "[Microphone] \(error.localizedDescription)"
+            guard session == captureID else { return }
+            if error is CancellationError { status.phase = .idle; return }
+            status.phase = .error; status.lastError = error.localizedDescription
+            if (error as? VoiceError) == .microphonePermissionDenied { status.microphonePermissionGranted = false }
+            DiagnosticLog.shared.record(.microphoneError, .error, session: session, value: (error as NSError).code)
+            DiagnosticLog.shared.record(.orbError, .warning, session: session)
         }
     }
 
     public func endListeningAndTranscribe() async -> String? {
-        vadTask?.cancel()
-        vadTask = nil
+        vadTask?.cancel(); vadTask = nil
         if status.phase == .requestingMicrophone { await cancelListening(); return nil }
         guard status.phase == .listening else { return nil }
         return await finishCaptureAndTranscribe()
     }
-
     public func cancelListening() async {
-        captureID = UUID()
-        vadTask?.cancel()
-        vadTask = nil
-        if !broadcastTranscripts {
-            status.lastTranscript = nil
-            markProcessingComplete()
-        }
+        guard !cancellingCapture else { return }
+        cancellingCapture = true
+        let cancelled = captureID; captureID = UUID()
+        vadTask?.cancel(); vadTask = nil; captureTask?.cancel()
         await microphone.cancel()
-        if status.phase == .listening || status.phase == .requestingMicrophone || status.phase == .transcribing {
-            status.phase = .idle
-            status.inputLevel = 0
-        }
+        status.inputLevel = 0; microphoneHealth = nil
+        if !broadcastTranscripts { status.lastTranscript = nil }
+        if [.listening, .requestingMicrophone, .transcribing, .processing].contains(status.phase) { status.phase = .idle }
+        cancellingCapture = false
+        DiagnosticLog.shared.record(.recognitionCancelled, session: cancelled)
+        DiagnosticLog.shared.record(.orbIdle, session: cancelled)
     }
 
-    public func speak(_ text: String, permitCloudForUtterance: Bool = true) {
+    public func testKokoro() {
+        speak("Good evening, boss. This is the local Kokoro voice test.", permitCloudForUtterance: false, testOnly: .kokoro)
+    }
+    public func speak(_ text: String, permitCloudForUtterance: Bool = true, testOnly: TTSEngineKind? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        stopSpeaking()
+        guard !trimmed.isEmpty, !cancellingCapture, ![.listening, .requestingMicrophone, .transcribing].contains(status.phase) else { return }
+        beforeSpeaking?(); stopSpeaking()
+        let session = UUID(); speechID = session
+        status.phase = .speaking // reserve the audio output before async generation starts
         speakTask = Task { [weak self, stop = playbackStop] in
             await stop?.value
-            guard !Task.isCancelled else { return }
-            await self?.runSpeak(trimmed, permitCloud: permitCloudForUtterance)
+            guard !Task.isCancelled, let self, self.speechID == session else { return }
+            await DiagnosticContext.$session.withValue(session) { await self.runSpeak(trimmed, permitCloud: permitCloudForUtterance, session: session, testOnly: testOnly) }
         }
     }
-
     public func stopSpeaking() {
-        speakTask?.cancel()
-        speakTask = nil
-        meterTask?.cancel()
-        meterTask = nil
-        outputLevel = 0
+        let old = speechID; speechID = UUID()
+        speakTask?.cancel(); speakTask = nil; meterTask?.cancel(); meterTask = nil; outputLevel = 0
         playbackStop = Task { [playback, previous = playbackStop] in
-            await previous?.value
-            await playback.stop()
+            await previous?.value; await playback.stop()
         }
         if status.phase == .speaking {
             status.phase = .idle
+            DiagnosticLog.shared.record(.ttsCancelled, session: old)
+            DiagnosticLog.shared.record(.orbIdle, session: old)
         }
     }
+    public func markProcessingComplete() { if status.phase == .processing { status.phase = .idle } }
 
-    public func markProcessingComplete() {
-        if status.phase == .processing { status.phase = .idle }
-    }
-
-    private func startVADMonitor() {
+    private func startVADMonitor(_ session: UUID) {
         vadTask?.cancel()
-        let threshold = configuration.speechRMSThreshold
-        let silenceLimit = configuration.silenceTimeoutMs
-        let minSpeech = configuration.minimumSpeechMs
-        let maxRecord = configuration.maxRecordingMs
-
+        let threshold = min(0.10, max(0.005, configuration.speechRMSThreshold))
+        let silenceLimit = min(3000, max(700, configuration.silenceTimeoutMs))
+        let minimum = min(1000, max(100, configuration.minimumSpeechMs))
+        let maximum = min(60_000, max(3000, configuration.maxRecordingMs))
         vadTask = Task { [weak self] in
             guard let self else { return }
-            var speechSeen = false
-            var silenceAccumMs = 0
-            var speechAccumMs = 0
-            var elapsedMsTotal = 0
-            let tick = 50
-
+            var speech = 0, silence = 0, elapsed = 0
+            var noise: Float = 0.002
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(tick) * 1_000_000)
-                guard !Task.isCancelled, self.isStillListening() else { return }
-
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard self.captureID == session, self.status.phase == .listening else { return }
                 let level = await self.microphone.currentLevel()
-                guard !Task.isCancelled, self.isStillListening() else { return }
-                self.publishLevel(level)
-                elapsedMsTotal += tick
-
-                if level >= threshold {
-                    speechSeen = true
-                    speechAccumMs += tick
-                    silenceAccumMs = 0
-                } else if speechSeen {
-                    silenceAccumMs += tick
+                let health = await self.microphone.health()
+                guard !Task.isCancelled, self.captureID == session, self.status.phase == .listening else { return }
+                elapsed += 50; self.status.inputLevel = level; self.microphoneHealth = health
+                if let health, (!health.running || (health.secondsSinceBuffer ?? 10) > 1.8) {
+                    self.vadTask = nil
+                    await self.microphone.cancel()
+                    guard self.captureID == session else { return }
+                    self.status.phase = .error; self.status.inputLevel = 0
+                    self.status.lastError = "The microphone stopped delivering audio. Check Sound → Input, then start listening again."
+                    DiagnosticLog.shared.record(.microphoneBufferMissing, .error, session: session)
+                    return
                 }
-
-                if (speechSeen && speechAccumMs >= minSpeech && silenceAccumMs >= silenceLimit)
-                    || elapsedMsTotal >= maxRecord {
-                    _ = await self.endListeningAndTranscribeFromVAD()
+                if speech == 0 && level < threshold { noise = noise * 0.9 + level * 0.1 }
+                let adaptive = min(threshold, max(0.005, noise * 2.8))
+                if level >= adaptive { speech += 50; silence = 0 }
+                else if speech > 0 { silence += 50 }
+                if speech >= minimum && silence >= silenceLimit || elapsed >= maximum {
+                    self.vadTask = nil
+                    let text = await self.finishCaptureAndTranscribe()
+                    if self.broadcastTranscripts, self.captureID == session, let text {
+                        NotificationCenter.default.post(name: .jarvisVoiceTranscriptReady, object: nil, userInfo: ["transcript": text])
+                    }
+                    return
+                }
+                if elapsed >= 8000 && speech == 0 {
+                    self.vadTask = nil; await self.microphone.cancel()
+                    guard self.captureID == session else { return }
+                    self.status.phase = .error; self.status.inputLevel = 0
+                    self.status.lastError = "No speech heard. Check the microphone input level and try again."
+                    DiagnosticLog.shared.record(.recognitionNoSpeech, .warning, session: session)
                     return
                 }
             }
         }
-    }
-
-    private func isStillListening() -> Bool { status.phase == .listening }
-    private func publishLevel(_ level: Float) { status.inputLevel = level }
-
-    private func endListeningAndTranscribeFromVAD() async -> String? {
-        vadTask = nil
-        guard status.phase == .listening else { return nil }
-        let text = await finishCaptureAndTranscribe()
-        if broadcastTranscripts, let text {
-            NotificationCenter.default.post(
-                name: .jarvisVoiceTranscriptReady,
-                object: nil,
-                userInfo: ["transcript": text]
-            )
-        }
-        return text
     }
 
     private func finishCaptureAndTranscribe() async -> String? {
-        let session = captureID
-        status.phase = .transcribing
-        status.inputLevel = 0
-        let t0 = ContinuousClock.now
-        do {
-            let wav = try await microphone.stopRecording()
-            guard session == captureID, !Task.isCancelled else { return nil }
-            let text = try await recognizer.transcribe(audioWAV: wav, configuration: configuration)
-            guard session == captureID, !Task.isCancelled else { return nil }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                // Silence / no speech — return to idle without a red error pill.
-                status.phase = .idle
-                status.lastError = nil
-                status.lastTranscript = nil
-                JARVISLogger.info("STT: empty transcript (no speech)")
-                return nil
+        guard status.phase == .listening, captureTask == nil else { return nil }
+        let session = captureID; status.phase = .transcribing; status.inputLevel = 0
+        DiagnosticLog.shared.record(.orbThinking, session: session)
+        let config = configuration
+        let task = Task { [weak self] () -> String? in
+            guard let self else { return nil }
+            return await DiagnosticContext.$session.withValue(session) {
+                let start = ContinuousClock.now
+                do {
+                    let wav = try await self.microphone.stopRecording()
+                    try Task.checkCancellation()
+                    guard self.captureID == session else { return nil }
+                    DiagnosticLog.shared.record(.recognitionStarting, value: wav.count)
+                    let text = try await self.recognizer.transcribe(audioWAV: wav, configuration: config)
+                    try Task.checkCancellation()
+                    guard self.captureID == session else { return nil }
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { throw VoiceError.emptyTranscript }
+                    self.status.metrics.transcriptionMs = self.elapsedMs(since: start)
+                    self.status.lastTranscript = trimmed; self.status.lastError = nil; self.status.phase = .processing
+                    DiagnosticLog.shared.record(.recognitionCompleted, value: Int(self.elapsedMs(since: start)))
+                    return trimmed
+                } catch {
+                    guard self.captureID == session, !Task.isCancelled else { return nil }
+                    self.status.phase = .error; self.status.lastTranscript = nil
+                    self.status.lastError = (error as? VoiceError) == .emptyTranscript ? "No speech recognized. Check the microphone and selected language, then try again." : error.localizedDescription
+                    DiagnosticLog.shared.record((error as? VoiceError) == .emptyTranscript ? .recognitionNoSpeech : .recognitionError, .warning, value: (error as NSError).code)
+                    return nil
+                }
             }
-            status.metrics.transcriptionMs = elapsedMs(since: t0)
-            status.lastTranscript = trimmed
-            status.lastError = nil
-            status.phase = .processing
-            return trimmed
-        } catch VoiceError.emptyTranscript {
-            guard session == captureID else { return nil }
-            status.phase = .idle
-            status.lastError = nil
-            status.lastTranscript = nil
-            JARVISLogger.info("STT: empty transcript (no speech)")
-            return nil
-        } catch let error as VoiceError {
-            guard session == captureID else { return nil }
-            status.phase = .error
-            status.lastError = error.localizedDescription
-            return nil
-        } catch {
-            guard session == captureID else { return nil }
-            status.phase = .error
-            status.lastError = "[STT] \(error.localizedDescription)"
-            return nil
         }
+        captureTask = task
+        let result = await task.value
+        captureTask = nil
+        return captureID == session ? result : nil
     }
 
-    private func runSpeak(_ text: String, permitCloud: Bool) async {
-        status.phase = .speaking
-        meterTask?.cancel()
+    private func runSpeak(_ text: String, permitCloud: Bool, session: UUID, testOnly: TTSEngineKind?) async {
+        status.usingFallback = false; status.lastError = nil; status.activeEngine = nil
+        status.metrics.timeToFirstAudioMs = nil; status.metrics.speechGenerationMs = nil; status.metrics.playbackMs = nil
+        status.metrics.engineUsed = nil; status.metrics.usedFallback = false
+        refreshCredentialStatus()
+        let config = configuration
+        let allowFish = allowCloudSpeech && permitCloud
+        let chain = testOnly.map { [$0] } ?? config.speechChain(allowFish: allowFish)
+        let start = ContinuousClock.now
+        DiagnosticLog.shared.record(.ttsStarting)
         meterTask = Task { [weak self, playback] in
+            var smooth: Float = 0
             while !Task.isCancelled {
                 let level = await playback.currentLevel()
-                guard !Task.isCancelled, let self else { return }
-                self.outputLevel = level
-                try? await Task.sleep(for: .milliseconds(40))
+                guard !Task.isCancelled, let self, self.speechID == session else { return }
+                smooth = 0.55 * level + 0.45 * smooth
+                self.outputLevel = smooth
+                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
             }
         }
-        status.usingFallback = false
-        status.lastError = nil
-        status.activeEngine = nil
-        refreshCredentialStatus()
-
-        let t0 = ContinuousClock.now
-        var firstAudioLogged = false
-        status.metrics.timeToFirstAudioMs = nil
-        status.metrics.speechGenerationMs = nil
-        status.metrics.playbackMs = nil
         defer {
-            // A cancelled previous utterance must not reset a newer meter.
-            if !Task.isCancelled {
-                meterTask?.cancel()
-                meterTask = nil
-                outputLevel = 0
-            }
+            if speechID == session { meterTask?.cancel(); meterTask = nil; outputLevel = 0 }
         }
-        let primary: TTSEngineKind = configuration.primaryTTS == .fishAudio && !(allowCloudSpeech && permitCloud)
-            ? .system : configuration.primaryTTS
-        let fallback: TTSEngineKind = configuration.fallbackTTS == .fishAudio && !(allowCloudSpeech && permitCloud)
-            ? .system : configuration.fallbackTTS
-
-        if primary == .fishAudio {
-            let source = configuration.fishAPIKeySource
-            status.fishKeySource = source.rawValue
-            JARVISLogger.info(source == .missing
-                ? "TTS: Fish primary selected but API key missing"
-                : "TTS: Fish API key available via \(source.rawValue); model=\(configuration.fishModel)")
-        }
-
-        do {
-            try await speakWithEngine(primary, text: text, t0: t0, firstAudioLogged: &firstAudioLogged)
-            try Task.checkCancellation()
-            status.metrics.engineUsed = primary.displayName
-            status.activeEngine = primary.displayName
-            let consentFallback = primary != configuration.primaryTTS
-            status.metrics.usedFallback = consentFallback
-            status.usingFallback = consentFallback
-            if consentFallback { status.lastError = "Fish Audio was not permitted for this response; used local system speech." }
-            JARVISLogger.info("TTS engine used: \(primary.displayName) (primary)")
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            let primaryError = error.localizedDescription
-            JARVISLogger.error("TTS primary failed")
-
-            if fallback != primary && !firstAudioLogged {
-                do {
-                    status.usingFallback = true
-                    try await speakWithEngine(fallback, text: text, t0: t0, firstAudioLogged: &firstAudioLogged)
-                    try Task.checkCancellation()
-                    status.metrics.engineUsed = fallback.displayName
-                    status.activeEngine = fallback.displayName
-                    status.metrics.usedFallback = true
-                    status.lastError = "\(primaryError) → fell back to \(fallback.displayName)"
-                    JARVISLogger.info("TTS engine used: \(fallback.displayName) (configured fallback)")
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    status.phase = .error
-                    status.lastError = "\(primaryError) | Fallback \(fallback.displayName) failed: \(error.localizedDescription)"
-                    status.activeEngine = nil
-                    status.metrics.engineUsed = nil
-                    return
-                }
-            } else {
-                status.phase = .error
-                status.lastError = primaryError
-                status.activeEngine = nil
-                status.metrics.engineUsed = nil
+        var errors: [String] = []
+        for engine in chain {
+            guard speechID == session, !Task.isCancelled else { return }
+            status.activeEngine = engine.displayName
+            status.usingFallback = testOnly == nil && engine != config.primaryTTS
+            if status.usingFallback { DiagnosticLog.shared.record(.ttsFallback, .warning) }
+            do {
+                try await speakWithEngine(engine, text: text, configuration: config, allowFish: allowFish, start: start)
+                try Task.checkCancellation()
+                guard speechID == session else { return }
+                status.metrics.engineUsed = engine.displayName; status.metrics.usedFallback = status.usingFallback
+                if !errors.isEmpty { status.lastError = errors.joined(separator: " | ") + " → Used " + engine.displayName }
+                else if testOnly == nil && engine != config.primaryTTS { status.lastError = "Cloud speech not permitted for this response; used " + engine.displayName }
+                if let interactionStarted { status.metrics.totalInteractionMs = elapsedMs(since: interactionStarted) }
+                status.phase = .idle
+                DiagnosticLog.shared.record(.ttsCompleted)
+                DiagnosticLog.shared.record(.orbIdle)
                 return
+            } catch {
+                guard speechID == session, !Task.isCancelled, !(error is CancellationError), (error as? VoiceError) != .cancelled else { return }
+                errors.append(engine.displayName + ": " + error.localizedDescription)
+                DiagnosticLog.shared.record(.ttsError, .warning, value: (error as NSError).code)
+                // Once any audio played, never repeat the whole answer in another voice.
+                if await playback.hasStartedAudio() { errors.append("Stopped after partial playback; no duplicate speech."); break }
             }
         }
-
-        if let start = interactionStarted {
-            status.metrics.totalInteractionMs = elapsedMs(since: start)
-        }
-        status.phase = .idle
+        guard speechID == session, !Task.isCancelled else { return }
+        status.phase = .error; status.activeEngine = nil; status.lastError = errors.joined(separator: " | ")
+        DiagnosticLog.shared.record(.orbError, .error)
     }
 
-    private func speakWithEngine(
-        _ engine: TTSEngineKind,
-        text: String,
-        t0: ContinuousClock.Instant,
-        firstAudioLogged: inout Bool
-    ) async throws {
-        status.activeEngine = engine.displayName
+    private func speakWithEngine(_ engine: TTSEngineKind, text: String, configuration: VoiceConfiguration,
+                                 allowFish: Bool, start: ContinuousClock.Instant) async throws {
         switch engine {
-        case .fishAudio:
-            guard allowCloudSpeech, configuration.hasFishAPIKey else { throw VoiceError.fishAudioUnauthorized }
-            var voiceID = configuration.fishVoiceID.trimmingCharacters(in: .whitespacesAndNewlines)
-            if voiceID.isEmpty { voiceID = JARVISVoiceIDs.fishPrimary }
-            var config = configuration
-            config.fishVoiceID = voiceID
-            if config.fishModel.isEmpty || config.fishModel == "s2.1-pro-free" {
-                config.fishModel = FishAudioService.recommendedFreeModel
-            }
-
-            let chunks = FishAudioService.splitSentences(text)
-            let parts = chunks.isEmpty ? [text] : chunks
-            guard !parts.isEmpty else { return }
-
-            var nextIndex = 0
-            var prefetch: Task<(Data, String), Error> = Task {
-                try await self.fish.synthesize(text: parts[0], configuration: config)
-            }
-
-            defer { prefetch.cancel() }
-            while nextIndex < parts.count {
-                try Task.checkCancellation()
-                let current = prefetch
-                let (data, mime) = try await withTaskCancellationHandler {
-                    try await current.value
-                } onCancel: { current.cancel() }
-                try Task.checkCancellation()
-                if !firstAudioLogged {
-                    status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
-                    firstAudioLogged = true
-                }
-
-                nextIndex += 1
-                if nextIndex < parts.count {
-                    let idx = nextIndex
-                    prefetch = Task {
-                        try await self.fish.synthesize(text: parts[idx], configuration: config)
-                    }
-                }
-
-                let playbackStart = ContinuousClock.now
-                try await playback.play(data: data, mimeType: mime)
-                try Task.checkCancellation()
-                status.metrics.playbackMs = (status.metrics.playbackMs ?? 0) + elapsedMs(since: playbackStart)
-            }
-
-        case .kokoro:
-            let (data, mime) = try await kokoro.synthesize(text: text, configuration: configuration)
+        case .fishAudio: DiagnosticLog.shared.record(.ttsFish)
+        case .kokoro: DiagnosticLog.shared.record(.ttsKokoro)
+        case .system: DiagnosticLog.shared.record(.ttsSystem)
+        }
+        let parts = FishAudioService.splitSentences(text, maxChunkCharacters: engine == .fishAudio ? 500 : 1600)
+        for part in parts.isEmpty ? [text] : parts {
             try Task.checkCancellation()
-            if !firstAudioLogged {
-                status.metrics.timeToFirstAudioMs = elapsedMs(since: t0)
-                firstAudioLogged = true
+            let playStart: ContinuousClock.Instant
+            if engine == .system {
+                playStart = .now
+                DiagnosticLog.shared.record(.orbSpeaking)
+                let rate = configuration.speechRate.isFinite ? min(1.5, max(0.65, configuration.speechRate)) : 1
+                try await playback.playSystemSpeech(part, rate: Float(0.5 * rate))
+            } else {
+                let audio: (Data, String)
+                if engine == .fishAudio {
+                    guard allowFish, allowCloudSpeech, configuration.hasFishAPIKey else { throw VoiceError.fishAudioUnauthorized }
+                    audio = try await fish.synthesize(text: part, configuration: configuration)
+                } else { audio = try await kokoro.synthesize(text: part, configuration: configuration) }
+                try Task.checkCancellation()
+                if status.metrics.timeToFirstAudioMs == nil { status.metrics.timeToFirstAudioMs = elapsedMs(since: start) }
+                status.metrics.speechGenerationMs = elapsedMs(since: start)
+                DiagnosticLog.shared.record(.orbSpeaking)
+                playStart = .now
+                try await playback.play(data: audio.0, mimeType: audio.1)
             }
-            status.metrics.speechGenerationMs = elapsedMs(since: t0)
-            let playbackStart = ContinuousClock.now
-            try await playback.play(data: data, mimeType: mime)
             try Task.checkCancellation()
-            status.metrics.playbackMs = elapsedMs(since: playbackStart)
-
-        case .system:
-            // AVSpeechSynthesizer has no audio-ready callback on this path.
-            firstAudioLogged = true
-            let playbackStart = ContinuousClock.now
-            try await playback.playSystemSpeech(text)
-            try Task.checkCancellation()
-            status.metrics.playbackMs = elapsedMs(since: playbackStart)
+            status.metrics.playbackMs = (status.metrics.playbackMs ?? 0) + elapsedMs(since: playStart)
         }
     }
-
     private func elapsedMs(since start: ContinuousClock.Instant) -> Double {
         let duration = start.duration(to: .now)
-        return Double(duration.components.seconds) * 1000.0
-            + Double(duration.components.attoseconds) / 1e15
+        return Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
 }
-
 public extension Notification.Name {
     static let jarvisVoiceTranscriptReady = Notification.Name("jarvisVoiceTranscriptReady")
 }

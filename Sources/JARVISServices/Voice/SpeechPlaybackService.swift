@@ -26,8 +26,9 @@ public actor SpeechPlaybackService: SpeechPlaying {
     private var draining = false
     private var cancelled = false
     private let synthesizer = AVSpeechSynthesizer()
-    private var synthDelegate: SynthDelegate?
-    private var playContinuation: CheckedContinuation<Void, Error>?
+    private var renderer: SystemSpeechRender?
+    private var audioStarted = false
+    public func hasStartedAudio() -> Bool { audioStarted }
     private var generation: UInt64 = 0
 
     public init() {}
@@ -35,7 +36,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
     public var isPlaying: Bool {
         if let player, player.isPlaying { return true }
         if currentItem != nil || !queue.isEmpty { return true }
-        return synthesizer.isSpeaking
+        return renderer != nil
     }
 
     public func currentLevel() -> Float {
@@ -63,27 +64,47 @@ public actor SpeechPlaybackService: SpeechPlaying {
         }
     }
 
+    /// Render Apple's speech into PCM first, then play it through the same actual
+    /// metered audio path as Kokoro/Fish. No synthetic speaking amplitude.
     public func playSystemSpeech(_ text: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate) async throws {
         try Task.checkCancellation()
+        let previouslyStarted = audioStarted
         await stop()
+        audioStarted = previouslyStarted
         try Task.checkCancellation()
-        cancelled = false
-        generation &+= 1
-        let current = generation
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            self.playContinuation = cont
-            self.synthDelegate = SynthDelegate { [weak self] in
-                Task { await self?.finishSynth(generation: current) }
-            }
-            let utterance = AVSpeechUtterance(string: text)
-            utterance.rate = rate
-            utterance.pitchMultiplier = 0.95
-            if let voice = AVSpeechSynthesisVoice(language: "en-GB") {
-                utterance.voice = voice
-            }
-            synthesizer.delegate = synthDelegate
-            synthesizer.speak(utterance)
+        let token = generation
+        let render = SystemSpeechRender()
+        renderer = render
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, rate))
+        utterance.pitchMultiplier = 0.95
+        if let voice = AVSpeechSynthesisVoice(language: "en-GB") { utterance.voice = voice }
+        let timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            await self?.expireRender(token)
         }
+        let data: Data
+        do {
+            data = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { cont in
+                    guard render.attach(cont) else { cont.resume(throwing: CancellationError()); return }
+                    synthesizer.write(utterance) { buffer in render.receive(buffer) }
+                }
+            } onCancel: { render.fail(CancellationError()) }
+        } catch {
+            timeout.cancel()
+            if token == generation { renderer = nil; synthesizer.stopSpeaking(at: .immediate) }
+            throw error
+        }
+        timeout.cancel()
+        guard token == generation, !Task.isCancelled else { throw CancellationError() }
+        renderer = nil
+        try await play(data: data, mimeType: "audio/x-caf")
+    }
+    private func expireRender(_ token: UInt64) {
+        guard generation == token, let renderer else { return }
+        renderer.fail(VoiceError.playbackFailed("System speech rendering timed out."))
+        synthesizer.stopSpeaking(at: .immediate)
     }
 
     public func stop() async {
@@ -102,10 +123,9 @@ public actor SpeechPlaybackService: SpeechPlaying {
             activePlayCont = nil
             cont.resume(throwing: VoiceError.cancelled)
         }
-        if let cont = playContinuation {
-            playContinuation = nil
-            cont.resume(throwing: VoiceError.cancelled)
-        }
+        renderer?.fail(CancellationError()); renderer = nil
+        audioStarted = false
+        DiagnosticLog.shared.record(.playbackStopped)
         player?.stop()
         player = nil
         retainedPlayerDelegate = nil
@@ -157,6 +177,13 @@ public actor SpeechPlaybackService: SpeechPlaying {
         audioPlayer.volume = 1.0
         player = audioPlayer
 
+        let duration = max(5, audioPlayer.duration + 5)
+        let itemID = item.id
+        let watchdog = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+            await self?.finishPlayer(expectedID: itemID, success: false)
+        }
+        defer { watchdog.cancel() }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             self.activePlayCont = cont
             let expectedID = item.id
@@ -172,6 +199,9 @@ public actor SpeechPlaybackService: SpeechPlaying {
                 self.player = nil
                 self.retainedPlayerDelegate = nil
                 cont.resume(throwing: VoiceError.playbackFailed("AVAudioPlayer failed to start"))
+            } else {
+                audioStarted = true
+                DiagnosticLog.shared.record(.playbackStarted, value: Int(audioPlayer.duration * 1000))
             }
         }
     }
@@ -180,19 +210,12 @@ public actor SpeechPlaybackService: SpeechPlaying {
         guard currentItem?.id == expectedID else { return }
         if let cont = activePlayCont {
             activePlayCont = nil
-            if success { cont.resume() }
-            else { cont.resume(throwing: VoiceError.playbackFailed("Audio decode failed")) }
+            if success { DiagnosticLog.shared.record(.playbackFinished); cont.resume() }
+            else { DiagnosticLog.shared.record(.playbackError, .error); cont.resume(throwing: VoiceError.playbackFailed("Audio decode failed or playback timed out")) }
         }
+        player?.stop()
         player = nil
         retainedPlayerDelegate = nil
-    }
-
-    private func finishSynth(generation: UInt64) {
-        guard generation == self.generation else { return }
-        if let cont = playContinuation {
-            playContinuation = nil
-            cont.resume()
-        }
     }
 
     private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
@@ -202,10 +225,55 @@ public actor SpeechPlaybackService: SpeechPlaying {
         nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { onFinish(false) }
     }
 
-    private final class SynthDelegate: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-        let onFinish: @Sendable () -> Void
-        init(onFinish: @escaping @Sendable () -> Void) { self.onFinish = onFinish }
-        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish() }
-        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onFinish() }
+}
+
+/// Owns one bounded temporary CAF, and closes the writer before reading it.
+/// Apple's callback delivers an empty PCM buffer at completion.
+private final class SystemSpeechRender: @unchecked Sendable {
+    private let lock = NSLock()
+    private let url = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis-system-\(UUID()).caf")
+    private var file: AVAudioFile?
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var settled = false
+    private var frames: Int64 = 0
+    func attach(_ cont: CheckedContinuation<Data, Error>) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !settled else { return false }
+        continuation = cont; return true
+    }
+    func receive(_ buffer: AVAudioBuffer) {
+        lock.lock()
+        guard !settled else { lock.unlock(); return }
+        guard let pcm = buffer as? AVAudioPCMBuffer else {
+            lock.unlock(); fail(VoiceError.playbackFailed("System voice returned an invalid buffer.")); return
+        }
+        if pcm.frameLength == 0 {
+            settled = true
+            let cont = continuation; continuation = nil; file = nil
+            let count = frames
+            lock.unlock()
+            defer { try? FileManager.default.removeItem(at: url) }
+            do {
+                guard count > 0 else { throw VoiceError.playbackFailed("System voice generated no audio.") }
+                let data = try Data(contentsOf: url)
+                cont?.resume(returning: data)
+            } catch { cont?.resume(throwing: error) }
+            return
+        }
+        do {
+            if file == nil { file = try AVAudioFile(forWriting: url, settings: pcm.format.settings, commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved) }
+            frames += Int64(pcm.frameLength)
+            guard frames <= 12_000_000 else { throw VoiceError.playbackFailed("System speech exceeded the audio limit.") }
+            try file?.write(from: pcm)
+            lock.unlock()
+        } catch { lock.unlock(); fail(error) }
+    }
+    func fail(_ error: any Error) {
+        lock.lock()
+        guard !settled else { lock.unlock(); return }
+        settled = true; file = nil; let cont = continuation; continuation = nil
+        lock.unlock()
+        try? FileManager.default.removeItem(at: url)
+        cont?.resume(throwing: error)
     }
 }

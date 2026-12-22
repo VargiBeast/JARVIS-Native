@@ -109,7 +109,7 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 13) {
             Button { runtime.listen() } label: {
-                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active)
+                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
                     .frame(width: 42, height: 42)
             }.buttonStyle(.plain).help("Talk to JARVIS").accessibilityLabel("Talk to JARVIS")
             VStack(alignment: .leading, spacing: 3) {
@@ -148,7 +148,7 @@ struct ContentView: View {
         VStack(spacing: 22) {
             Spacer(minLength: 8)
             Button { runtime.listen() } label: {
-                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active)
+                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
                     .frame(width: 150, height: 150)
             }.buttonStyle(.plain).help("Start listening")
             VStack(spacing: 8) {
@@ -350,34 +350,71 @@ private struct TransparentChatWindow: NSViewRepresentable {
     }
 }
 
+/// A layered energy sphere. Motion indicates state; only captured/played
+/// amplitude drives the reactive surface. No invented audio waveform.
 struct AmbientCore: View {
     let level: Float
     let active: Bool
+    var phase: VoicePhase = .idle
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
+    private var audible: Bool { phase == .listening || phase == .speaking }
+    private var thinking: Bool { phase == .processing || phase == .transcribing || phase == .requestingMicrophone }
+    private var accent: Color {
+        if phase == .error { return .orange }
+        if phase == .listening { return Color(red: 0.32, green: 0.95, blue: 0.86) }
+        if thinking { return Color(red: 0.49, green: 0.62, blue: 1) }
+        return Color(red: 0.24, green: 0.77, blue: 1)
+    }
     var body: some View {
-        GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height)
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || !active || scenePhase != .active)) { tick in
-                let phase = reduced || !active ? 0 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8
-                let amp = CGFloat(min(1, max(0, level)))
+        GeometryReader { geometry in
+            let d = min(geometry.size.width, geometry.size.height)
+            TimelineView(.animation(minimumInterval: active ? 1.0 / 30 : 1.0 / 12,
+                                    paused: reduced || scenePhase != .active)) { timeline in
+                let t = reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 120)
+                let amp = audible ? Double(VoiceAudio.meter(level)) : 0
+                let drift = reduced ? 0 : sin(t * (thinking ? 1.8 : 0.7))
                 ZStack {
-                    Circle().fill(RadialGradient(colors: [.cyan.opacity(0.17 + Double(amp) * 0.24), .blue.opacity(0.06), .clear],
-                                                  center: .center, startRadius: 0, endRadius: d * 0.5))
-                    Circle().strokeBorder(.cyan.opacity(0.22), lineWidth: max(0.7, d * 0.007)).padding(d * 0.09)
-                    Circle().trim(from: 0.04, to: 0.68)
-                        .stroke(AngularGradient(colors: [.clear, .cyan, .white, .cyan.opacity(0.5)], center: .center),
-                                style: StrokeStyle(lineWidth: max(1, d * 0.012), lineCap: .round))
-                        .rotationEffect(.degrees(phase * 360)).padding(d * 0.12)
-                        .shadow(color: .cyan.opacity(0.75), radius: d * 0.04)
-                    Circle().fill(.ultraThinMaterial).overlay(Circle().strokeBorder(.white.opacity(0.23), lineWidth: 0.8))
-                        .padding(d * (0.25 - amp * 0.055))
-                    Image(systemName: "waveform")
-                        .font(.system(size: d * (0.2 + amp * 0.06), weight: .light))
-                        .foregroundStyle(.white)
-                        .shadow(color: .cyan.opacity(0.65), radius: 6)
+                    Circle().fill(RadialGradient(colors: [accent.opacity(0.09 + amp * 0.20), .blue.opacity(0.05), .clear],
+                                                  center: .center, startRadius: d * 0.12, endRadius: d * 0.5))
+                    Circle().strokeBorder(accent.opacity(0.15 + amp * 0.18), lineWidth: max(0.6, d * 0.006)).padding(d * 0.035)
+                    Circle().strokeBorder(.white.opacity(0.09), lineWidth: 0.7).padding(d * 0.105)
+                    Circle().fill(RadialGradient(colors: [Color(red: 0.19, green: 0.53, blue: 0.70), Color(red: 0.035, green: 0.15, blue: 0.26), Color(red: 0.008, green: 0.025, blue: 0.06)],
+                                                  center: .init(x: 0.35, y: 0.29), startRadius: 0, endRadius: d * 0.39))
+                        .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.65), accent.opacity(0.1), accent.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: max(0.7, d * 0.008)))
+                        .padding(d * (0.20 - amp * 0.035))
+                        .shadow(color: accent.opacity(0.25 + amp * 0.35), radius: d * (0.055 + amp * 0.055))
+                    Canvas { context, size in
+                        let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                        for index in 0..<4 {
+                            let base = d * (0.25 + Double(index) * 0.047)
+                            var path = Path()
+                            for point in 0...96 {
+                                let angle = Double(point) / 96 * 2 * .pi
+                                let breathing = sin(angle * Double(3 + index) + t * (0.5 + Double(index) * 0.19))
+                                let radius = base + d * (0.005 + amp * 0.034) * breathing
+                                let yRadius = radius * (0.50 + Double(index) * 0.12)
+                                let x = radius * cos(angle)
+                                let y = yRadius * sin(angle)
+                                let tilt = -0.55 + Double(index) * 0.39 + drift * 0.09
+                                let p = CGPoint(x: center.x + x * cos(tilt) - y * sin(tilt), y: center.y + x * sin(tilt) + y * cos(tilt))
+                                if point == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                            }
+                            context.stroke(path, with: .color(accent.opacity(0.18 + amp * 0.37 + Double(index) * 0.025)),
+                                           style: StrokeStyle(lineWidth: max(0.6, d * (0.006 + amp * 0.003)), lineCap: .round))
+                        }
+                    }
+                    Circle().fill(RadialGradient(colors: [.white.opacity(0.92), accent.opacity(0.64), .clear], center: .center, startRadius: 0, endRadius: d * (0.12 + amp * 0.04)))
+                        .padding(d * 0.34)
+                        .opacity(0.68 + amp * 0.32)
+                    if phase == .error {
+                        Image(systemName: "exclamationmark").font(.system(size: max(9, d * 0.16), weight: .semibold)).foregroundStyle(.white)
+                    }
                 }.frame(width: d, height: d)
+                .animation(.easeOut(duration: 0.18), value: phase)
             }
         }
+        .accessibilityLabel("JARVIS voice core")
+        .accessibilityValue(phase.rawValue)
     }
 }

@@ -13,7 +13,7 @@ private final class ClapAnalyzer: @unchecked Sendable {
         var peak = 0.0, squares = 0.0
         let count = Int(buffer.frameLength)
         for i in 0..<count {
-            let v = Double(samples[i])
+            let v = Double(samples[i * (buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1)])
             peak = max(peak, abs(v)); squares += v * v
         }
         lock.lock(); defer { lock.unlock() }
@@ -33,7 +33,7 @@ final class WakeListener {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.microphoneUnavailable }
         let analyzer = ClapAnalyzer(sensitivity: sensitivity, gap: gap)
-        input.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 512, format: nil) { buffer, _ in
             if analyzer.process(buffer) { Task { @MainActor in onWake() } }
         }
         do { audio.prepare(); try audio.start(); engine = audio }

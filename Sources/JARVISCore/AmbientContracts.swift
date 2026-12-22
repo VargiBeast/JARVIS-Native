@@ -189,18 +189,27 @@ public struct PhoneBatterySnapshot: Codable, Sendable, Equatable {
         self.deviceID = deviceID; self.deviceName = deviceName; self.percent = percent
         self.charging = charging; self.observedAt = observedAt
     }
+    public var validReading: Bool {
+        (0...100).contains(percent) && !deviceName.isEmpty && deviceName.count <= 100 && observedAt.timeIntervalSince1970.isFinite
+    }
     public func isCurrent(at date: Date = .now) -> Bool {
-        (0...100).contains(percent) && !deviceName.isEmpty && deviceName.count <= 100 &&
-        (-5...45).contains(date.timeIntervalSince(observedAt))
+        validReading && (-5...45).contains(date.timeIntervalSince(observedAt))
     }
-    public func presentation(at date: Date = .now) -> HUDPresentation {
-        guard isCurrent(at: date) else { return .unavailable(.phoneBattery, "No recent authenticated phone battery report. Open the paired iPhone companion.") }
+    public func presentation(at date: Date = .now, forceStale: Bool = false) -> HUDPresentation {
+        guard validReading else { return .unavailable(.phoneBattery, "No authenticated phone battery report.") }
+        let current = !forceStale && isCurrent(at: date)
         let state = charging ? "Charging" : "Not charging"
-        return .init(topic: .phoneBattery, subtitle: deviceName,
-                     speech: "\(deviceName) is at \(percent) percent and is \(state.lowercased()).",
-                     metrics: [.init("Battery", "\(percent)%", fraction: Double(percent) / 100), .init("Power", state)],
-                     observedAt: observedAt)
+        let stamp = observedAt.formatted(date: .abbreviated, time: .standard)
+        let speech = current
+            ? "\(deviceName) is at \(percent) percent and is \(state.lowercased()). Last confirmed at \(stamp)."
+            : "Last known reading for \(deviceName): \(percent) percent, \(state.lowercased()), reported \(stamp). This reading is stale, not a current battery level."
+        return .init(topic: .phoneBattery, subtitle: current ? deviceName : "Last known · stale", speech: speech,
+                     metrics: [.init(current ? "Battery" : "Last known battery", "\(percent)%", fraction: current ? Double(percent) / 100 : nil),
+                               .init(current ? "Power" : "Last known power", state), .init("Last report", stamp),
+                               .init("Freshness", current ? "Current" : "Stale")],
+                     observedAt: observedAt, unavailable: !current)
     }
+
 }
 
 public struct QuietHours: Sendable {

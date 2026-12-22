@@ -14,11 +14,13 @@ public struct WhisperCLISpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
-        guard audioWAV.count > 44 else {
+        guard VoiceAudio.validWAV(audioWAV) else {
             throw VoiceError.transcriptionFailed("Audio payload too small (\(audioWAV.count) bytes).")
         }
 
-        let cli = expandPath(configuration.whisperCLIPath)
+        let configured = expandPath(configuration.whisperCLIPath)
+        let candidates = [configured] + (configured == "/opt/homebrew/bin/whisper-cli" ? ["/usr/local/bin/whisper-cli", "/opt/homebrew/bin/whisper-cpp", "/usr/local/bin/whisper-cpp"] : [])
+        let cli = candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? configured
         let model = expandPath(configuration.whisperModelPath)
         guard FileManager.default.isExecutableFile(atPath: cli) else {
             throw VoiceError.transcriptionFailed(
@@ -36,7 +38,7 @@ public struct WhisperCLISpeechRecognitionService: SpeechRecognizing {
         try audioWAV.write(to: wavURL)
         defer { try? FileManager.default.removeItem(at: wavURL) }
 
-        let lang = configuration.whisperLanguage.isEmpty ? "no" : configuration.whisperLanguage
+        let lang = configuration.whisperLanguage.isEmpty ? "auto" : configuration.whisperLanguage
         let process = Process()
         process.executableURL = URL(fileURLWithPath: cli)
         // -nt / --no-timestamps; -l language; -m model; -f file
@@ -145,7 +147,7 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
-        guard audioWAV.count > 44 else {
+        guard VoiceAudio.validWAV(audioWAV) else {
             throw VoiceError.transcriptionFailed("Audio payload too small (\(audioWAV.count) bytes).")
         }
 
@@ -166,15 +168,36 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
             throw VoiceError.transcriptionFailed("Speech Recognition not authorized.")
         }
 
-        // Prefer user locale, fall back en-US.
-        let primaryLocale = Locale.autoupdatingCurrent
-        guard let recognizer = SFSpeechRecognizer(locale: primaryLocale), recognizer.isAvailable else {
-            guard let fallback = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), fallback.isAvailable else {
-                throw VoiceError.transcriptionFailed("SFSpeechRecognizer unavailable.")
-            }
-            return try await runWithRecognizer(fallback, audioWAV: audioWAV)
+        try Task.checkCancellation()
+        let lang = configuration.whisperLanguage.lowercased()
+        let locales: [Locale]
+        switch lang {
+        case "", "auto": locales = [Locale.autoupdatingCurrent, Locale(identifier: "en-US"), Locale(identifier: "en-GB")]
+        case "no", "nb": locales = [Locale(identifier: "nb-NO"), Locale(identifier: "nn-NO")]
+        case "nn": locales = [Locale(identifier: "nn-NO"), Locale(identifier: "nb-NO")]
+        case "en": locales = [Locale(identifier: "en-US"), Locale(identifier: "en-GB")]
+        default: locales = [Locale(identifier: lang)]
         }
-        return try await runWithRecognizer(recognizer, audioWAV: audioWAV)
+        let supported = SFSpeechRecognizer.supportedLocales()
+        let preferred = locales.flatMap { locale in
+            [locale] + supported.filter { $0.language.languageCode == locale.language.languageCode }
+        }
+        var used = Set<String>()
+        var lastFailure: String?
+        for locale in preferred where used.insert(locale.identifier).inserted {
+            try Task.checkCancellation()
+            guard let recognizer = SFSpeechRecognizer(locale: locale),
+                  recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else { continue }
+            do { return try await runWithRecognizer(recognizer, audioWAV: audioWAV) }
+            catch is CancellationError { throw CancellationError() }
+            catch VoiceError.emptyTranscript { throw VoiceError.emptyTranscript }
+            catch {
+                lastFailure = error.localizedDescription
+                // Try at most two available on-device locales. Never enable server recognition.
+                if used.count >= 2 { break }
+            }
+        }
+        throw VoiceError.transcriptionFailed(lastFailure ?? "No available on-device speech recognition for the selected language. Try English or install a local Whisper model.")
     }
 
     private func runWithRecognizer(_ recognizer: SFSpeechRecognizer, audioWAV: Data) async throws -> String {
@@ -236,7 +259,7 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
                         let ns = error as NSError
                         let msg = error.localizedDescription.lowercased()
                         if msg.contains("no speech") || msg.contains("no match")
-                            || (ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203)) {
+                            || (ns.domain == "kAFAssistantErrorDomain" && ns.code == 1110) {
                             continuation.resume(throwing: VoiceError.emptyTranscript)
                         } else {
                             continuation.resume(
@@ -268,7 +291,7 @@ public struct MLXWhisperSpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
-        guard audioWAV.count > 44 else {
+        guard VoiceAudio.validWAV(audioWAV) else {
             throw VoiceError.transcriptionFailed("Audio payload too small (\(audioWAV.count) bytes).")
         }
         let url = FileManager.default.temporaryDirectory
@@ -303,35 +326,33 @@ public struct HybridSpeechRecognitionService: SpeechRecognizing {
     public init() {}
 
     public func transcribe(audioWAV: Data, configuration: VoiceConfiguration) async throws -> String {
+        let order: [STTEngineKind]
         switch configuration.primarySTT {
-        case .whisperCLI:
-            do {
-                return try await whisper.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch is CancellationError { throw CancellationError() }
-            catch VoiceError.emptyTranscript {
-                throw VoiceError.emptyTranscript
-            } catch {
-                JARVISLogger.info("Whisper CLI failed, falling back to Apple Speech: \(error.localizedDescription)")
-                return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
+        case .whisperCLI: order = [.whisperCLI, .appleSpeech]
+        case .appleSpeech: order = [.appleSpeech, .whisperCLI]
+        case .mlxWhisper: order = [.mlxWhisper, .whisperCLI, .appleSpeech]
+        }
+        var failures: [String] = []
+        var noSpeech = false
+        for (index, engine) in order.enumerated() {
+            try Task.checkCancellation()
+            if index > 0 { DiagnosticLog.shared.record(.recognitionRetry, .warning) }
+            let service: any SpeechRecognizing
+            switch engine {
+            case .whisperCLI: service = whisper; DiagnosticLog.shared.record(.recognitionWhisper)
+            case .appleSpeech: service = apple; DiagnosticLog.shared.record(.recognitionApple)
+            case .mlxWhisper: service = mlx; DiagnosticLog.shared.record(.recognitionMLX)
             }
-        case .appleSpeech:
-            do {
-                return try await apple.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch is CancellationError { throw CancellationError() }
-            catch VoiceError.emptyTranscript {
-                throw VoiceError.emptyTranscript
-            } catch {
-                return try await whisper.transcribe(audioWAV: audioWAV, configuration: configuration)
-            }
-        case .mlxWhisper:
-            do {
-                return try await mlx.transcribe(audioWAV: audioWAV, configuration: configuration)
-            } catch is CancellationError { throw CancellationError() }
-            catch VoiceError.emptyTranscript {
-                throw VoiceError.emptyTranscript
-            } catch {
-                return try await whisper.transcribe(audioWAV: audioWAV, configuration: configuration)
+            do { return try await service.transcribe(audioWAV: audioWAV, configuration: configuration) }
+            catch is CancellationError { throw CancellationError() }
+            catch VoiceError.emptyTranscript { noSpeech = true }
+            catch {
+                try Task.checkCancellation()
+                failures.append(engine.displayName + ": " + error.localizedDescription)
+                DiagnosticLog.shared.record(.recognitionError, .warning, value: (error as NSError).code)
             }
         }
+        if noSpeech && failures.isEmpty { throw VoiceError.emptyTranscript }
+        throw VoiceError.transcriptionFailed((noSpeech ? "No speech recognized. " : "") + failures.joined(separator: " | "))
     }
 }
