@@ -28,7 +28,7 @@ struct DynamicHUDCard: View {
             DynamicHUDNodeView(node: document.design.root, document: document)
             if let details {
                 ForEach(document.sourceTopics.filter { $0 == .mail || $0 == .calendar }, id: \.self) { topic in
-                    Button(topic == .mail ? "Open inbox in chat" : "Open calendar in chat", systemImage: topic.symbol) { details(topic) }
+                    Button(topic == .mail ? "Open inbox" : "Open calendar", systemImage: topic.symbol) { details(topic) }
                         .buttonStyle(.plain).foregroundStyle(.cyan).font(.caption)
                 }
             }

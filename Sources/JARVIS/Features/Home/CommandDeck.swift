@@ -4,15 +4,17 @@ import JARVISServices
 
 /// A live overview, not a second assistant. Every action enters the same
 /// conversation/workspace pipeline; no additional connected-data requests.
-struct CommandDeck: View {
+struct CommandDeck<Popup: View>: View {
     @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @ObservedObject var battery: BatteryLink
-    let showChat: () -> Void
+    let popupKind: DeckPopupKind?
     var animationEnabled = true
+    let popup: () -> Popup
     @State private var samples: [SystemMetrics] = []
 
     private var phase: VoicePhase {
@@ -23,27 +25,50 @@ struct CommandDeck: View {
     var body: some View {
         GeometryReader { geometry in
             let side = min(208, max(166, geometry.size.width * 0.205))
-            let coreSize = min(410, max(180, geometry.size.height - 140))
+            let coreSize = min(410, max(140, geometry.size.height - 140))
+            let placement = popupKind.map { DeckPopupPlacement.fit(kind: $0, availableWidth: Double(geometry.size.width)) }
+            let panelHeight = max(260, geometry.size.height - 28)
             ScrollView {
-                HStack(alignment: .top, spacing: 18) {
-                    VStack(spacing: 9) {
-                        telemetry
-                        devicePanel
-                    }.frame(width: side)
-                    centerStage(coreSize: coreSize)
-                        .frame(maxWidth: .infinity)
-                    VStack(spacing: 9) {
-                        clockPanel
-                        services
-                        activity
-                    }.frame(width: side)
+                if let placement, placement.side == .below {
+                    // Compact workspaces need the width of the window. The
+                    // core remains live above the panel and composer.
+                    VStack(spacing: 12) {
+                        centerStage(coreSize: min(180, coreSize), compact: true)
+                        popup().frame(width: CGFloat(placement.width), height: max(400, panelHeight * 0.80))
+                            .transition(panelTransition)
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                } else {
+                    HStack(alignment: .top, spacing: 18) {
+                        if let placement, placement.side == .leading {
+                            popup().frame(width: CGFloat(placement.width), height: panelHeight)
+                                .transition(panelTransition)
+                        } else if placement == nil || placement?.keepOppositeColumn == true {
+                            VStack(spacing: 9) {
+                                telemetry
+                                devicePanel
+                            }.frame(width: side)
+                        }
+                        centerStage(coreSize: coreSize, compact: false)
+                            .frame(maxWidth: .infinity)
+                        if let placement, placement.side == .trailing {
+                            popup().frame(width: CGFloat(placement.width), height: panelHeight)
+                                .transition(panelTransition)
+                        } else if placement == nil || placement?.keepOppositeColumn == true {
+                            VStack(spacing: 9) {
+                                clockPanel
+                                services
+                                activity
+                            }.frame(width: side)
+                        }
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .frame(minHeight: max(0, geometry.size.height))
                 }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 12)
-                .frame(minHeight: max(0, geometry.size.height))
             }
             .scrollIndicators(.automatic)
         }
+        .animation(reduced ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: popupKind)
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await appState.monitorSystemMetrics()
@@ -57,7 +82,9 @@ struct CommandDeck: View {
         }
     }
 
-    private func centerStage(coreSize: CGFloat) -> some View {
+    private var panelTransition: AnyTransition { reduced ? .identity : .opacity.combined(with: .scale(scale: 0.98)) }
+
+    private func centerStage(coreSize: CGFloat, compact: Bool) -> some View {
         VStack(spacing: 7) {
             HStack(spacing: 7) {
                 Circle().fill(phase == .error ? Color.orange : CommandPalette.gold).frame(width: 4, height: 4)
@@ -66,7 +93,11 @@ struct CommandDeck: View {
             }
             .foregroundStyle(CommandPalette.gold)
             Button {
-                runtime.listen()
+                if voice.status.phase == .listening {
+                    Task {
+                        if let transcript = await voice.endListeningAndTranscribe() { runtime.submit(transcript) }
+                    }
+                } else { runtime.listen() }
             } label: {
                 ZStack {
                     if animationEnabled {
@@ -81,9 +112,10 @@ struct CommandDeck: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Talk to JARVIS")
+            .accessibilityLabel(voice.status.phase == .listening ? "Finish listening" : "Talk to JARVIS")
             .accessibilityValue(phase.rawValue)
-            .help("Start listening")
+            .disabled(voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone)
+            .help(voice.status.phase == .listening ? "Finish listening" : "Start listening")
             VStack(spacing: 5) {
                 Text("J.A.R.V.I.S.")
                     .font(.system(size: 27, weight: .medium, design: .monospaced))
@@ -94,19 +126,20 @@ struct CommandDeck: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(CommandPalette.muted)
             }
+            if !compact {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 shortcut("Mail", "envelope", "Show my recent emails")
                 shortcut("Calendar", "calendar", "What's on my calendar today?")
                 shortcut("Mac health", "cpu", "How is my Mac performing?")
                 shortcut("Devices", "iphone", "How much battery does my iPhone have?")
             }.frame(maxWidth: 350).padding(.top, 4)
+            }
         }
         .padding(.vertical, 3)
     }
 
     private func shortcut(_ title: String, _ icon: String, _ prompt: String) -> some View {
         Button {
-            showChat()
             runtime.submit(prompt)
         } label: {
             HStack(spacing: 6) {

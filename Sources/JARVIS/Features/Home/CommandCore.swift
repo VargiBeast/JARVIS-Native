@@ -23,7 +23,7 @@ private struct MeterEnvelope {
 
     func value(at time: Double) -> Double {
         let elapsed = max(0, time - since)
-        return target + (from - target) * exp(-elapsed / (target > from ? 0.065 : 0.16))
+        return target + (from - target) * exp(-elapsed / (target > from ? 0.045 : 0.20))
     }
 
     mutating func retarget(_ next: Double, at time: Double) {
@@ -141,16 +141,17 @@ struct CoreField: View {
             let d = min(size.width, size.height)
             guard d > 2 else { return }
             let center = CGPoint(x: size.width/2, y: size.height/2)
-            let elapsed = bootElapsed ?? 5
+            let elapsed = bootElapsed ?? 6
             let isBoot = bootElapsed != nil
             let t = time
             let amp = amplitude.isFinite ? min(1, max(0, amplitude)) : 0
-            let gold = phase == .error ? Color.orange : CommandPalette.gold
+            let gold = phase == .error ? Color.orange : phase == .listening ?
+                Color(red: 0.79, green: 0.93, blue: 0.63) : CommandPalette.gold
             let ivory = CommandPalette.ivory
             let ringAlpha = isBoot ? smooth(0.02, 0.32, elapsed) * (1-smooth(2.82, 3.55, elapsed)) : 0
-            let assembly = isBoot ? smooth(2.85, 3.62, elapsed) : 1
-            let flash = isBoot ? smooth(2.50, 2.91, elapsed) * (1-smooth(2.91, 3.52, elapsed)) : 0
-            let radius = d * (0.376 + 0.035*amp)
+            let assembly = isBoot ? smooth(3.71, 4.63, elapsed) : 1
+            let flash = isBoot ? smooth(2.50, 2.91, elapsed) * (1-smooth(2.91, 3.54, elapsed)) : 0
+            let radius = d * (0.350 + 0.075*amp)
             let dial = d * (0.344 + 0.076*smooth(0, 0.45, elapsed))
             func point(_ r: CGFloat, _ a: Double) -> CGPoint {
                 CGPoint(x: center.x+r*cos(a), y: center.y+r*sin(a))
@@ -203,7 +204,7 @@ struct CoreField: View {
             // Feathered corona behind the network; no flat opaque sphere.
             let halo = d * (0.20 + 0.22*assembly + 0.11*flash)
             context.fill(circle(halo), with: .radialGradient(
-                Gradient(colors: [gold.opacity(0.10 + 0.17*assembly + 0.34*flash),
+                Gradient(colors: [gold.opacity(0.10 + 0.17*assembly + 0.34*flash + amp*0.12),
                                   gold.opacity(0.045 + 0.07*flash), .clear]),
                 center: center, startRadius: 0, endRadius: halo))
 
@@ -212,7 +213,7 @@ struct CoreField: View {
                 let cy = cos(rotation), sy = sin(rotation)
                 let tilt = 0.25 + 0.10*sin(t*0.35)
                 let cx = cos(tilt), sx = sin(tilt)
-                let breath = 1 + 0.025*sin(t*2.0) + amp*0.085
+                let breath = 1 + 0.019*sin(t*2.0) + amp*0.13
                 // Uniform pose across the boot and deck, with a short
                 // overshoot during ignition instead of a restarted orbit.
                 let extent = radius * assembly * breath * (1 + 0.12*flash)
@@ -226,7 +227,9 @@ struct CoreField: View {
                     let y = n.y*cx - z*sx
                     let depth = n.y*sx + z*cx
                     let perspective = 1/(1.11-depth*0.22)
-                    let ripple = 1 + (0.022 + amp*0.025)*sin(t*2.4+n.twinkle)
+                    // Actual audio energy drives a traveling spherical surface wave.
+                    let voiceWave = amp * 0.085 * sin(t*8.0 - n.y*7.0 + n.twinkle*0.38)
+                    let ripple = 1 + 0.020*sin(t*2.4+n.twinkle) + voiceWave
                     points.append(CGPoint(x: center.x+extent*x*perspective*ripple,
                                           y: center.y+extent*y*perspective*ripple))
                     depths.append(depth)
@@ -251,7 +254,7 @@ struct CoreField: View {
                     let n = CoreMesh.nodes[i]
                     let front = (depths[i]+1)*0.5
                     let twinkle = 0.72+0.28*sin(t*2.8+n.twinkle)
-                    let dotRadius = max(0.56, d*(0.0016+n.size*0.0018+front*0.00055+amp*0.0007))
+                    let dotRadius = max(0.56, d*(0.0016+n.size*0.0018+front*0.00055+amp*0.0015))
                     let shape = disc(points[i], dotRadius)
                     if n.kind == 2 { green.addPath(shape) }
                     else if n.kind == 1 { copper.addPath(shape) }
@@ -271,9 +274,18 @@ struct CoreField: View {
                 context.fill(whiteHot, with: .color(.white.opacity(0.85*assembly)))
             }
 
+            if !isBoot && amp > 0.025 && (phase == .listening || phase == .speaking) {
+                for i in 0..<2 {
+                    let wave = (t*0.72 + Double(i)*0.5).truncatingRemainder(dividingBy: 1)
+                    let r = d*(0.24 + 0.21*wave + amp*0.025)
+                    let visibility = sin(Double.pi*wave)*amp
+                    context.stroke(circle(r), with: .color(gold.opacity(visibility*0.19)), lineWidth: 0.7)
+                }
+            }
+
             // A tight white-hot kernel with amber falloff. The flash is
             // localized and happens only once, with continuous easing.
-            let seed = d*(0.008 + 0.016*assembly + 0.084*flash + 0.008*amp)
+            let seed = d*(0.008 + 0.016*assembly + 0.084*flash + 0.018*amp)
             let glow = max(4, seed*4.5)
             context.fill(circle(glow), with: .radialGradient(
                 Gradient(colors: [.white.opacity(0.98), ivory.opacity(0.86),
