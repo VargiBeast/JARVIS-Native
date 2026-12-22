@@ -19,6 +19,7 @@ public final class VoiceCoordinator: ObservableObject {
     @Published public var allowCloudSpeech = false {
         didSet { if !allowCloudSpeech { stopSpeaking() } }
     }
+    public var beforeListening: (@MainActor () -> Void)?
     private var captureID = UUID()
     private var playbackStop: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
@@ -61,6 +62,7 @@ public final class VoiceCoordinator: ObservableObject {
 
     public func beginListening() async {
         guard ![.listening, .transcribing, .requestingMicrophone].contains(status.phase) else { return }
+        beforeListening?()
         stopSpeaking()
         captureID = UUID()
         let session = captureID
@@ -114,14 +116,14 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
-    public func speak(_ text: String) {
+    public func speak(_ text: String, permitCloudForUtterance: Bool = true) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         stopSpeaking()
         speakTask = Task { [weak self, stop = playbackStop] in
             await stop?.value
             guard !Task.isCancelled else { return }
-            await self?.runSpeak(trimmed)
+            await self?.runSpeak(trimmed, permitCloud: permitCloudForUtterance)
         }
     }
 
@@ -246,7 +248,7 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
-    private func runSpeak(_ text: String) async {
+    private func runSpeak(_ text: String, permitCloud: Bool) async {
         status.phase = .speaking
         meterTask?.cancel()
         meterTask = Task { [weak self, playback] in
@@ -275,9 +277,9 @@ public final class VoiceCoordinator: ObservableObject {
                 outputLevel = 0
             }
         }
-        let primary: TTSEngineKind = configuration.primaryTTS == .fishAudio && !allowCloudSpeech
+        let primary: TTSEngineKind = configuration.primaryTTS == .fishAudio && !(allowCloudSpeech && permitCloud)
             ? .system : configuration.primaryTTS
-        let fallback: TTSEngineKind = configuration.fallbackTTS == .fishAudio && !allowCloudSpeech
+        let fallback: TTSEngineKind = configuration.fallbackTTS == .fishAudio && !(allowCloudSpeech && permitCloud)
             ? .system : configuration.fallbackTTS
 
         if primary == .fishAudio {
@@ -296,7 +298,7 @@ public final class VoiceCoordinator: ObservableObject {
             let consentFallback = primary != configuration.primaryTTS
             status.metrics.usedFallback = consentFallback
             status.usingFallback = consentFallback
-            if consentFallback { status.lastError = "Fish Audio is disabled. Enable cloud speech in Settings." }
+            if consentFallback { status.lastError = "Fish Audio was not permitted for this response; used local system speech." }
             JARVISLogger.info("TTS engine used: \(primary.displayName) (primary)")
         } catch is CancellationError {
             return

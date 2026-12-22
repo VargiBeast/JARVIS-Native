@@ -35,13 +35,13 @@ struct GlassEffectModifier: ViewModifier {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
-                .background(shape.fill(Color(red: 0.012, green: 0.041, blue: 0.096).opacity(0.81)))
+                .background(shape.fill(Color(red: 0.018, green: 0.045, blue: 0.070).opacity(0.32)))
                 .glassEffect(
                     glassConfiguration,
                     in: .rect(cornerRadius: cornerRadius)
                 )
                 .overlay(specularRim(shape: shape))
-                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.22 * glowIntensity), radius: 16, x: 0, y: 5)
+                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.09 * glowIntensity), radius: 16, x: 0, y: 5)
                 .shadow(color: Color.black.opacity(0.48), radius: 20, x: 0, y: 10)
         } else {
             fallback(content, shape: shape)
@@ -55,7 +55,7 @@ struct GlassEffectModifier: ViewModifier {
             content
                 .background(fallbackBackground(shape: shape))
                 .overlay(specularRim(shape: shape))
-                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.20 * glowIntensity), radius: 16, x: 0, y: 5)
+                .shadow(color: (tint ?? JARVISTheme.Colors.blue).opacity(0.08 * glowIntensity), radius: 16, x: 0, y: 5)
                 .shadow(color: Color.black.opacity(0.48), radius: 20, x: 0, y: 10)
     }
 
@@ -74,14 +74,14 @@ struct GlassEffectModifier: ViewModifier {
     private func fallbackBackground(shape: RoundedRectangle) -> some View {
         ZStack {
             shape
-                .fill(.ultraThinMaterial.opacity(0.32))
+                .fill(.ultraThinMaterial.opacity(0.72))
             shape
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.048, green: 0.10, blue: 0.20).opacity(0.9),
-                            Color(red: 0.012, green: 0.039, blue: 0.093).opacity(0.90),
-                            Color(red: 0.02, green: 0.06, blue: 0.16).opacity(0.82)
+                            Color(red: 0.055, green: 0.13, blue: 0.19).opacity(0.40),
+                            Color(red: 0.014, green: 0.033, blue: 0.058).opacity(0.51),
+                            Color(red: 0.015, green: 0.06, blue: 0.12).opacity(0.38)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -124,8 +124,8 @@ struct GlassEffectModifier: ViewModifier {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.48, green: 0.74, blue: 1).opacity(0.68 * glowIntensity),
-                            Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.38 * glowIntensity),
+                            Color(red: 0.48, green: 0.74, blue: 1).opacity(0.48 * glowIntensity),
+                            Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.26 * glowIntensity),
                             Color.white.opacity(0.14),
                             accent.opacity(0.42 * glowIntensity)
                         ],

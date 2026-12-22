@@ -27,6 +27,8 @@ public final class ApplicationCore: ObservableObject {
     @Published public private(set) var intelligenceTask: IntelligenceTaskState?
     @Published public private(set) var liveViewError: String?
     @Published public private(set) var autonomyProgress: AutonomyTaskProgress?
+    @Published public private(set) var autonomyMessageID: UUID?
+    @Published public private(set) var autonomyConversationID: UUID?
     @Published public private(set) var computerControlEnabledPreference = UserDefaults.standard.bool(forKey: "jarvis.computerControlEnabled")
     @Published public private(set) var emergencyStopped = false
     @Published public private(set) var activity: [ActivityItem] = []
@@ -524,6 +526,8 @@ public final class ApplicationCore: ObservableObject {
         }
         let progress = await orch.start(goal: text, allowExecution: allowExecution, classified: intent)
         guard isCurrent(generation, cancellationID) else { return }
+        autonomyMessageID = assistantMessageID
+        autonomyConversationID = activeConversationID
         autonomyProgress = progress
         if progress.needsApproval {
             Task { [weak self, orch] in
@@ -539,7 +543,7 @@ public final class ApplicationCore: ObservableObject {
         }
         var reply = AutonomyChatPresenter.finalMessage(for: progress, intent: intent)
         if !computerControlEnabledPreference && intent.intent == .computerControl && progress.phase == .completed {
-            reply = "Computer control is disabled in Computer, so I only planned this.\n\n" + reply
+            reply = "Computer control is disabled, so I only planned this. Enable it in the chat controls to allow execution.\n\n" + reply
         }
         finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed || progress.phase == .cancelled)
     }
@@ -559,6 +563,8 @@ public final class ApplicationCore: ObservableObject {
         await orch.approve(taskID: id)
         let progress = await orch.progress(id: id)
         guard isCurrent(generation, cancellationID) else { return }
+        autonomyMessageID = assistantMessageID
+        autonomyConversationID = activeConversationID
         autonomyProgress = progress
         let intent = IntentClassifier.classify(progress?.goal ?? "")
         let reply = AutonomyChatPresenter.finalMessage(for: progress ?? AutonomyTaskProgress(goal: "", phase: .failed, statusMessage: "Missing task"), intent: intent)

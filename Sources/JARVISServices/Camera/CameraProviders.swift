@@ -126,6 +126,23 @@ public struct LocalDiffusion: ImageDrawing {
         return (width, height)
     }
 
+    /// Text-only requests use the same local image provider without camera data.
+    public func renderText(prompt: String) async throws -> Data {
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, prompt.count <= 1800 else { throw CameraFailure("Enter a drawing description under 1800 characters.") }
+        let url = URL(string: "http://127.0.0.1:7860/sdapi/v1/txt2img")!
+        let body = try await CameraHTTP.post(url, payload: [
+            "prompt": prompt, "width": 768, "height": 768, "steps": 24,
+            "save_images": false, "do_not_save_samples": true, "do_not_save_grid": true, "send_images": true
+        ], timeout: 180, service: "Local drawing server (Stable Diffusion WebUI --api on port 7860)")
+        guard let images = body["images"] as? [String], let first = images.first,
+              let result = Data(base64Encoded: first), result.count <= 8_000_000 else {
+            throw CameraFailure("No usable generated image returned.")
+        }
+        _ = try Self.dimensions(result)
+        return result
+    }
+
     public func render(source: Data, prompt: String) async throws -> Data {
         let (width, height) = try Self.dimensions(source)
         let scale = 832.0 / Double(max(width, height))

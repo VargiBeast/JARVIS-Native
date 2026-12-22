@@ -69,10 +69,13 @@ public enum IntentClassifier {
             command.removeFirst(prefix.count)
         }
         if command.hasSuffix(" please") { command.removeLast(7) }
-        for prefix in ["open ", "launch ", "start ", "switch to "] where command.hasPrefix(prefix) {
+        for prefix in ["open ", "launch ", "start ", "switch to ", "bring up ", "pull up "] where command.hasPrefix(prefix) {
             let target = String(command.dropFirst(prefix.count))
-            let (app, bundle) = resolveApp(in: target)
-            let exact = knownApps.contains { $0.bundle == bundle && $0.aliases.contains(target) }
+            let (knownApp, knownBundle) = resolveApp(in: target)
+            let knownExact = knownApps.contains { $0.bundle == knownBundle && $0.aliases.contains(target) }
+            let discovered = knownExact || target.contains(" and ") || SafetyPolicy.requiresApproval(for: command) ? nil : InstalledApps.resolveInstalled(target)
+            let app = discovered?.name ?? knownApp, bundle = discovered?.bundleID ?? knownBundle
+            let exact = knownExact || discovered != nil
             return ClassifiedIntent(intent: .computerControl, confidence: exact ? 1 : 0.6,
                 goalSummary: command, suggestedAppName: app, suggestedBundleID: bundle,
                 isLowRisk: exact && !SafetyPolicy.requiresApproval(for: command),

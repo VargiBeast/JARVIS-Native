@@ -8,13 +8,14 @@ struct HUDCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .windowArrangement) {
-            Button("Floating assistant") { openWindow(id: "hud") }
+            Button("Open J.A.R.V.I.S.") { openWindow(id: "main") }
                 .keyboardShortcut("j", modifiers: [.command, .shift])
         }
     }
 }
 
 struct FloatingHUD: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var core: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
     @State private var draft = ""
@@ -35,7 +36,7 @@ struct FloatingHUD: View {
             Label(core.configuration.displayName, systemImage: core.configuration.usesGemini ? "cloud" : "cpu")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             if core.autonomyProgress?.needsApproval == true {
-                Text("Review pending in Computer").foregroundStyle(.orange)
+                Text("Review pending in chat").foregroundStyle(.orange)
             }
             if reveal, let message = core.activeConversation?.messages.last, message.role == .assistant {
                 ScrollView {
@@ -43,27 +44,29 @@ struct FloatingHUD: View {
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 96)
             }
-            TextField("Ask J.A.R.V.I.S.", text: $draft)
+            if !runtime.contextualResponse.isEmpty {
+                ScrollView { Text(runtime.contextualResponse).font(.callout).textSelection(.enabled) }.frame(maxHeight: 110)
+            }
+            HStack {
+                PushToTalkButton()
+                TextField("Ask J.A.R.V.I.S.", text: $draft)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
                     voice.stopSpeaking()
-                    core.sendMessage(draft)
+                    runtime.submit(draft)
                     draft = ""
                 }
+            }
             HStack {
                 Toggle("Show response", isOn: $reveal).toggleStyle(.switch)
                 Spacer()
                 Button("Emergency stop", role: .destructive) {
-                    voice.stopSpeaking()
-                    Task {
-                        await core.emergencyStopComputerControl()
-                        await voice.cancelListening()
-                    }
+                    runtime.stopAll()
                 }
             }.controlSize(.small)
         }
         .padding(16).frame(width: 380)
-        .background(.ultraThinMaterial)
+        .background(DesktopGlass()).jarvisGlass(cornerRadius: 22, tint: .cyan.opacity(0.2), glowIntensity: 0.6)
         .background(FloatingWindowLevel())
         .onDisappear { reveal = false }
     }

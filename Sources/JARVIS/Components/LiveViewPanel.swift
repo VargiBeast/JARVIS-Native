@@ -36,7 +36,7 @@ struct LiveViewPanel: View {
         .sheet(isPresented: $choosing) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Choose a capture source").font(.title2.bold())
-                Text("Frames are analyzed locally while Home is visible. Selecting a display includes all visible windows.")
+                Text("Frames are analyzed locally while the screen attachment is open. Selecting a display includes all visible windows.")
                     .font(.callout).foregroundStyle(.secondary)
                 List(availableTargets) { target in
                     Button {
@@ -112,12 +112,10 @@ struct LiveViewPanel: View {
 
             if intelligence.liveViewStatus.state == .inactive {
                 Button { Task { await start() } } label: {
-                    DashboardArt.twilight
-                        .resizable()
-                        .overlay(alignment: .bottomTrailing) {
-                            Label("Choose source", systemImage: "viewfinder")
-                                .font(.caption).padding(6).background(.black.opacity(0.62), in: Capsule()).padding(8)
-                        }
+                    VStack(spacing: 8) {
+                        Image(systemName: "display").font(.system(size: 26, weight: .light)).foregroundStyle(.cyan)
+                        Text("Choose screen or window").font(.callout)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }.buttonStyle(.plain).disabled(isBusy)
             } else if let data = intelligence.liveViewStatus.lastFramePNG,
                let nsImage = NSImage(data: data) {

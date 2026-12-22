@@ -1,0 +1,653 @@
+import AppKit
+import AVFoundation
+import ApplicationServices
+import Combine
+import CoreGraphics
+import EventKit
+import ServiceManagement
+import SwiftUI
+import JARVISCore
+import JARVISServices
+
+struct AmbientPreferences: Codable, Equatable {
+    var wakeEnabled = false
+    var sensitivity = 0.65
+    var clapGap = 0.75
+    var phoneSharing = false
+    var cloudContextSpeech = false
+    var appleMail = false
+    var localEmailSummary = true
+    var modelLayouts = false
+    var musicEnabled = false
+    var weatherEnabled = false
+    var latitude = ""
+    var longitude = ""
+    var weatherLabel = ""
+    var morningBriefing = false
+    var proactive = false
+    var proactiveDevice = true
+    var proactiveProvider = true
+    var proactiveCalendar = false
+    var proactiveTask = true
+    var spokenBriefing = false
+    var briefingMail = false
+    var briefingCalendar = false
+    var briefingPhone = false
+    var briefingWeather = false
+    var quietStart = 22
+    var quietEnd = 7
+    static func load() -> Self {
+        guard let data = UserDefaults.standard.data(forKey: "jarvis.ambient.preferences"),
+              let value = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
+        return value
+    }
+}
+
+@MainActor
+final class AmbientRuntime: ObservableObject {
+    let appState = AppState()
+    let intelligence: ApplicationCore
+    let voice: VoiceCoordinator
+    let workspace = NativeWorkspace()
+    let battery = BatteryLink()
+    let hud = BriefHUD()
+    let camera = CameraStudio()
+    @Published private(set) var toolTurns: [SessionToolTurn] = []
+    @Published var cameraOpen = false
+    @Published var cameraAttached = false
+    @Published var cameraCloudConsent = false
+    @Published var screenOpen = false
+    @Published var computerPreview = true
+    @Published private(set) var approving = false
+    @Published var showSettings = false
+    @Published var floatCards = UserDefaults.standard.bool(forKey: "jarvis.ambient.floatCards") {
+        didSet { UserDefaults.standard.set(floatCards, forKey: "jarvis.ambient.floatCards") }
+    }
+    private var contextTurnID: UUID?
+    private var cameraTurnID: UUID?
+    private var lastCameraReply: UUID?
+    private var approvalTask: Task<Void, Never>?
+    private var computerRequest: Task<Void, Never>?
+    @Published private(set) var switchingToTarget = false
+    @Published private(set) var actionReviews: [UUID: AutonomyTaskProgress] = [:]
+
+    private func beginTurn(_ request: String) -> UUID {
+        let turn = SessionToolTurn(conversationID: intelligence.activeConversationID, request: request)
+        toolTurns.append(turn)
+        if toolTurns.count > 60 { toolTurns.removeFirst(toolTurns.count - 60) }
+        return turn.id
+    }
+    private func updateTurn(_ id: UUID?, response: String, state: SessionToolTurn.State,
+                            cards: [HUDPresentation]? = nil, image: Data? = nil, workspace: WorkspaceKind? = nil) {
+        guard let id, let index = toolTurns.firstIndex(where: { $0.id == id }) else { return }
+        toolTurns[index].response = response
+        toolTurns[index].state = state
+        if let cards { toolTurns[index].cards = cards }
+        if let image, image.count <= 8_000_000 {
+            // Keep at most three image results in memory.
+            let previous = toolTurns.indices.filter { toolTurns[$0].image != nil && $0 != index }
+            for old in previous.dropLast(2) { toolTurns[old].image = nil }
+            toolTurns[index].image = image
+        }
+        if let workspace { toolTurns[index].workspace = workspace }
+    }
+    func openWorkspace(_ kind: WorkspaceKind) {
+        workspace.showEmbedded(kind)
+    }
+    func removeSessionHistory(_ id: UUID) {
+        if id == intelligence.activeConversationID { cancelSessionWork() }
+        toolTurns.removeAll { $0.conversationID == id }
+    }
+    func switchConversation(_ id: UUID?) {
+        cancelSessionWork()
+        if let id { intelligence.selectConversation(id) } else { intelligence.createConversation() }
+    }
+    private func cancelSessionWork() {
+        cancelContext(); approvalTask?.cancel(); approving = false
+        computerRequest?.cancel(); switchingToTarget = false
+        detachCamera(); screenOpen = false; workspace.closeEmbedded(); hud.dismissAll()
+        lastTopic = nil; contextualResponse = ""; voice.stopSpeaking()
+        Task { await voice.cancelListening(); await intelligence.stopLiveView() }
+    }
+    func detachCamera() {
+        updateTurn(cameraTurnID, response: "Camera request cancelled.", state: .cancelled)
+        cameraTurnID = nil; camera.stop(); cameraOpen = false; cameraAttached = false; cameraCloudConsent = false
+    }
+    func approveAction(_ id: UUID) {
+        guard !approving, !intelligence.isGenerating, intelligence.computerControlEnabledPreference,
+              !intelligence.emergencyStopped, intelligence.autonomyProgress?.id == id,
+              intelligence.autonomyProgress?.needsApproval == true,
+              intelligence.autonomyConversationID == intelligence.activeConversationID else { return }
+        let conversation = intelligence.activeConversationID
+        approving = true; reconcileWake()
+        approvalTask = Task { [weak self] in
+            defer { self?.approving = false; self?.reconcileWake() }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, !Task.isCancelled, self.intelligence.activeConversationID == conversation,
+                  self.intelligence.autonomyProgress?.id == id, self.intelligence.autonomyProgress?.needsApproval == true,
+                  self.intelligence.computerControlEnabledPreference, !self.intelligence.emergencyStopped,
+                  !self.intelligence.isGenerating else { return }
+            self.intelligence.sendMessage("Approve reviewed action", approvalID: id)
+        }
+    }
+    private let voicePanel = AmbientVoicePanel()
+    private var showVoicePanel = false
+    private let wake = WakeListener()
+    @Published var preferences = AmbientPreferences.load() {
+        didSet {
+            if let data = try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data, forKey: "jarvis.ambient.preferences") }
+            UserDefaults.standard.set(preferences.appleMail, forKey: "jarvis.ambient.appleMail")
+            if oldValue.wakeEnabled != preferences.wakeEnabled || oldValue.sensitivity != preferences.sensitivity || oldValue.clapGap != preferences.clapGap { wake.stop(); reconcileWake() }
+            if oldValue.phoneSharing != preferences.phoneSharing { if preferences.phoneSharing && !suspended { battery.enable() } else { battery.stop() } }
+            if oldValue.proactive != preferences.proactive { configureProactive() }
+            if oldValue.cloudContextSpeech && !preferences.cloudContextSpeech { voice.stopSpeaking() }
+        }
+    }
+    @Published private(set) var wakeStatus = "Double-clap disabled"
+    @Published private(set) var loginStatus = ""
+    @Published private(set) var contextualResponse = ""
+    @Published private(set) var contextualBusy = false
+    @Published private(set) var lastTopic: AmbientTopic?
+    private var subscriptions: Set<AnyCancellable> = []
+    private var lifecycle: [NSObjectProtocol] = []
+    private var contextTask: Task<Void, Never>?
+    private var proactiveTask: Task<Void, Never>?
+    private var previouslyConnectedPhone = false
+    private var previouslyAvailableProvider = false
+    private var remindedEvents = Set<String>()
+    private var startupTask: Task<Void, Never>?
+    private var resumeTask: Task<Void, Never>?
+    private var started = false
+    private var suspended = false
+    private var lastSpoken: UUID?
+    private var requestRevision = UUID()
+    private var timerTask: Task<Void, Never>?
+    private var timerEnd: Date?
+    private var searchTerm = ""
+    private var lastBriefingDate: String { Calendar.current.startOfDay(for: .now).timeIntervalSince1970.description }
+
+    init() {
+        intelligence = ApplicationCore(configuration: Self.savedLocalModel())
+        voice = VoiceCoordinator(configuration: Self.savedVoice())
+    }
+
+    func start() {
+        guard !started else { return }; started = true
+        voice.allowCloudSpeech = UserDefaults.standard.bool(forKey: "jarvis.voice.cloudConsent")
+        voice.beforeListening = { [weak self] in
+            guard let self else { return }
+            self.computerRequest?.cancel(); self.approvalTask?.cancel(); self.approving = false; self.switchingToTarget = false
+            self.cancelContext(); self.intelligence.stopGeneration()
+            self.wake.stop(); self.wakeStatus = "Wake microphone paused during speech"
+        }
+        intelligence.nativeCommandHandler = { [weak self] text in self?.handle(text) ?? false }
+        hud.refresh = { [weak self] topic in self?.present([topic], speak: false) }
+        hud.openDetails = { [weak self] topic in
+            self?.openWorkspace(topic == .mail ? .mail : .calendar)
+            NSApp.activate()
+            NSApp.windows.first(where: { $0.title == "J.A.R.V.I.S." })?.makeKeyAndOrderFront(nil)
+        }
+
+        intelligence.$autonomyProgress.compactMap { $0 }.sink { [weak self] progress in
+            guard let self, let id = self.intelligence.autonomyMessageID else { return }
+            if self.actionReviews.count >= 60 && self.actionReviews[id] == nil { self.actionReviews.removeAll() }
+            self.actionReviews[id] = progress
+        }.store(in: &subscriptions)
+        camera.$busy.removeDuplicates().dropFirst().sink { [weak self] busy in
+            guard !busy else { return }
+            Task { @MainActor in
+                guard let self, let id = self.cameraTurnID, !self.camera.busy else { return }
+                self.cameraTurnID = nil
+                if let reply = self.camera.turns.last, reply.id != self.lastCameraReply {
+                    self.updateTurn(id, response: reply.answer, state: .complete, image: reply.generated ? self.camera.drawing : nil)
+                    if self.voice.configuration.autoSpeakEnabled { self.voice.speak(reply.answer, permitCloudForUtterance: self.preferences.cloudContextSpeech) }
+                } else {
+                    self.updateTurn(id, response: self.camera.problem ?? "Camera request cancelled.", state: .failed)
+                }
+                self.voice.markProcessingComplete(); self.reconcileWake()
+            }
+        }.store(in: &subscriptions)
+        voice.$status.map(\.phase).removeDuplicates().sink { [weak self] phase in
+            Task { @MainActor in
+                guard let self, self.voice.status.phase == phase else { return }
+                if phase == .idle || phase == .error { self.voicePanel.hide(); self.showVoicePanel = false }
+                else if self.showVoicePanel { self.voicePanel.show(voice: self.voice, cancel: { [weak self] in self?.stopAll() }) }
+                self.reconcileWake()
+            }
+        }.store(in: &subscriptions)
+        voice.$configuration.dropFirst().sink { value in
+            if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: "jarvis.voice.configuration") }
+        }.store(in: &subscriptions)
+        voice.$allowCloudSpeech.dropFirst().sink { UserDefaults.standard.set($0, forKey: "jarvis.voice.cloudConsent") }.store(in: &subscriptions)
+        intelligence.$localConfiguration.dropFirst().sink { local in
+            UserDefaults.standard.set(local.host, forKey: "jarvis.ollama.host"); UserDefaults.standard.set(local.model, forKey: "jarvis.ollama.model")
+        }.store(in: &subscriptions)
+        intelligence.$isGenerating.removeDuplicates().dropFirst().sink { [weak self] generating in
+            Task { @MainActor in self?.generationChanged(generating) }
+        }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: .jarvisVoiceTranscriptReady)
+            .compactMap { $0.userInfo?["transcript"] as? String }
+            .sink { [weak self] text in Task { @MainActor in self?.submit(text) } }.store(in: &subscriptions)
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            lifecycle.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.suspend() } })
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            lifecycle.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.resume() } })
+        }
+        if preferences.phoneSharing { battery.enable() }
+        updateLoginStatus(); reconcileWake(); configureProactive()
+        startupTask = Task { [weak self] in
+            guard let self else { return }
+            await intelligence.initializeMemory()
+            await intelligence.refreshAvailability()
+            guard !Task.isCancelled else { return }
+            await appState.refreshSystemMetrics()
+            maybeMorningBriefing()
+        }
+    }
+    func shutdown() {
+        suspend(); timerTask?.cancel(); startupTask?.cancel(); subscriptions.removeAll()
+        lifecycle.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; lifecycle.removeAll()
+        started = false
+    }
+    private func suspend() {
+        guard !suspended else { return }
+        suspended = true; proactiveTask?.cancel(); proactiveTask = nil; voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
+        Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl(); await intelligence.flushMemoryWrites() }
+        wakeStatus = "Suspended"
+    }
+    private func resume() {
+        guard started, suspended else { return }; suspended = false
+        if preferences.phoneSharing { battery.enable() }
+        reconcileWake(); configureProactive()
+        Task { await intelligence.refreshAvailability() }
+    }
+    func enableClap(_ enable: Bool) {
+        guard enable else { preferences.wakeEnabled = false; return }
+        Task {
+            await voice.refreshMicrophonePermission()
+            guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { wakeStatus = "Microphone permission required"; return }
+            preferences.wakeEnabled = true
+            reconcileWake()
+        }
+    }
+    private func reconcileWake() {
+        resumeTask?.cancel()
+        guard started, !suspended, preferences.wakeEnabled else {
+            wake.stop(); wakeStatus = suspended ? "Suspended" : "Double-clap disabled"; return
+        }
+        guard [.idle, .error].contains(voice.status.phase), !intelligence.isGenerating, !contextualBusy, !camera.busy, !approving, !switchingToTarget else {
+            wake.stop(); wakeStatus = "Wake microphone paused"; return
+        }
+        if wake.running { wakeStatus = "Listening locally for double-clap"; return }
+        resumeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            guard let self, self.preferences.wakeEnabled, !self.suspended, [.idle, .error].contains(self.voice.status.phase),
+                  !self.contextualBusy, !self.intelligence.isGenerating, !self.camera.busy, !self.approving, !self.switchingToTarget else { return }
+            do {
+                try self.wake.start(sensitivity: self.preferences.sensitivity, gap: self.preferences.clapGap) { [weak self] in
+                    guard let self, self.wake.running else { return }
+                    self.listen()
+                }
+                self.wakeStatus = "Listening locally for double-clap"
+            } catch { self.wakeStatus = error.localizedDescription }
+        }
+    }
+    func listen() {
+        wake.stop(); cancelContext(); intelligence.stopGeneration(); showVoicePanel = !NSApp.isActive
+        Task { await voice.beginListening() }
+    }
+    func submit(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if ["stop", "cancel", "emergency stop"].contains(text.lowercased()) { stopAll(); return }
+        guard !approving, !switchingToTarget, !camera.busy else { return }
+        cancelContext(); contextualResponse = ""; voice.stopSpeaking()
+        if ["share screen", "open live view", "start screen sharing"].contains(text.lowercased()) {
+            screenOpen = true
+            updateTurn(beginTurn(text), response: "Choose the screen or window to share in the attachment.", state: .complete)
+            voice.markProcessingComplete(); return
+        }
+        if ["open camera", "show camera", "start camera"].contains(text.lowercased()) {
+            cameraOpen = true
+            let id = beginTurn(text)
+            updateTurn(id, response: "Choose a camera and start it to attach a visual question.", state: .complete)
+            voice.markProcessingComplete(); return
+        }
+        if cameraAttached {
+            let id = beginTurn(text); cameraTurnID = id; lastCameraReply = camera.turns.last?.id
+            camera.submit(text, route: VisionRoute(intelligence.configuration, allowRemote: cameraCloudConsent)); reconcileWake()
+            if !camera.busy {
+                updateTurn(id, response: camera.problem ?? "Capture a camera image first.", state: .failed)
+                cameraTurnID = nil; voice.markProcessingComplete()
+            }
+            return
+        }
+        let lower = text.lowercased()
+        if ["draw ", "sketch ", "illustrate ", "generate an image of ", "create an image of "].contains(where: { lower.hasPrefix($0) }) {
+            draw(text); return
+        }
+        if handle(text) { return }
+        let intent = IntentClassifier.classify(text).intent
+        if intent == .computerControl || intent == .screenObservation {
+            let conversation = intelligence.activeConversationID
+            let preview = computerPreview || !intelligence.computerControlEnabledPreference
+            switchingToTarget = true; reconcileWake()
+            computerRequest = Task { [weak self] in
+                defer { self?.switchingToTarget = false; self?.reconcileWake() }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard let self, !Task.isCancelled, conversation == self.intelligence.activeConversationID,
+                      !self.intelligence.emergencyStopped else { return }
+                self.intelligence.sendMessage(text, computerPreview: preview)
+            }
+            return
+        }
+        intelligence.sendMessage(text)
+    }
+    func stopAll() {
+        cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
+        Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl() }
+    }
+    private func generationChanged(_ generating: Bool) {
+        guard intelligence.isGenerating == generating else { return }
+        if generating {
+            cancelContext(); contextualResponse = ""; voice.stopSpeaking(); reconcileWake(); return
+        }
+        voice.markProcessingComplete()
+        guard !contextualBusy, !camera.busy, voice.configuration.autoSpeakEnabled, intelligence.autonomyProgress?.needsApproval != true,
+              let message = intelligence.activeConversation?.messages.last, message.role == .assistant, message.status == .complete,
+              message.id != lastSpoken, !message.content.isEmpty, [.idle, .error, .processing].contains(voice.status.phase) else { reconcileWake(); return }
+        lastSpoken = message.id
+        voice.speak(message.content); reconcileWake()
+        if preferences.proactiveTask, let progress = intelligence.autonomyProgress, progress.phase == .completed {
+            notify(.init(topic: .task, subtitle: "Completed", speech: progress.statusMessage))
+        }
+    }
+    private func cancelContext() {
+        if let id = contextTurnID { updateTurn(id, response: "Cancelled.", state: .cancelled) }
+        contextTurnID = nil
+        requestRevision = UUID(); contextTask?.cancel(); contextTask = nil; contextualBusy = false
+    }
+
+    private func draw(_ request: String) {
+        cancelContext(); intelligence.stopGeneration(); voice.stopSpeaking(); voice.markProcessingComplete()
+        let id = beginTurn(request)
+        contextTurnID = id; contextualBusy = true
+        let token = requestRevision
+        updateTurn(id, response: "Generating locally…", state: .running)
+        reconcileWake()
+        contextTask = Task { [weak self] in
+            do {
+                let result = try await LocalDiffusion().renderText(prompt: request)
+                guard let self, !Task.isCancelled, self.requestRevision == token else { return }
+                self.updateTurn(id, response: "Here is the generated image.", state: .complete, image: result)
+                self.contextTurnID = nil; self.contextTask = nil; self.contextualBusy = false
+                if self.voice.configuration.autoSpeakEnabled { self.voice.speak("The image is ready.") }
+                self.reconcileWake()
+            } catch {
+                guard let self, !Task.isCancelled, self.requestRevision == token else { return }
+                self.updateTurn(id, response: error.localizedDescription, state: .failed)
+                self.contextTurnID = nil; self.contextTask = nil; self.contextualBusy = false
+                self.reconcileWake()
+            }
+        }
+    }
+
+    private func handle(_ text: String) -> Bool {
+        let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["stop", "cancel", "emergency stop"].contains(lower) { stopAll(); return true }
+        if lower == "cancel timer" || lower == "stop timer" {
+            timerTask?.cancel(); timerEnd = nil; hud.dismiss(.timer); updateTurn(beginTurn(text), response: "Timer cancelled.", state: .complete); voice.markProcessingComplete(); return true
+        }
+        if let seconds = Self.timerSeconds(lower) {
+            timerTask?.cancel(); timerEnd = Date().addingTimeInterval(Double(seconds))
+            timerTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                guard let self else { return }
+                self.timerEnd = nil
+                if !self.suspended {
+                    let card = HUDPresentation(topic: .timer, subtitle: "Finished", speech: "Your timer is finished.")
+                    let turn = self.beginTurn("Timer")
+                    self.updateTurn(turn, response: card.speech, state: .complete, cards: [card])
+                    self.hud.present(card)
+                    if self.voice.configuration.autoSpeakEnabled && !self.intelligence.isGenerating && !self.contextualBusy && self.voice.status.phase == .idle &&
+                        !QuietHours(start: self.preferences.quietStart, end: self.preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) {
+                        self.voice.speak(card.speech, permitCloudForUtterance: false)
+                    }
+                }
+            }
+            present([.timer], speak: voice.configuration.autoSpeakEnabled, request: text); return true
+        }
+        for prefix in ["find file ", "find a file named ", "find files named ", "search my documents for "] where lower.hasPrefix(prefix) {
+            let term = text.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !term.isEmpty && term.count <= 100 { searchTerm = term; present([.files], speak: voice.configuration.autoSpeakEnabled, request: text); return true }
+        }
+        if lower.hasPrefix("open "), let intent = WorkspaceIntent.parse(text, hasPanel: false), case .show(let kind) = intent {
+            openWorkspace(kind)
+            updateTurn(beginTurn(text), response: "Opened the connected workspace in this conversation.", state: .complete, workspace: kind)
+            voice.markProcessingComplete(); return true
+        }
+        let topics = AmbientIntent.topics(for: text)
+        if !topics.isEmpty { present(topics, speak: voice.configuration.autoSpeakEnabled, request: text); return true }
+        if let lastTopic {
+            if ["refresh this", "refresh that", "refresh card", "update it"].contains(lower) {
+                present([lastTopic], speak: voice.configuration.autoSpeakEnabled, request: text); return true
+            }
+            if ["make it bigger", "expand that", "expand it", "make that panel bigger"].contains(lower) {
+                if let card = toolTurns.last(where: { $0.conversationID == intelligence.activeConversationID && $0.cards.contains(where: { $0.topic == lastTopic }) })?.cards.first(where: { $0.topic == lastTopic }) {
+                    hud.present(card); hud.toggleExpand(lastTopic)
+                    updateTurn(beginTurn(text), response: "Opened the expanded desktop card.", state: .complete)
+                }
+                voice.markProcessingComplete(); return true
+            }
+            if ["pin it", "pin that", "pin panel"].contains(lower) {
+                if let card = toolTurns.last(where: { $0.conversationID == intelligence.activeConversationID && $0.cards.contains(where: { $0.topic == lastTopic }) })?.cards.first(where: { $0.topic == lastTopic }) {
+                    hud.present(card); hud.togglePin(lastTopic)
+                    updateTurn(beginTurn(text), response: "Toggled the desktop card pin.", state: .complete)
+                }
+                voice.markProcessingComplete(); return true
+            }
+            if ["close it", "close that", "close card", "dismiss panel"].contains(lower) { hud.dismiss(lastTopic); self.lastTopic = nil; voice.markProcessingComplete(); return true }
+            if ["open details", "show details", "open the inbox"].contains(lower), [.mail, .calendar].contains(lastTopic) {
+                openWorkspace(lastTopic == .mail ? .mail : .calendar); updateTurn(beginTurn(text), response: "Opened details in this chat.", state: .complete, workspace: workspace.embeddedKind); voice.markProcessingComplete(); return true
+            }
+            if ["anything important", "summarize that", "tell me more"].contains(lower), lastTopic == .mail {
+                present([.mail], speak: voice.configuration.autoSpeakEnabled, request: text); return true
+            }
+        }
+        cancelContext(); contextualResponse = ""
+        if workspace.handle(text, voice: voice) {
+            let kind = workspace.embeddedKind
+            let response = kind.map { _ in "Updated the linked workspace below." } ?? "Requested workspace action. Check any confirmation or connection prompt."
+            updateTurn(beginTurn(text), response: response, state: .complete, workspace: kind)
+            return true
+        }
+        return false
+    }
+    private static func timerSeconds(_ text: String) -> Int? {
+        let pattern = #"^(?:set|start) (?:a )?timer (?:for )?(\d{1,4}) (seconds?|minutes?|hours?)$"#
+        guard let match = text.range(of: pattern, options: .regularExpression) else { return nil }
+        let parts = text[match].split(separator: " ")
+        guard parts.count >= 2, let n = Int(parts[parts.count - 2]), n > 0, let unit = parts.last else { return nil }
+        let seconds = n * (unit.hasPrefix("hour") ? 3600 : unit.hasPrefix("minute") ? 60 : 1)
+        return seconds <= 86_400 ? seconds : nil
+    }
+    func present(_ topics: [AmbientTopic], speak: Bool, request: String? = nil) {
+        cancelContext(); intelligence.stopGeneration(); voice.stopSpeaking(); voice.markProcessingComplete()
+        let token = requestRevision
+        let turn = beginTurn(request ?? "Show " + topics.map(\.title).joined(separator: " and "))
+        contextTurnID = turn
+        updateTurn(turn, response: "Retrieving context…", state: .running)
+        contextualBusy = true; contextualResponse = "Retrieving authorized context…"; reconcileWake()
+        contextTask = Task { [weak self] in
+            guard let self else { return }
+            var cards: [HUDPresentation] = []
+            var ordered = topics
+            if ordered.contains(.briefing) {
+                ordered = [.briefing]
+                if preferences.briefingCalendar { ordered.append(.calendar) }
+                if preferences.briefingMail { ordered.append(.mail) }
+                if preferences.briefingPhone { ordered.append(.phoneBattery) }
+                if preferences.briefingWeather { ordered.append(.weather) }
+            }
+            for topic in ordered {
+                var card = await self.retrieve(topic)
+                guard !Task.isCancelled, requestRevision == token else { return }
+                if preferences.modelLayouts && !intelligence.configuration.usesGemini && intelligence.modelAvailability == .installed {
+                    card = await AmbientData.proposeLayout(card, configuration: intelligence.localConfiguration)
+                }
+                guard !Task.isCancelled, requestRevision == token else { return }
+                guard card.valid else { cards.append(.unavailable(topic, "Invalid contextual result.")); continue }
+                cards.append(card)
+                updateTurn(turn, response: "Retrieving context…", state: .running, cards: cards)
+                if floatCards || !NSApp.isActive { hud.present(card) }
+                lastTopic = topic
+            }
+            guard requestRevision == token else { return }
+            contextualResponse = cards.map(\.speech).joined(separator: "\n\n")
+            updateTurn(turn, response: contextualResponse, state: .complete, cards: cards)
+            contextTurnID = nil
+            contextualBusy = false; contextTask = nil
+            if speak && !contextualResponse.isEmpty { voice.speak(contextualResponse, permitCloudForUtterance: preferences.cloudContextSpeech) }
+            reconcileWake()
+        }
+    }
+    private func retrieve(_ topic: AmbientTopic) async -> HUDPresentation {
+        do {
+            switch topic {
+            case .system:
+                await appState.refreshSystemMetrics()
+                if appState.systemMetrics?.cpuUsageFraction == nil { try await Task.sleep(for: .milliseconds(350)); await appState.refreshSystemMetrics() }
+                guard let metrics = appState.systemMetrics else { return .unavailable(topic, appState.systemMetricsError ?? "Waiting for system metrics.") }
+                return AmbientData.metrics(metrics)
+            case .phoneBattery:
+                return battery.current?.presentation() ?? .unavailable(topic, "No recent paired iPhone report. Open the companion on the same Wi-Fi.")
+            case .mail:
+                let rows = try await workspace.recentMailRows()
+                let summary = preferences.localEmailSummary ? await AmbientData.summarizeLocally(rows, configuration: intelligence.localConfiguration) : nil
+                return AmbientData.mail(rows, localSummary: summary)
+            case .calendar: return AmbientData.calendar(try await workspace.calendarRows())
+            case .weather:
+                guard preferences.weatherEnabled, let latitude = Double(preferences.latitude), let longitude = Double(preferences.longitude) else {
+                    return .unavailable(topic, "Enable weather and configure coordinates in Ambient settings.")
+                }
+                return try await AmbientData.weather(latitude: latitude, longitude: longitude, label: preferences.weatherLabel)
+            case .music:
+                guard preferences.musicEnabled else { return .unavailable(topic, "Enable read-only Apple Music access in Ambient settings.") }
+                return try await AmbientData.music()
+            case .identity:
+                let screen = CGPreflightScreenCaptureAccess() ? "Allowed" : "Not granted"
+                let accessibility = AXIsProcessTrusted() ? "Allowed" : "Not granted"
+                let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? "Allowed" : "Not granted"
+                let provider = intelligence.backendStatus.isConnected ? "Connected" : intelligence.backendStatus.detail
+                let device = battery.current == nil ? "No current report" : "Authenticated"
+                return .init(topic: topic, subtitle: Host.current().localizedName ?? "This Mac",
+                    speech: "I'm J.A.R.V.I.S., your Mac assistant. \(intelligence.configuration.providerName) is \(provider.lowercased()). Microphone: \(microphone). Accessibility: \(accessibility). Screen recording: \(screen). Phone: \(device).",
+                    metrics: [.init("AI", intelligence.configuration.providerName + " · " + provider), .init("Voice", voice.configuration.primaryTTS.displayName),
+                              .init("Microphone", microphone), .init("Screen recording", screen), .init("Accessibility", accessibility), .init("Phone", device),
+                              .init("macOS", ProcessInfo.processInfo.operatingSystemVersionString), .init("CPU cores", String(ProcessInfo.processInfo.processorCount))],
+                    entries: [.init(id: "capabilities", title: "Available tools", subtitle: "Mail, Calendar, contextual HUD, local AI and verified desktop actions", detail: "Execution requires enablement and may require approval. Screen access and phone data depend on actual permissions and pairing."), .init(id: "foreground", title: "Frontmost app", subtitle: NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown")])
+            case .task:
+                let status = intelligence.autonomyProgress?.statusMessage ?? intelligence.assistantState.displayName
+                let error = intelligence.lastError ?? voice.status.lastError
+                return .init(topic: topic, subtitle: voice.status.phase.rawValue.capitalized, speech: error ?? status,
+                    metrics: [.init("Assistant", intelligence.assistantState.displayName), .init("Voice", voice.status.phase.rawValue.capitalized)],
+                    entries: [.init(id: "task", title: String(status.prefix(400)), subtitle: error == nil ? "Observed state" : "Last error", detail: String((error ?? "").prefix(3000)))])
+            case .files:
+                guard !searchTerm.isEmpty else { return .unavailable(topic, "Say find file followed by its name. Searches are limited to Documents.") }
+                return try await AmbientData.findFiles(named: searchTerm)
+            case .timer:
+                guard let timerEnd else { return .init(topic: topic, subtitle: "No active timer", speech: "No timer is running.") }
+                let seconds = max(0, Int(ceil(timerEnd.timeIntervalSinceNow)))
+                let remaining = String(format: "%02d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+                return .init(topic: topic, subtitle: "Ends " + timerEnd.formatted(date: .omitted, time: .shortened),
+                             speech: "Timer has \(seconds) seconds remaining.", metrics: [.init("Remaining", remaining)])
+            case .briefing:
+                let date = Date().formatted(date: .complete, time: .omitted)
+                return .init(topic: topic, subtitle: date, speech: "Good morning. Today is \(date).", entries: [])
+            }
+        } catch { return .unavailable(topic, error.localizedDescription) }
+    }
+    private func notify(_ card: HUDPresentation) {
+        guard preferences.proactive, !suspended, !contextualBusy, !intelligence.isGenerating,
+              !QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) else { return }
+        hud.present(card) // silent by design, never sends personal context to a provider
+    }
+    private func configureProactive() {
+        proactiveTask?.cancel(); proactiveTask = nil
+        guard started, preferences.proactive, !suspended else { return }
+        previouslyConnectedPhone = battery.current != nil
+        previouslyAvailableProvider = intelligence.backendStatus.isConnected
+        proactiveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard let self, !self.suspended, self.preferences.proactive else { return }
+                let phone = self.battery.current != nil
+                if self.preferences.proactiveDevice && self.previouslyConnectedPhone && !phone {
+                    self.notify(.unavailable(.phoneBattery, "The paired phone stopped reporting battery status."))
+                }
+                self.previouslyConnectedPhone = phone
+                if self.preferences.proactiveProvider && !self.intelligence.isGenerating {
+                    await self.intelligence.refreshAvailability()
+                    let available = self.intelligence.backendStatus.isConnected
+                    if self.previouslyAvailableProvider && !available {
+                        self.notify(.unavailable(.identity, "The configured AI provider is no longer reachable."))
+                    }
+                    self.previouslyAvailableProvider = available
+                }
+                if self.preferences.proactiveCalendar && EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+                   !QuietHours(start: self.preferences.quietStart, end: self.preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)),
+                   let rows = try? await self.workspace.calendarRows(), !Task.isCancelled {
+                    let now = Date()
+                    for row in rows where row.date.map({ (0...900).contains($0.timeIntervalSince(now)) }) == true {
+                        guard !self.remindedEvents.contains(row.id) else { continue }
+                        self.remindedEvents.insert(row.id)
+                        self.notify(.init(topic: .calendar, subtitle: "Upcoming in 15 minutes", speech: String(row.title.prefix(350)), entries: [.init(id: row.id, title: String(row.title.prefix(400)), subtitle: String(row.subtitle.prefix(600)))]))
+                        break
+                    }
+                    if self.remindedEvents.count > 200 { self.remindedEvents.removeAll() }
+                }
+            }
+        }
+    }
+    private func maybeMorningBriefing() {
+        guard preferences.morningBriefing, !suspended, !QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)),
+              UserDefaults.standard.string(forKey: "jarvis.ambient.lastBriefingDate") != lastBriefingDate else { return }
+        UserDefaults.standard.set(lastBriefingDate, forKey: "jarvis.ambient.lastBriefingDate")
+        present([.briefing], speak: preferences.spokenBriefing)
+    }
+    func setLogin(_ enabled: Bool) {
+        do { if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; updateLoginStatus() }
+        catch { loginStatus = error.localizedDescription }
+    }
+    func updateLoginStatus() {
+        switch SMAppService.mainApp.status {
+        case .enabled: loginStatus = "Enabled"
+        case .requiresApproval: loginStatus = "Approve in System Settings → Login Items"
+        case .notRegistered: loginStatus = "Disabled"
+        case .notFound: loginStatus = "Package JARVIS as an app first"
+        @unknown default: loginStatus = "Unknown"
+        }
+    }
+    private static func savedVoice() -> VoiceConfiguration {
+        let env = ProcessInfo.processInfo.environment
+        let defaults = UserDefaults.standard
+        var result = VoiceConfiguration.fromEnvironment()
+        if let data = defaults.data(forKey: "jarvis.voice.configuration"), let saved = try? JSONDecoder().decode(VoiceConfiguration.self, from: data) {
+            result = saved
+            if env["FISH_VOICE_ID"] != nil { result.fishVoiceID = VoiceConfiguration.fromEnvironment().fishVoiceID }
+            if env["FISH_MODEL"] != nil { result.fishModel = VoiceConfiguration.fromEnvironment().fishModel }
+            if env["JARVIS_STT"] != nil { result.primarySTT = VoiceConfiguration.fromEnvironment().primarySTT }
+            if env["JARVIS_AUTO_SPEAK"] != nil { result.autoSpeakEnabled = VoiceConfiguration.fromEnvironment().autoSpeakEnabled }
+        }
+        return result
+    }
+    private static func savedLocalModel() -> ModelConfiguration {
+        let defaults = UserDefaults.standard
+        let selection = ModelConfiguration(host: defaults.string(forKey: "jarvis.ollama.host") ?? "http://localhost:11434",
+            model: defaults.string(forKey: "jarvis.ollama.model") ?? "qwen3.5:9b")
+        return selection.isLocalEndpoint ? selection : ModelConfiguration()
+    }
+}
