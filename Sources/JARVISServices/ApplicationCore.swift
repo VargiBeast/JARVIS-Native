@@ -524,6 +524,45 @@ public final class ApplicationCore: ObservableObject {
         updateMessage(assistantMessageID, generation: generation) {
             $0.content = AutonomyChatPresenter.progressLine(.planning, detail: "")
         }
+        if let commands = CompoundDesktopRequest.commands(for: text) {
+            var aggregate = AutonomyTaskProgress(goal: text, phase: .planning, statusMessage: "Validated \(commands.count) app activations.")
+            autonomyMessageID = assistantMessageID
+            autonomyConversationID = activeConversationID
+            for (index, command) in commands.enumerated() {
+                guard isCurrent(generation, cancellationID), !Task.isCancelled, !emergencyStopped else { return }
+                aggregate.phase = .executing
+                aggregate.statusMessage = "Step \(index + 1) of \(commands.count) · \(command)"
+                autonomyProgress = aggregate
+                let result = await orch.start(goal: command, allowExecution: allowExecution)
+                guard isCurrent(generation, cancellationID), !Task.isCancelled else { return }
+                aggregate.actions.append(contentsOf: result.actions)
+                aggregate.metrics.actionsAttempted += result.metrics.actionsAttempted
+                aggregate.metrics.actionsVerified += result.metrics.actionsVerified
+                aggregate.perception = result.perception
+                if result.needsApproval {
+                    await orch.cancel(taskID: result.id)
+                    aggregate.phase = .failed
+                    aggregate.statusMessage = "Unexpected approval requirement. Remaining steps were not executed."
+                    break
+                }
+                if result.phase != .completed {
+                    aggregate.phase = result.phase; aggregate.statusMessage = "Step \(index + 1) stopped: " + result.statusMessage
+                    break
+                }
+                aggregate.phase = .completed
+                aggregate.statusMessage = allowExecution ? "Verified \(index + 1) of \(commands.count) app activations." : "Preview: \(index + 1) of \(commands.count) app plans checked. No input sent."
+                if allowExecution && !result.actions.allSatisfy({ $0.verified == true && $0.status == .succeeded }) {
+                    aggregate.phase = .failed; aggregate.statusMessage = "Could not verify every action in step \(index + 1). Remaining steps were stopped."
+                    break
+                }
+                autonomyProgress = aggregate
+            }
+            autonomyProgress = aggregate
+            finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID,
+                content: aggregate.statusMessage + "\n" + aggregate.actions.map { "• " + $0.description + " — " + $0.status.rawValue }.joined(separator: "\n"),
+                failed: aggregate.phase != .completed)
+            return
+        }
         let progress = await orch.start(goal: text, allowExecution: allowExecution, classified: intent)
         guard isCurrent(generation, cancellationID) else { return }
         autonomyMessageID = assistantMessageID

@@ -11,6 +11,7 @@ public struct SessionToolTurn: Identifiable, Equatable, Sendable {
     public var response: String
     public var state: State
     public var cards: [HUDPresentation]
+    public var document: DynamicHUDDocument?
     public var image: Data?
     public var workspace: WorkspaceKind?
 
@@ -18,10 +19,10 @@ public struct SessionToolTurn: Identifiable, Equatable, Sendable {
 
     public init(id: UUID = UUID(), conversationID: UUID, createdAt: Date = .now,
                 request: String, response: String = "", state: State = .running,
-                cards: [HUDPresentation] = [], image: Data? = nil, workspace: WorkspaceKind? = nil) {
+                cards: [HUDPresentation] = [], document: DynamicHUDDocument? = nil, image: Data? = nil, workspace: WorkspaceKind? = nil) {
         self.id = id; self.conversationID = conversationID; self.createdAt = createdAt
         self.request = request; self.response = response; self.state = state
-        self.cards = cards; self.image = image; self.workspace = workspace
+        self.cards = cards; self.document = document; self.image = image; self.workspace = workspace
     }
 }
 

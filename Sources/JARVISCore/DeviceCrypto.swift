@@ -51,7 +51,10 @@ public enum DevicePairing {
     public static func saveSecret(_ secret: String, account: String) throws {
         guard valid(secret) else { throw PairingError.crypto }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.jarvis.device-pairing", kSecAttrAccount as String: account]
-        let attrs: [String: Any] = [kSecValueData as String: Data(secret.utf8), kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var attrs: [String: Any] = [kSecValueData as String: Data(secret.utf8)]
+        #if os(iOS)
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        #endif
         let result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
         if result == errSecSuccess { return }
         guard result == errSecItemNotFound, SecItemAdd(q.merging(attrs) { _, new in new } as CFDictionary, nil) == errSecSuccess else { throw PairingError.storage }

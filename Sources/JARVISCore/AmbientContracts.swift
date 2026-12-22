@@ -138,6 +138,14 @@ public struct HUDLayoutProposal: Codable, Sendable {
     }
 }
 
+public struct HUDTimeSample: Codable, Sendable, Equatable {
+    public let series: String
+    public let observedAt: Date
+    public let fraction: Double
+    public init(series: String, observedAt: Date, fraction: Double) { self.series = series; self.observedAt = observedAt; self.fraction = fraction }
+    public var valid: Bool { !series.isEmpty && series.count <= 60 && observedAt.timeIntervalSince1970.isFinite && fraction.isFinite && (0...1).contains(fraction) }
+}
+
 public struct HUDPresentation: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let topic: AmbientTopic
@@ -148,14 +156,15 @@ public struct HUDPresentation: Codable, Sendable, Equatable, Identifiable {
     public let observedAt: Date
     public let unavailable: Bool
     public let layout: HUDLayout
-    public init(topic: AmbientTopic, subtitle: String = "", speech: String, metrics: [HUDMetric] = [], entries: [HUDEntry] = [], observedAt: Date = .now, unavailable: Bool = false, layout: HUDLayout = .balanced) {
+    public let samples: [HUDTimeSample]
+    public init(topic: AmbientTopic, subtitle: String = "", speech: String, metrics: [HUDMetric] = [], entries: [HUDEntry] = [], observedAt: Date = .now, unavailable: Bool = false, layout: HUDLayout = .balanced, samples: [HUDTimeSample] = []) {
         id = UUID(); self.topic = topic; self.subtitle = subtitle; self.speech = speech
-        self.metrics = metrics; self.entries = entries; self.observedAt = observedAt; self.unavailable = unavailable; self.layout = layout
+        self.metrics = metrics; self.entries = entries; self.observedAt = observedAt; self.unavailable = unavailable; self.layout = layout; self.samples = samples
     }
     public var valid: Bool {
         subtitle.count <= 500 && !speech.isEmpty && speech.count <= 4000 && metrics.count <= 12 && entries.count <= 30 &&
         Set(metrics.map(\.id)).count == metrics.count && Set(entries.map(\.id)).count == entries.count &&
-        metrics.allSatisfy(\.valid) && entries.allSatisfy(\.valid) && observedAt.timeIntervalSince1970.isFinite
+        metrics.allSatisfy(\.valid) && entries.allSatisfy(\.valid) && samples.count <= 30 && samples.allSatisfy(\.valid) && observedAt.timeIntervalSince1970.isFinite
     }
     public func applying(_ proposal: HUDLayoutProposal) -> Self {
         guard proposal.validated(for: metrics) else { return self }
@@ -163,7 +172,7 @@ public struct HUDPresentation: Codable, Sendable, Equatable, Identifiable {
         if let label = proposal.emphasizedMetric, let index = arranged.firstIndex(where: { $0.label == label }) {
             arranged.insert(arranged.remove(at: index), at: 0)
         }
-        return .init(topic: topic, subtitle: subtitle, speech: speech, metrics: arranged, entries: entries, observedAt: observedAt, unavailable: unavailable, layout: proposal.layout)
+        return .init(topic: topic, subtitle: subtitle, speech: speech, metrics: arranged, entries: entries, observedAt: observedAt, unavailable: unavailable, layout: proposal.layout, samples: samples)
     }
     public static func unavailable(_ topic: AmbientTopic, _ reason: String) -> Self {
         .init(topic: topic, subtitle: "Unavailable", speech: String(reason.prefix(4000)), unavailable: true)

@@ -139,7 +139,7 @@ struct ContentView: View {
 
     private var statusText: String {
         if runtime.switchingToTarget { return "Switch to target window" }
-        if runtime.contextualBusy { return "Retrieving context" }
+        if runtime.contextualBusy { return "Composing response" }
         if intelligence.isGenerating { return "Working" }
         return voice.status.phase.rawValue.capitalized
     }
@@ -208,11 +208,17 @@ struct ContentView: View {
                                 assistantBlock {
                                     if turn.state == .running { HStack { ProgressView().controlSize(.small); Text(turn.response).foregroundStyle(.secondary) } }
                                     else if !turn.response.isEmpty { Text(turn.response).textSelection(.enabled).foregroundStyle(turn.state == .failed ? Color.orange : Color.white.opacity(0.9)) }
-                                    ForEach(turn.cards) { card in
-                                        ChatContextCard(presentation: card, float: { runtime.hud.present(card) },
-                                                        details: [.mail, .calendar].contains(card.topic) ? {
-                                            runtime.openWorkspace(card.topic == .mail ? .mail : .calendar)
-                                        } : nil)
+                                    if let document = turn.document {
+                                        DynamicHUDCard(document: document, float: { runtime.generatedWindows.present(document) },
+                                                       refresh: { runtime.refreshDocument(document) },
+                                                       details: { topic in runtime.openWorkspace(topic == .mail ? .mail : .calendar) })
+                                    } else {
+                                        ForEach(turn.cards) { card in
+                                            ChatContextCard(presentation: card, float: { runtime.hud.present(card) },
+                                                            details: [.mail, .calendar].contains(card.topic) ? {
+                                                runtime.openWorkspace(card.topic == .mail ? .mail : .calendar)
+                                            } : nil)
+                                        }
                                     }
                                     if let data = turn.image, let image = NSImage(data: data) {
                                         Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 420)

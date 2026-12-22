@@ -187,7 +187,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    func calendarRows() async throws -> [WorkspaceRow] {
+    func calendarRows(scope: CalendarQuery? = nil) async throws -> [WorkspaceRow] {
         let allowed: Bool = try await withCheckedThrowingContinuation { continuation in
             eventStore.requestFullAccessToEvents { granted, error in
                 if let error { continuation.resume(throwing: error) }
@@ -197,7 +197,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         guard allowed else {
             throw WorkspaceFailure("Allow Calendar access in System Settings → Privacy & Security.")
         }
-        let now = Calendar.current.startOfDay(for: Date()), end = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(604800)
+        let now = scope?.start ?? Calendar.current.startOfDay(for: Date()), end = scope?.end ?? Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(604800)
         let predicate = eventStore.predicateForEvents(withStart: now, end: end, calendars: nil)
         return eventStore.events(matching: predicate).sorted { $0.startDate < $1.startDate }.prefix(40).map { event in
             WorkspaceRow(id: (event.eventIdentifier ?? UUID().uuidString) + String(event.startDate.timeIntervalSince1970),

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct AmbientSettings: View {
     @EnvironmentObject private var runtime: AmbientRuntime
@@ -30,7 +31,7 @@ struct AmbientSettings: View {
             GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Connected devices", systemImage: "iphone").font(.headline)
-                    Toggle("Accept encrypted iPhone battery reports on local Wi-Fi", isOn: $runtime.preferences.phoneSharing)
+                    Toggle("Accept encrypted iPhone battery reports on local network", isOn: $runtime.preferences.phoneSharing)
                     BatterySettings(link: runtime.battery, enabled: runtime.preferences.phoneSharing, revoke: {
                         runtime.preferences.phoneSharing = false; runtime.battery.revoke()
                     })
@@ -41,7 +42,8 @@ struct AmbientSettings: View {
                     Label("Context & privacy", systemImage: "lock.shield").font(.headline)
                     Toggle("Read Apple Mail when requested", isOn: $runtime.preferences.appleMail)
                     Toggle("Summarize mail with the local Ollama model", isOn: $runtime.preferences.localEmailSummary)
-                    Toggle("Let the local model choose a validated HUD layout", isOn: $runtime.preferences.modelLayouts)
+                    Toggle("AI-generated panels for connected data (local Ollama)", isOn: $runtime.generatedHUDEnabled)
+                    Text("JARVIS composes whole layouts and charts from validated components. Private source data stays on the Mac. Without an installed local model, source-only cards are labeled as fallback.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Allow contextual information in cloud voice", isOn: $runtime.preferences.cloudContextSpeech)
                     Text("When disabled, connected personal information is spoken with a local voice. Contextual snapshots are not saved into chat history or sent to Gemini.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Read Apple Music playback on request", isOn: $runtime.preferences.musicEnabled)
@@ -88,21 +90,46 @@ private struct BatterySettings: View {
     let revoke: () -> Void
     @State private var reveal = false
     @State private var confirm = false
+    @State private var pendingRemoval: DeviceRegistration?
     var body: some View {
-        Text(link.status).font(.caption).foregroundStyle(.secondary)
-        if enabled, let key = link.secret {
-            Toggle("Reveal pairing key", isOn: $reveal)
-            if reveal {
-                Text(key).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                Text("Enter this secret in your companion. Anyone who obtains it can submit battery reports.").font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 9) {
+            Text(link.status).font(.caption).foregroundStyle(.secondary)
+            if enabled {
+                if let key = link.secret {
+                    Toggle("Reveal one-device enrollment key", isOn: $reveal)
+                    if reveal {
+                        Text(key).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        Button("Copy key", systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(key, forType: .string)
+                        }
+                        Text("Paste this key into the iPhone companion. It binds to the first authenticated installation; keep it private.").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button("Enroll another iPhone", systemImage: "plus") { reveal = false; link.addEnrollment() }
+                }
+                TimelineView(.periodic(from: .now, by: 5)) { timeline in
+                    ForEach(link.registrations) { row in
+                        HStack {
+                            Label(row.name, systemImage: "iphone")
+                            Spacer()
+                            if let id = row.deviceID, let phone = link.devices[id], phone.isCurrent(at: timeline.date) {
+                                Text("\(phone.percent)%").monospacedDigit().foregroundStyle(.green)
+                            } else { Text(row.deviceID == nil ? "Awaiting pairing" : "Offline").font(.caption).foregroundStyle(.secondary) }
+                            Button("Remove", systemImage: "xmark.circle") { pendingRemoval = row }
+                                .labelStyle(.iconOnly).buttonStyle(.plain).help("Revoke this device")
+                        }
+                    }
+                }
+                Button("Revoke all device pairings", role: .destructive) { confirm = true }
+                    .confirmationDialog("Revoke all devices and rotate pairing access?", isPresented: $confirm) { Button("Revoke", role: .destructive, action: revoke) }
             }
-            TimelineView(.periodic(from: .now, by: 10)) { timeline in
-                if let phone = link.devices.values.filter({ $0.isCurrent(at: timeline.date) }).max(by: { $0.observedAt < $1.observedAt }) {
-                    HStack { Label(phone.deviceName, systemImage: "iphone"); Spacer(); Text("\(phone.percent)%").monospacedDigit() }
-                } else { Text("No fresh authenticated report").foregroundStyle(.secondary).font(.caption) }
+            Text("The companion shares battery in the foreground over your local network. A Mac on Ethernet works if the iPhone is on Wi-Fi on the same LAN. Reports expire after 45 seconds.").font(.caption).foregroundStyle(.secondary)
+        }
+        .confirmationDialog("Revoke this device?", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })) {
+            Button("Revoke device", role: .destructive) {
+                if let row = pendingRemoval { link.revoke(row.id) }
+                pendingRemoval = nil
             }
-            Button("Revoke all device pairings", role: .destructive) { confirm = true }
-                .confirmationDialog("Revoke all devices and rotate the pairing key?", isPresented: $confirm) { Button("Revoke", role: .destructive, action: revoke) }
         }
     }
 }

@@ -51,6 +51,14 @@ final class AmbientRuntime: ObservableObject {
     let workspace = NativeWorkspace()
     let battery = BatteryLink()
     let hud = BriefHUD()
+    let generatedWindows = DynamicHUDWindows()
+    @Published var generatedHUDEnabled = UserDefaults.standard.object(forKey: "jarvis.ambient.generatedHUD") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(generatedHUDEnabled, forKey: "jarvis.ambient.generatedHUD") }
+    }
+    private var latestDocumentTurn: SessionToolTurn? {
+        toolTurns.last { $0.conversationID == intelligence.activeConversationID && $0.document != nil && $0.state == .complete }
+    }
+
     let camera = CameraStudio()
     @Published private(set) var toolTurns: [SessionToolTurn] = []
     @Published var cameraOpen = false
@@ -78,11 +86,12 @@ final class AmbientRuntime: ObservableObject {
         return turn.id
     }
     private func updateTurn(_ id: UUID?, response: String, state: SessionToolTurn.State,
-                            cards: [HUDPresentation]? = nil, image: Data? = nil, workspace: WorkspaceKind? = nil) {
+                            cards: [HUDPresentation]? = nil, document: DynamicHUDDocument? = nil, image: Data? = nil, workspace: WorkspaceKind? = nil) {
         guard let id, let index = toolTurns.firstIndex(where: { $0.id == id }) else { return }
         toolTurns[index].response = response
         toolTurns[index].state = state
         if let cards { toolTurns[index].cards = cards }
+        if let document { toolTurns[index].document = document }
         if let image, image.count <= 8_000_000 {
             // Keep at most three image results in memory.
             let previous = toolTurns.indices.filter { toolTurns[$0].image != nil && $0 != index }
@@ -105,7 +114,7 @@ final class AmbientRuntime: ObservableObject {
     private func cancelSessionWork() {
         cancelContext(); approvalTask?.cancel(); approving = false
         computerRequest?.cancel(); switchingToTarget = false
-        detachCamera(); screenOpen = false; workspace.closeEmbedded(); hud.dismissAll()
+        detachCamera(); screenOpen = false; workspace.closeEmbedded(); hud.dismissAll(); generatedWindows.dismissAll()
         lastTopic = nil; contextualResponse = ""; voice.stopSpeaking()
         Task { await voice.cancelListening(); await intelligence.stopLiveView() }
     }
@@ -181,6 +190,12 @@ final class AmbientRuntime: ObservableObject {
             self.wake.stop(); self.wakeStatus = "Wake microphone paused during speech"
         }
         intelligence.nativeCommandHandler = { [weak self] text in self?.handle(text) ?? false }
+        generatedWindows.refresh = { [weak self] document in self?.refreshDocument(document, float: true) }
+        generatedWindows.details = { [weak self] topic in
+            self?.openWorkspace(topic == .mail ? .mail : .calendar)
+            NSApp.activate()
+            NSApp.windows.first(where: { $0.title == "J.A.R.V.I.S." })?.makeKeyAndOrderFront(nil)
+        }
         hud.refresh = { [weak self] topic in self?.present([topic], speak: false) }
         hud.openDetails = { [weak self] topic in
             self?.openWorkspace(topic == .mail ? .mail : .calendar)
@@ -326,7 +341,7 @@ final class AmbientRuntime: ObservableObject {
             return
         }
         let lower = text.lowercased()
-        if ["draw ", "sketch ", "illustrate ", "generate an image of ", "create an image of "].contains(where: { lower.hasPrefix($0) }) {
+        if !HUDRequestIntent.explicitlyVisual(text), ["draw ", "sketch ", "illustrate ", "generate an image of ", "create an image of "].contains(where: { lower.hasPrefix($0) }) {
             draw(text); return
         }
         if handle(text) { return }
@@ -411,7 +426,10 @@ final class AmbientRuntime: ObservableObject {
                     let card = HUDPresentation(topic: .timer, subtitle: "Finished", speech: "Your timer is finished.")
                     let turn = self.beginTurn("Timer")
                     self.updateTurn(turn, response: card.speech, state: .complete, cards: [card])
-                    self.hud.present(card)
+                    if let doc = DynamicHUDDocument.fallback(request: "Timer finished", cards: [card]) {
+                        self.updateTurn(turn, response: card.speech, state: .complete, document: doc)
+                        self.generatedWindows.present(doc)
+                    }
                     if self.voice.configuration.autoSpeakEnabled && !self.intelligence.isGenerating && !self.contextualBusy && self.voice.status.phase == .idle &&
                         !QuietHours(start: self.preferences.quietStart, end: self.preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) {
                         self.voice.speak(card.speech, permitCloudForUtterance: false)
@@ -429,8 +447,45 @@ final class AmbientRuntime: ObservableObject {
             updateTurn(beginTurn(text), response: "Opened the connected workspace in this conversation.", state: .complete, workspace: kind)
             voice.markProcessingComplete(); return true
         }
-        let topics = AmbientIntent.topics(for: text)
+        if let latest = latestDocumentTurn, let doc = latest.document {
+            if ["refresh this", "refresh that", "refresh card", "refresh panel", "update it"].contains(lower) {
+                refreshDocument(doc, float: false); return true
+            }
+            if ["make it bigger", "expand that", "expand it", "make that panel bigger"].contains(lower) {
+                generatedWindows.expand(doc); updateTurn(beginTurn(text), response: "Expanded the generated desktop panel.", state: .complete)
+                voice.markProcessingComplete(); return true
+            }
+            if ["pin it", "pin that", "pin panel", "pin this"].contains(lower) {
+                generatedWindows.pin(doc); updateTurn(beginTurn(text), response: "Pinned the generated panel.", state: .complete)
+                voice.markProcessingComplete(); return true
+            }
+            if ["close it", "close that", "close card", "dismiss panel", "close panel"].contains(lower) {
+                generatedWindows.dismiss(doc); voice.markProcessingComplete(); return true
+            }
+            if HUDRequestIntent.revision(text) {
+                if doc.sourceBound {
+                    designPanel(request: text, cards: latest.cards, previous: doc, speak: voice.configuration.autoSpeakEnabled,
+                                forceFloat: HUDRequestIntent.requestsFloating(text), replacing: doc.id)
+                } else { designPanel(request: text, cards: [], previous: doc, speak: voice.configuration.autoSpeakEnabled,
+                                     forceFloat: HUDRequestIntent.requestsFloating(text), replacing: doc.id) }
+                return true
+            }
+            if ["summarize that", "tell me more", "anything important", "what did that email say"].contains(lower),
+               doc.sourceTopics.contains(.mail) {
+                designPanel(request: text, cards: latest.cards, previous: doc, speak: voice.configuration.autoSpeakEnabled)
+                return true
+            }
+        }
+        let topics = HUDRequestIntent.contextTopics(text)
         if !topics.isEmpty { present(topics, speak: voice.configuration.autoSpeakEnabled, request: text); return true }
+        if HUDRequestIntent.explicitlyVisual(text) {
+            if HUDRequestIntent.needsUnconnectedPersonalData(text) {
+                updateTurn(beginTurn(text), response: "I don't have an authorized data source for that information. I can design a panel from data you provide, but I won't invent your personal information.", state: .failed)
+                voice.markProcessingComplete(); return true
+            }
+            designPanel(request: text, cards: [], speak: voice.configuration.autoSpeakEnabled, forceFloat: HUDRequestIntent.requestsFloating(text))
+            return true
+        }
         if let lastTopic {
             if ["refresh this", "refresh that", "refresh card", "update it"].contains(lower) {
                 present([lastTopic], speak: voice.configuration.autoSpeakEnabled, request: text); return true
@@ -474,61 +529,118 @@ final class AmbientRuntime: ObservableObject {
         let seconds = n * (unit.hasPrefix("hour") ? 3600 : unit.hasPrefix("minute") ? 60 : 1)
         return seconds <= 86_400 ? seconds : nil
     }
-    func present(_ topics: [AmbientTopic], speak: Bool, request: String? = nil) {
+    func refreshDocument(_ document: DynamicHUDDocument, float: Bool = false) {
+        if document.sourceBound {
+            present(document.sourceTopics, speak: false, request: document.request, previous: document, forceFloat: float, replacing: document.id)
+        } else {
+            designPanel(request: document.request, cards: [], previous: document, speak: false, forceFloat: float, replacing: document.id)
+        }
+    }
+
+    func present(_ topics: [AmbientTopic], speak: Bool, request: String? = nil, previous: DynamicHUDDocument? = nil,
+                 forceFloat: Bool = false, replacing: UUID? = nil) {
         cancelContext(); intelligence.stopGeneration(); voice.stopSpeaking(); voice.markProcessingComplete()
         let token = requestRevision
-        let turn = beginTurn(request ?? "Show " + topics.map(\.title).joined(separator: " and "))
+        let prompt = request ?? "Show " + topics.map(\.title).joined(separator: " and ")
+        let turn = beginTurn(prompt)
         contextTurnID = turn
-        updateTurn(turn, response: "Retrieving context…", state: .running)
+        updateTurn(turn, response: "Retrieving authorized context…", state: .running)
         contextualBusy = true; contextualResponse = "Retrieving authorized context…"; reconcileWake()
         contextTask = Task { [weak self] in
             guard let self else { return }
             var cards: [HUDPresentation] = []
             var ordered = topics
-            if ordered.contains(.briefing) {
+            if ordered.contains(.briefing) && previous == nil {
                 ordered = [.briefing]
                 if preferences.briefingCalendar { ordered.append(.calendar) }
                 if preferences.briefingMail { ordered.append(.mail) }
                 if preferences.briefingPhone { ordered.append(.phoneBattery) }
                 if preferences.briefingWeather { ordered.append(.weather) }
             }
-            for topic in ordered {
-                var card = await self.retrieve(topic)
+            var seen = Set<AmbientTopic>()
+            for topic in ordered.filter({ seen.insert($0).inserted }).prefix(8) {
+                let card = await self.retrieve(topic, request: previous?.sourceRequest ?? prompt)
                 guard !Task.isCancelled, requestRevision == token else { return }
-                if preferences.modelLayouts && !intelligence.configuration.usesGemini && intelligence.modelAvailability == .installed {
-                    card = await AmbientData.proposeLayout(card, configuration: intelligence.localConfiguration)
-                }
-                guard !Task.isCancelled, requestRevision == token else { return }
-                guard card.valid else { cards.append(.unavailable(topic, "Invalid contextual result.")); continue }
-                cards.append(card)
-                updateTurn(turn, response: "Retrieving context…", state: .running, cards: cards)
-                if floatCards || !NSApp.isActive { hud.present(card) }
+                cards.append(card.valid ? card : .unavailable(topic, "Invalid contextual result."))
                 lastTopic = topic
             }
-            guard requestRevision == token else { return }
-            contextualResponse = cards.map(\.speech).joined(separator: "\n\n")
-            updateTurn(turn, response: contextualResponse, state: .complete, cards: cards)
-            contextTurnID = nil
-            contextualBusy = false; contextTask = nil
-            if speak && !contextualResponse.isEmpty { voice.speak(contextualResponse, permitCloudForUtterance: preferences.cloudContextSpeech) }
-            reconcileWake()
+            await self.finishDesign(request: prompt, cards: cards, previous: previous, turn: turn, token: token,
+                                    speak: speak, forceFloat: forceFloat || HUDRequestIntent.requestsFloating(prompt), replacing: replacing)
         }
     }
-    private func retrieve(_ topic: AmbientTopic) async -> HUDPresentation {
+
+    private func designPanel(request: String, cards: [HUDPresentation], previous: DynamicHUDDocument? = nil, speak: Bool,
+                             forceFloat: Bool = false, replacing: UUID? = nil) {
+        cancelContext(); intelligence.stopGeneration(); voice.stopSpeaking(); voice.markProcessingComplete()
+        let token = requestRevision
+        let turn = beginTurn(request); contextTurnID = turn; contextualBusy = true
+        updateTurn(turn, response: "Designing your panel…", state: .running)
+        reconcileWake()
+        contextTask = Task { [weak self] in
+            await self?.finishDesign(request: request, cards: cards, previous: previous, turn: turn, token: token,
+                                     speak: speak, forceFloat: forceFloat, replacing: replacing)
+        }
+    }
+
+    private func finishDesign(request: String, cards: [HUDPresentation], previous: DynamicHUDDocument?, turn: UUID,
+                              token: UUID, speak: Bool, forceFloat: Bool, replacing: UUID?) async {
+        guard !Task.isCancelled, requestRevision == token else { return }
+        updateTurn(turn, response: "AI is designing your panel…", state: .running)
+        var document: DynamicHUDDocument?
+        var failure: String?
+        if generatedHUDEnabled || cards.isEmpty {
+            do {
+                document = try await DynamicHUDDesigner.compose(request: request, cards: cards, previous: previous,
+                    configuration: cards.isEmpty ? intelligence.configuration : intelligence.localConfiguration)
+            } catch { failure = error.localizedDescription }
+        } else { failure = "AI design for connected data is disabled in settings." }
+        guard !Task.isCancelled, requestRevision == token else { return }
+        if document == nil && !cards.isEmpty { document = DynamicHUDDocument.fallback(request: request, cards: cards, sourceRequest: previous?.sourceRequest) }
+        if let document {
+            contextualResponse = document.speech
+            let reply = document.modelGenerated ? document.speech : document.speech + "\n\n" + (failure ?? "AI design unavailable; displaying source-only fallback.")
+            updateTurn(turn, response: reply, state: .complete, cards: cards, document: document)
+            if forceFloat || floatCards || !NSApp.isActive || replacing.map({ generatedWindows.contains($0) }) == true {
+                generatedWindows.present(document, replacing: replacing)
+            }
+            if speak { voice.speak(document.speech, permitCloudForUtterance: cards.isEmpty || preferences.cloudContextSpeech) }
+        } else {
+            let reply = failure ?? "No valid presentation was generated."
+            contextualResponse = reply
+            updateTurn(turn, response: reply, state: .failed, cards: cards)
+        }
+        contextTurnID = nil; contextualBusy = false; contextTask = nil
+        reconcileWake()
+    }
+    private func retrieve(_ topic: AmbientTopic, request: String) async -> HUDPresentation {
         do {
             switch topic {
             case .system:
                 await appState.refreshSystemMetrics()
                 if appState.systemMetrics?.cpuUsageFraction == nil { try await Task.sleep(for: .milliseconds(350)); await appState.refreshSystemMetrics() }
+                var samples: [HUDTimeSample] = []
+                if HUDRequestIntent.explicitlyVisual(request) || request.lowercased().contains("system monitor") {
+                    // Collect actual samples only while requested; no permanent polling.
+                    for index in 0..<5 {
+                        if index > 0 { try await Task.sleep(for: .seconds(1)); await appState.refreshSystemMetrics() }
+                        try Task.checkCancellation()
+                        if let metrics = appState.systemMetrics {
+                            if let cpu = metrics.cpuUsageFraction { samples.append(.init(series: "CPU usage", observedAt: metrics.sampledAt, fraction: cpu)) }
+                            if let ram = metrics.memoryUsageFraction { samples.append(.init(series: "Memory usage", observedAt: metrics.sampledAt, fraction: ram)) }
+                        }
+                    }
+                }
                 guard let metrics = appState.systemMetrics else { return .unavailable(topic, appState.systemMetricsError ?? "Waiting for system metrics.") }
-                return AmbientData.metrics(metrics)
+                return AmbientData.metrics(metrics, samples: samples)
             case .phoneBattery:
-                return battery.current?.presentation() ?? .unavailable(topic, "No recent paired iPhone report. Open the companion on the same Wi-Fi.")
+                return battery.presentation()
             case .mail:
                 let rows = try await workspace.recentMailRows()
-                let summary = preferences.localEmailSummary ? await AmbientData.summarizeLocally(rows, configuration: intelligence.localConfiguration) : nil
+                let summary = preferences.localEmailSummary ? await AmbientData.summarizeLocally(rows, configuration: intelligence.localConfiguration, question: request) : nil
                 return AmbientData.mail(rows, localSummary: summary)
-            case .calendar: return AmbientData.calendar(try await workspace.calendarRows())
+            case .calendar:
+                let scope = CalendarQuery.resolve(request)
+                return AmbientData.calendar(try await workspace.calendarRows(scope: scope), scope: scope)
             case .weather:
                 guard preferences.weatherEnabled, let latitude = Double(preferences.latitude), let longitude = Double(preferences.longitude) else {
                     return .unavailable(topic, "Enable weather and configure coordinates in Ambient settings.")
@@ -573,7 +685,10 @@ final class AmbientRuntime: ObservableObject {
     private func notify(_ card: HUDPresentation) {
         guard preferences.proactive, !suspended, !contextualBusy, !intelligence.isGenerating,
               !QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) else { return }
-        hud.present(card) // silent by design, never sends personal context to a provider
+        // Notifications remain silent and do not send personal data to a model.
+        if let doc = DynamicHUDDocument.fallback(request: card.topic.title, cards: [card]) {
+            generatedWindows.present(doc)
+        }
     }
     private func configureProactive() {
         proactiveTask?.cancel(); proactiveTask = nil

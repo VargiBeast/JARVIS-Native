@@ -37,7 +37,7 @@ enum AutonomyChatPresenter {
             let steps = progress.actions.map { "• \($0.description) — \($0.status.rawValue)" }.joined(separator: "\n")
             return "Done.\n\n\(steps)"
         case .awaitingApproval:
-            return "This needs your approval before I continue:\n\n\(progress.statusMessage)\n\nReview in Computer or say cancel to stop."
+            return "This needs your approval before I continue:\n\n\(progress.statusMessage)\n\nReview the plan in this conversation or say cancel to stop."
         case .failed:
             return "I couldn't finish that.\n\n\(progress.statusMessage)"
         case .cancelled:

@@ -21,7 +21,12 @@ final class PhoneLink: ObservableObject {
     @Published private(set) var status = "Not paired"
     @Published private(set) var percent: Int?
     @Published private(set) var hosts: [NWEndpoint] = []
-    @Published var selectedHost: NWEndpoint?
+    @Published var selectedHost: NWEndpoint? {
+        didSet { if oldValue != selectedHost, selectedHost != nil { sendBattery() } }
+    }
+    @Published private(set) var lastConfirmed: Date?
+    private var browserRevision = UUID()
+    private var observers: [NSObjectProtocol] = []
     private var browser: NWBrowser?
     private var task: Task<Void, Never>?
     private var connection: NWConnection?
@@ -39,20 +44,33 @@ final class PhoneLink: ObservableObject {
         guard DevicePairing.loadSecret(account: "phone") != nil else { status = "Enter your Mac pairing key"; return }
         UIDevice.current.isBatteryMonitoringEnabled = true
         let params = NWParameters.tcp; params.requiredInterfaceType = .wifi
+        let token = browserRevision
         let browser = NWBrowser(for: .bonjour(type: "_jarvis-bat._tcp", domain: nil), using: params)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let endpoints = results.map(\.endpoint)
             Task { @MainActor in
-                guard let self, self.browser != nil else { return }
+                guard let self, self.browserRevision == token, self.browser != nil else { return }
                 self.hosts = endpoints
                 if let selected = self.selectedHost, !endpoints.contains(selected) { self.selectedHost = nil }
                 if endpoints.count == 1 { self.selectedHost = endpoints.first }
             }
         }
         browser.stateUpdateHandler = { [weak self] state in
-            if case .failed(let error) = state { Task { @MainActor in self?.status = error.localizedDescription } }
+            Task { @MainActor in
+                guard let self, self.browserRevision == token else { return }
+                switch state {
+                case .failed(let error): self.status = "Discovery failed: " + error.localizedDescription
+                case .waiting(let error): self.status = "Waiting for local network: " + error.localizedDescription
+                default: break
+                }
+            }
         }
         self.browser = browser; browser.start(queue: .global(qos: .utility)); status = "Finding your Mac"
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.sendBattery() }
+            })
+        }
         task = Task { [weak self] in
             while !Task.isCancelled {
                 self?.sendBattery()
@@ -60,13 +78,20 @@ final class PhoneLink: ObservableObject {
             }
         }
     }
-    func stop() { task?.cancel(); task = nil; browser?.cancel(); browser = nil; connection?.cancel(); connection = nil; hosts = []; UIDevice.current.isBatteryMonitoringEnabled = false }
+    func stop() {
+        browserRevision = UUID(); task?.cancel(); task = nil; browser?.cancel(); browser = nil
+        connection?.cancel(); connection = nil; hosts = []
+        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
+        UIDevice.current.isBatteryMonitoringEnabled = false
+        if DevicePairing.loadSecret(account: "phone") != nil { status = "Paused · open companion to update" }
+    }
     func sendBattery() {
         guard browser != nil, let endpoint = selectedHost, hosts.contains(endpoint), let key = DevicePairing.loadSecret(account: "phone") else { return }
         let battery = UIDevice.current.batteryLevel
         guard battery >= 0 else { status = "Battery unavailable on this device"; return }
         let p = Int((battery * 100).rounded()); percent = p
         let state = UIDevice.current.batteryState
+        guard state != .unknown else { status = "Waiting for battery charging status"; return }
         let report = PhoneBatterySnapshot(deviceID: deviceID, deviceName: UIDevice.current.name, percent: p, charging: state == .charging || state == .full)
         connection?.cancel()
         let params = NWParameters.tcp; params.requiredInterfaceType = .wifi
@@ -87,12 +112,20 @@ final class PhoneLink: ObservableObject {
                     conn.cancel()
                     Task { @MainActor in
                         guard let self, self.connection === conn else { return }
-                        self.status = confirmed ? "Paired · battery confirmed by Mac" : "Mac did not authenticate receipt"
+                        self.status = confirmed ? "Paired · battery confirmed by Mac" : "Mac did not authenticate receipt — check key and pairing"
+                        if confirmed { self.lastConfirmed = .now }
                     }
                 }
             })
         }
-        Task { try? await Task.sleep(for: .seconds(7)); conn.cancel() }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(7))
+            guard let self, self.connection === conn else { return }
+            conn.cancel()
+            if self.lastConfirmed.map({ Date().timeIntervalSince($0) > 15 }) ?? true {
+                self.status = "No authenticated update · check local network and pairing"
+            }
+        }
     }
 }
 
@@ -102,12 +135,13 @@ struct PhoneScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack { Image(systemName: "waveform.circle").font(.system(size: 32)); Text("J.A.R.V.I.S.").font(.title2.weight(.semibold)) }.foregroundStyle(.cyan)
-                Text("Connected ecosystem").font(.largeTitle.weight(.semibold))
+                Text("Connected devices").font(.largeTitle.weight(.semibold))
                 VStack(alignment: .leading, spacing: 14) {
                     Label("iPhone battery", systemImage: "battery.100percent").font(.headline)
                     Text(link.percent.map { "\($0)%" } ?? "—").font(.system(size: 56, weight: .light)).monospacedDigit()
                     if let percent = link.percent { ProgressView(value: Double(percent), total: 100).tint(.green) }
                     Text(link.status).font(.caption).foregroundStyle(.secondary)
+                    if let date = link.lastConfirmed { Text("Last confirmed: " + date.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
                 }.padding(22).frame(maxWidth: .infinity, alignment: .leading).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 25))
                 VStack(alignment: .leading, spacing: 15) {
                     Text("Secure pairing").font(.headline)
@@ -121,7 +155,7 @@ struct PhoneScreen: View {
                         Button("Send battery now") { link.sendBattery() }
                     }
                     Button("Remove pairing", role: .destructive) { link.revoke() }
-                    Text("Battery updates only while this app is active on the same Wi-Fi. No email, contacts or location are collected.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Open Settings on your Mac, enable battery sharing, reveal and copy the one-device enrollment key. Paste it here, save, and select your Mac. Keep this app open for fresh battery updates. No email, contacts or location are collected.").font(.footnote).foregroundStyle(.secondary)
                 }.padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 25))
             }.padding(24)
         }.background(LinearGradient(colors: [.black, Color(red: 0.02, green: 0.12, blue: 0.20)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
