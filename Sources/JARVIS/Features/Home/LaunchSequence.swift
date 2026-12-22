@@ -56,6 +56,9 @@ struct LaunchSequence: View {
                         .opacity(fading ? 0 : 1)
                 }
                 .padding(.horizontal, 28)
+                LaunchParticleBurst(startedAt: startedAt)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
                 VStack {
                     HStack {
                         HStack(spacing: 7) {
@@ -101,7 +104,7 @@ struct LaunchSequence: View {
                 }
                 try await Task.sleep(for: .milliseconds(730))
                 withAnimation(.easeInOut(duration: 0.50)) { fading = true }
-                try await Task.sleep(for: .milliseconds(1430))
+                try await Task.sleep(for: .milliseconds(2330))
             } catch { return }
             guard !Task.isCancelled else { return }
             finish()

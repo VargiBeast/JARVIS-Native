@@ -13,6 +13,11 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @State private var showDeck = true
+    @State private var deckTurnID: UUID?
+    @State private var deckSince = Date()
+    @State private var deckWorkspace: WorkspaceKind?
+    @State private var deckHover = false
+    @State private var deckPinned = false
     private var showStartup: Bool { cinematicStartup && !reduceMotion && !appState.hasPresentedLaunch }
     @State private var history = false
     @State private var memory = false
@@ -35,7 +40,8 @@ struct ContentView: View {
             header
             Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
             if showDeck {
-                CommandDeck(battery: runtime.battery, showChat: { showDeck = false }, animationEnabled: !showStartup)
+                CommandDeck(battery: runtime.battery, popupKind: showStartup ? nil : deckKind,
+                            animationEnabled: !showStartup, popup: { deckPanel })
             } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -76,8 +82,8 @@ struct ContentView: View {
         }
         .onAppear {
             if !cinematicStartup || reduceMotion { appState.hasPresentedLaunch = true }
-            if intelligence.isGenerating || runtime.contextualBusy || runtime.workspace.embeddedKind != nil || intelligence.autonomyProgress?.needsApproval == true { revealConversation() }
-            else if voice.status.phase != .idle || runtime.showSettings { finishStartup() }
+            if active || runtime.workspace.embeddedKind != nil || intelligence.autonomyProgress?.needsApproval == true || runtime.showSettings { finishStartup() }
+            if intelligence.isGenerating || runtime.contextualBusy { deckTurnID = latestDeckEvent?.id }
         }
         .onChange(of: reduceMotion) { _, reduced in
             if reduced { appState.hasPresentedLaunch = true }
@@ -85,21 +91,52 @@ struct ContentView: View {
         .onChange(of: cinematicStartup) { _, enabled in
             if !enabled { appState.hasPresentedLaunch = true }
         }
-        .onChange(of: runtime.submissionRevision) { _, _ in revealConversation() }
+        .onChange(of: showDeck && !showStartup && deckKind?.automaticallyDismisses == true, initial: true) { _, visible in
+            runtime.deckTransientPanelVisible = visible
+        }
+        .onDisappear { runtime.deckTransientPanelVisible = false }
+        .onChange(of: runtime.deckDismissRevision) { _, _ in
+            deckTurnID = nil; deckPinned = false; deckHover = false
+        }
+        .onChange(of: runtime.deckPinRevision) { _, _ in
+            deckPinned = true
+        }
+        .onChange(of: runtime.submissionRevision) { _, _ in
+            finishStartup()
+        }
+        .onChange(of: latestDeckEvent?.id) { _, _ in
+            guard let newest = latestDeckEvent, newest.createdAt >= deckSince else { return }
+            deckTurnID = newest.id
+            deckPinned = false; deckHover = false
+            finishStartup()
+        }
+        .onChange(of: intelligence.activeConversationID) { _, _ in
+            deckSince = .now; deckTurnID = nil; deckPinned = false; deckHover = false
+        }
         .onChange(of: intelligence.isGenerating) { _, busy in
-            if busy { revealConversation() }
+            if busy { finishStartup() }
         }
         .onChange(of: runtime.contextualBusy) { _, busy in
-            if busy { revealConversation() }
+            if busy { finishStartup() }
+        }
+        .task(id: deckExpiryToken) {
+            guard showDeck, let kind = deckKind, kind.automaticallyDismisses,
+                  !deckPinned, !deckHover, !deckBusy, let target = deckTurnID else { return }
+            do { try await Task.sleep(for: .seconds(kind.readingSeconds(characterCount: deckCharacterCount))) }
+            catch { return }
+            guard !Task.isCancelled, deckTurnID == target, !deckBusy, !deckHover, !deckPinned,
+                  deckKind?.automaticallyDismisses == true else { return }
+            deckTurnID = nil
         }
         .onChange(of: runtime.showSettings) { _, shown in
             if shown { finishStartup() }
         }
         .onChange(of: intelligence.autonomyProgress?.needsApproval) { _, needsApproval in
-            if needsApproval == true { revealConversation() }
+            if needsApproval == true { finishStartup() }
         }
         .onReceive(runtime.workspace.$embeddedKind) { kind in
-            if kind != nil { revealConversation() }
+            deckWorkspace = kind
+            if kind != nil { finishStartup(); deckPinned = false; deckHover = false }
         }
         .onChange(of: voice.status.phase) { _, phase in
             if phase != .idle { finishStartup() }
@@ -165,9 +202,142 @@ struct ContentView: View {
         else { withAnimation(.easeOut(duration: 0.35)) { appState.hasPresentedLaunch = true } }
     }
 
-    private func revealConversation() {
-        showDeck = false
-        finishStartup()
+     // Resolve only the newest event, rather than sorting the entire
+    // conversation at microphone meter frequency.
+    private var latestDeckEvent: UnifiedTranscriptItem? {
+        let message = intelligence.activeConversation?.messages.last.map { UnifiedTranscriptItem.message($0) }
+        let tool = runtime.toolTurns.last(where: { $0.conversationID == intelligence.activeConversationID }).map { UnifiedTranscriptItem.tool($0) }
+        if let message, let tool { return tool.createdAt >= message.createdAt ? tool : message }
+        return tool ?? message
+    }
+
+    private var deckItem: UnifiedTranscriptItem? {
+        guard let id = deckTurnID else { return nil }
+        if let turn = runtime.toolTurns.first(where: { $0.id == id && $0.conversationID == intelligence.activeConversationID }) { return .tool(turn) }
+        return intelligence.activeConversation?.messages.first(where: { $0.id == id }).map { .message($0) }
+    }
+
+    private var deckBusy: Bool {
+        runtime.contextualBusy || intelligence.isGenerating || runtime.switchingToTarget || runtime.approving ||
+        voice.status.phase != .idle && voice.status.phase != .error
+    }
+
+    private var deckKind: DeckPopupKind? {
+        if intelligence.autonomyProgress?.needsApproval == true { return .approval }
+        if deckWorkspace != nil { return .workspace }
+        if let item = deckItem {
+            switch item {
+            case .message: return .reply
+            case .tool(let turn):
+                if turn.image != nil { return .visual }
+                if turn.document != nil || !turn.cards.isEmpty { return .context }
+                return .reply
+            }
+        }
+        if intelligence.isGenerating || runtime.contextualBusy || runtime.switchingToTarget { return .reply }
+        return nil
+    }
+
+    private var deckCharacterCount: Int {
+        switch deckItem {
+        case .message(let message): return (message.errorMessage ?? message.content).count
+        case .tool(let turn): return turn.response.count
+        case nil: return 0
+        }
+    }
+
+    private var deckExpiryToken: String {
+        "\(showDeck)-\(deckKind?.rawValue ?? "")-\(deckTurnID?.uuidString ?? "")-\(deckBusy)-\(deckPinned)-\(deckHover)-\(deckCharacterCount)"
+    }
+
+    @ViewBuilder private var deckPanel: some View {
+        if let kind = deckKind {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Circle().fill(kind == .approval ? Color.orange : CommandPalette.gold).frame(width: 5, height: 5)
+                    Text(deckLabel(kind)).font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1.1)
+                        .foregroundStyle(CommandPalette.gold)
+                    Spacer(minLength: 4)
+                    if kind.automaticallyDismisses {
+                        Button {
+                            deckPinned.toggle()
+                        } label: {
+                            Image(systemName: deckPinned ? "pin.fill" : "pin").foregroundStyle(CommandPalette.muted)
+                        }.buttonStyle(.plain).help(deckPinned ? "Allow automatic dismissal" : "Keep this result open")
+                        Button { showDeck = false } label: {
+                            Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(CommandPalette.muted)
+                        }.buttonStyle(.plain).help("Open full conversation")
+                    }
+                    if kind != .approval {
+                        Button {
+                            if kind == .workspace { runtime.workspace.closeEmbedded() }
+                            deckTurnID = nil; deckPinned = false; deckHover = false
+                        } label: {
+                            Image(systemName: "xmark").foregroundStyle(CommandPalette.muted)
+                        }.buttonStyle(.plain).help("Dismiss panel")
+                        .disabled(kind != .workspace && deckBusy)
+                    }
+                }
+                Rectangle().fill(CommandPalette.divider).frame(height: 1)
+                if kind == .workspace {
+                    EmbeddedWorkspace(workspace: runtime.workspace, compact: true)
+                        .frame(maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if kind == .approval, let progress = intelligence.autonomyProgress,
+                               let id = intelligence.autonomyMessageID {
+                                Text("Review this computer action before it runs.")
+                                    .font(.callout).foregroundStyle(.secondary)
+                                InlineActionReview(progress: progress, messageID: id)
+                            } else if let item = deckItem {
+                                switch item {
+                                case .message(let message):
+                                    if message.role == .user {
+                                        Text(message.content).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                                        if deckBusy { ProgressView().controlSize(.small) }
+                                    } else {
+                                        responseText(message.errorMessage ?? message.content, status: message.status)
+                                        if let review = runtime.actionReviews[message.id] {
+                                            InlineActionReview(progress: review, messageID: message.id)
+                                        }
+                                    }
+                                case .tool(let turn):
+                                    Text(turn.request).font(.caption).foregroundStyle(CommandPalette.muted).lineLimit(3)
+                                    toolContent(turn)
+                                }
+                            } else {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text(statusText).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .font(.system(size: 14))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.automatic)
+                    .frame(maxHeight: kind == .reply && deckCharacterCount < 240 ? 152 : nil)
+                }
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CommandPalette.elevated.opacity(0.97), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(CommandPalette.gold.opacity(0.28), lineWidth: 0.8))
+            .shadow(color: .black.opacity(0.30), radius: 14, y: 5)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .onHover { deckHover = $0 }
+        }
+    }
+
+    private func deckLabel(_ kind: DeckPopupKind) -> String {
+        switch kind {
+        case .reply: return "J.A.R.V.I.S. / CONVERSATION"
+        case .context: return "CONTEXT"
+        case .visual: return "VISUAL RESULT"
+        case .workspace: return deckWorkspace?.title.uppercased() ?? "WORKSPACE"
+        case .approval: return "ACTION REVIEW REQUIRED"
+        }
     }
 
     private var header: some View {
@@ -202,7 +372,6 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .help(showDeck ? "Open conversation" : "Open live command deck")
-            .disabled(intelligence.autonomyProgress?.needsApproval == true)
             ModelSwitcher()
             Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")
@@ -213,7 +382,7 @@ struct ContentView: View {
                 Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
                 Button("Replay startup", systemImage: "play.circle") {
-                    showDeck = true; appState.hasPresentedLaunch = false
+                    showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false
                 }.disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
                 Button("Manage memory", systemImage: "brain") { memory = true }
                 Button("Activity log", systemImage: "list.bullet") { showActivity = true }
@@ -292,24 +461,7 @@ struct ContentView: View {
                             VStack(alignment: .leading, spacing: 19) {
                                 userBubble(turn.request)
                                 assistantBlock {
-                                    if turn.state == .running { HStack { ProgressView().controlSize(.small); Text(turn.response).foregroundStyle(.secondary) } }
-                                    else if !turn.response.isEmpty { Text(turn.response).textSelection(.enabled).foregroundStyle(turn.state == .failed ? Color.orange : Color.white.opacity(0.9)) }
-                                    if let document = turn.document {
-                                        DynamicHUDCard(document: document, float: { runtime.generatedWindows.present(document) },
-                                                       refresh: { runtime.refreshDocument(document) },
-                                                       details: { topic in runtime.openWorkspace(topic == .mail ? .mail : .calendar) })
-                                    } else {
-                                        ForEach(turn.cards) { card in
-                                            ChatContextCard(presentation: card, float: { runtime.hud.present(card) },
-                                                            details: [.mail, .calendar].contains(card.topic) ? {
-                                                runtime.openWorkspace(card.topic == .mail ? .mail : .calendar)
-                                            } : nil)
-                                        }
-                                    }
-                                    if let data = turn.image, let image = NSImage(data: data) {
-                                        Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 420)
-                                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                                    }
+                                    toolContent(turn)
                                 }
                             }
                         }
@@ -333,6 +485,26 @@ struct ContentView: View {
                         .background(.regularMaterial, in: Circle()).overlay(Circle().stroke(.white.opacity(0.18)))
                 }.buttonStyle(.plain).help("Jump to latest response").padding(10)
             }
+        }
+    }
+    @ViewBuilder private func toolContent(_ turn: SessionToolTurn) -> some View {
+        if turn.state == .running { HStack { ProgressView().controlSize(.small); Text(turn.response).foregroundStyle(.secondary) } }
+        else if !turn.response.isEmpty { Text(turn.response).textSelection(.enabled).foregroundStyle(turn.state == .failed ? Color.orange : Color.white.opacity(0.9)) }
+        if let document = turn.document {
+            DynamicHUDCard(document: document, float: { runtime.generatedWindows.present(document) },
+                           refresh: { runtime.refreshDocument(document) },
+                           details: { topic in runtime.openWorkspace(topic == .mail ? .mail : .calendar) })
+        } else {
+            ForEach(turn.cards) { card in
+                ChatContextCard(presentation: card, float: { runtime.hud.present(card) },
+                                details: [.mail, .calendar].contains(card.topic) ? {
+                    runtime.openWorkspace(card.topic == .mail ? .mail : .calendar)
+                } : nil)
+            }
+        }
+        if let data = turn.image, let image = NSImage(data: data) {
+            Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 420)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
         }
     }
     private func userBubble(_ text: String) -> some View {
@@ -414,10 +586,11 @@ struct ContentView: View {
 
 private struct EmbeddedWorkspace: View {
     @ObservedObject var workspace: NativeWorkspace
+    var compact = false
     var body: some View {
         if workspace.embeddedKind != nil {
             workspace.embeddedContent()
-                .frame(height: workspace.embeddedExpanded ? 580 : 420)
+                .frame(height: compact ? nil : workspace.embeddedExpanded ? 580 : 420)
                 .jarvisGlass(cornerRadius: 22, tint: .cyan.opacity(0.15), glowIntensity: 0.6)
         }
     }

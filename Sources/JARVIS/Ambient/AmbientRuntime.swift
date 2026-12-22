@@ -62,6 +62,9 @@ final class AmbientRuntime: ObservableObject {
     let camera = CameraStudio()
     @Published private(set) var toolTurns: [SessionToolTurn] = []
     @Published private(set) var submissionRevision: UInt64 = 0
+    var deckTransientPanelVisible = false
+    @Published private(set) var deckDismissRevision: UInt64 = 0
+    @Published private(set) var deckPinRevision: UInt64 = 0
     @Published var cameraOpen = false
     @Published var cameraAttached = false
     @Published var cameraCloudConsent = false
@@ -332,6 +335,15 @@ final class AmbientRuntime: ObservableObject {
         guard !text.isEmpty else { return }
         if ["stop", "cancel", "emergency stop"].contains(text.lowercased()) { stopAll(); return }
         guard !approving, !switchingToTarget, !camera.busy else { return }
+        if deckTransientPanelVisible && !contextualBusy && !intelligence.isGenerating && intelligence.autonomyProgress?.needsApproval != true {
+            let lower = text.lowercased()
+            if ["close it", "close that", "close card", "dismiss panel", "close panel"].contains(lower) {
+                deckDismissRevision &+= 1; voice.markProcessingComplete(); return
+            }
+            if ["pin it", "pin that", "pin panel", "pin this"].contains(lower) {
+                deckPinRevision &+= 1; voice.markProcessingComplete(); return
+            }
+        }
         submissionRevision &+= 1
         cancelContext(); contextualResponse = ""; voice.stopSpeaking()
         if ["share screen", "open live view", "start screen sharing"].contains(text.lowercased()) {
@@ -444,7 +456,7 @@ final class AmbientRuntime: ObservableObject {
                     self.updateTurn(turn, response: card.speech, state: .complete, cards: [card])
                     if let doc = DynamicHUDDocument.fallback(request: "Timer finished", cards: [card]) {
                         self.updateTurn(turn, response: card.speech, state: .complete, document: doc)
-                        self.generatedWindows.present(doc)
+                        if !self.mainWindowVisible || self.floatCards { self.generatedWindows.present(doc) }
                     }
                     if self.voice.configuration.autoSpeakEnabled && !self.intelligence.isGenerating && !self.contextualBusy && self.voice.status.phase == .idle &&
                         !QuietHours(start: self.preferences.quietStart, end: self.preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) {
@@ -723,12 +735,19 @@ final class AmbientRuntime: ObservableObject {
             }
         } catch { return .unavailable(topic, error.localizedDescription) }
     }
+    private var mainWindowVisible: Bool {
+        NSApp.isActive && NSApp.windows.contains { $0.title == "J.A.R.V.I.S." && $0.isVisible && !$0.isMiniaturized }
+    }
+
     private func notify(_ card: HUDPresentation) {
         guard preferences.proactive, !suspended, !contextualBusy, !intelligence.isGenerating,
               !QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) else { return }
         // Notifications remain silent and do not send personal data to a model.
         if let doc = DynamicHUDDocument.fallback(request: card.topic.title, cards: [card]) {
-            generatedWindows.present(doc)
+            if mainWindowVisible && !floatCards {
+                let turn = beginTurn(card.topic.title)
+                updateTurn(turn, response: card.speech, state: .complete, cards: [card], document: doc)
+            } else { generatedWindows.present(doc) }
         }
     }
     private func configureProactive() {
