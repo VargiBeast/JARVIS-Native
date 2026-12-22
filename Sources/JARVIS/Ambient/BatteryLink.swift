@@ -21,7 +21,7 @@ final class BatteryLink: ObservableObject {
         do {
             if secret == nil { let key = try DevicePairing.newSecret(); try DevicePairing.saveSecret(key, account: "mac"); secret = key }
             let parameters = NWParameters.tcp
-            parameters.requiredInterfaceType = .wifi
+            // The Mac may use Ethernet (e.g. Mac Studio) on the same LAN.
             let next = try NWListener(using: parameters)
             next.service = .init(name: Host.current().localizedName ?? "JARVIS Mac", type: "_jarvis-bat._tcp")
             let token = revision

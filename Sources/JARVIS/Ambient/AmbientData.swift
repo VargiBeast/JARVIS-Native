@@ -119,7 +119,14 @@ enum AmbientData {
         let term = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty, term.count <= 100 else { throw WorkspaceFailure("Enter a file name.") }
         let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents").standardizedFileURL
-        let result = await Task.detached(priority: .utility) {
+        let result = await Task.detached(priority: .utility) { scanDocuments(root: root, term: term) }.value
+        return .init(topic: .files, subtitle: "Documents · bounded filename search", speech: "Found \(result.count) matching files in your Documents search.", entries: result.map {
+            .init(id: String($0.path.prefix(500)), title: String($0.lastPathComponent.prefix(400)), subtitle: "Documents", detail: String($0.path.prefix(3000)))
+        })
+    }
+
+    // DirectoryEnumerator's iterator is intentionally synchronous under Swift 6.
+    private nonisolated static func scanDocuments(root: URL, term: String) -> [URL] {
             var hits: [URL] = []
             guard let iterator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return hits }
             var inspected = 0
@@ -133,10 +140,6 @@ enum AmbientData {
                 hits.append(url)
             }
             return hits
-        }.value
-        return .init(topic: .files, subtitle: "Documents · bounded filename search", speech: "Found \(result.count) matching files in your Documents search.", entries: result.map {
-            .init(id: String($0.path.prefix(500)), title: String($0.lastPathComponent.prefix(400)), subtitle: "Documents", detail: String($0.path.prefix(3000)))
-        })
     }
 
     @MainActor static func music() async throws -> HUDPresentation {
