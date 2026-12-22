@@ -492,6 +492,8 @@ final class AmbientRuntime: ObservableObject {
             updateTurn(id, response: "Choose a camera and start it to attach a visual question.", state: .complete)
             voice.markProcessingComplete(); return
         }
+        // An explicit owner call remains local even if a camera attachment is open.
+        if WorkspaceIntent.parse(text, hasPanel: false) == .callOwner, handle(text) { return }
         if cameraAttached {
             let id = beginTurn(text); cameraTurnID = id; lastCameraReply = camera.turns.last?.id
             camera.submit(text, route: VisionRoute(intelligence.configuration, allowRemote: cameraCloudConsent)); reconcileWake()

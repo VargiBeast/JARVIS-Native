@@ -1,5 +1,13 @@
 # Verification record
 
+## 1.0.2 — 22 December 2026
+
+The review began at commit 1d993c2 with 201 tracked files. All 197 text blobs were retrieved and checked against the tree sizes. The four image assets are checked by the release workflow using sips. The local review covered relative Markdown links, workflow and companion YAML, plist and entitlements, shell syntax, Python parsing, source/installer versions, calling routes, release packaging and documentation. Four Python benchmark tests passed, as did the SQLite schema, FTS, rollback, reopen, cascade and integrity checks.
+
+[Release workflow](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/release-mac.yml) runs the portable contracts, Swift tests, Apple Silicon cross-build and installer checks. [Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml) separately exercises simulator compilation, native Apple Silicon and Kokoro. Check the commit and individual results before inferring coverage. An Apple Silicon cross-build on Intel does not execute the release binary.
+
+The [phone tests](../Tests/JARVISCoreTests/PhoneCallingTests.swift) exercise number validation, the read-only connection request, form encoding and simulated Twilio results. Real Keychain prompts, a confirmed chargeable call, physical iPhone reporting, macOS permissions, end-to-end relaunch, animation frame rates and real audio still need acceptance on devices. Follow the [phone guide](PHONE-CALLING.md) and [Mac checklist](../BUILD.md).
+
 ## M7.4 — 22 December 2026
 
 The [M7.4 guide](M74.md) describes the new tests and acceptance procedure. Local Linux checks: four Python benchmark tests passed; SQLite migration, reopen, timing columns, FTS, rollback, cascade and integrity passed; plist/YAML parsing, shell syntax and Git whitespace checks passed. Apple SDK builds, Swift suites, local Kokoro generation and installer creation must be confirmed from [current main Actions runs](https://github.com/VargiBeast/JARVIS-Native/actions). No physical Mac or iPhone was available in the implementation environment.

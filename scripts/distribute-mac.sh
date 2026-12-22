@@ -18,18 +18,33 @@ mkdir -p "$dist"
 prefix="$dist/JARVIS-$version-$arch"
 ditto "$app" "$staging/JARVIS.app"
 ln -s /Applications "$staging/Applications"
+notarize() {
+  local item="$1"
+  local args=(--keychain-profile "$JARVIS_NOTARY_PROFILE")
+  if [[ -n "${JARVIS_NOTARY_KEYCHAIN:-}" ]]; then args+=(--keychain "$JARVIS_NOTARY_KEYCHAIN"); fi
+  xcrun notarytool submit "$item" "${args[@]}" --wait
+}
 if [[ -n "${JARVIS_NOTARY_PROFILE:-}" ]]; then
   [[ -n "${JARVIS_SIGN_IDENTITY:-}" ]] || { echo "Notarization needs a Developer ID signing identity" >&2; exit 1; }
   ditto -c -k --keepParent "$staging/JARVIS.app" "$staging/notary.zip"
-  xcrun notarytool submit "$staging/notary.zip" --keychain-profile "$JARVIS_NOTARY_PROFILE" --wait
+  notarize "$staging/notary.zip"
   rm "$staging/notary.zip"
   xcrun stapler staple "$staging/JARVIS.app"
   xcrun stapler validate "$staging/JARVIS.app"
+  spctl --assess --type execute --verbose=2 "$staging/JARVIS.app"
 fi
 rm -f "$prefix.zip" "$prefix.dmg"
 ditto -c -k --sequesterRsrc --keepParent "$staging/JARVIS.app" "$prefix.zip"
 hdiutil create -volname "JARVIS $version" -srcfolder "$staging" -format UDZO "$prefix.dmg"
+if [[ -n "${JARVIS_NOTARY_PROFILE:-}" ]]; then
+  codesign --force --sign "$JARVIS_SIGN_IDENTITY" --timestamp "$prefix.dmg"
+  notarize "$prefix.dmg"
+  xcrun stapler staple "$prefix.dmg"
+  xcrun stapler validate "$prefix.dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$prefix.dmg"
+fi
 hdiutil verify "$prefix.dmg"
+unzip -tq "$prefix.zip"
 codesign --verify --strict --verbose=2 "$staging/JARVIS.app"
 (cd "$dist" && shasum -a 256 "$(basename "$prefix.zip")" "$(basename "$prefix.dmg")" > "$(basename "$prefix").sha256")
 printf 'Installers: %s.zip and %s.dmg\n' "$prefix" "$prefix"

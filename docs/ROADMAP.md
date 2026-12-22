@@ -1,6 +1,6 @@
 # Delivery status and roadmap
 
-Main contains M7.4; see [the reliability and install guide](M74.md). Automated Apple SDK builds and tests passed on the M7.3 baseline; see [verification](VERIFICATION.md) for the exact tested commit. Runtime acceptance and production signing remain separate.
+See [current release notes](RELEASE-1.0.2.md) and [verification](VERIFICATION.md) for the scope of automated and hardware testing.
 
 | Area | Implemented | Next work / acceptance |
 |---|---|---|
@@ -12,7 +12,7 @@ Main contains M7.4; see [the reliability and install guide](M74.md). Automated A
 | Ambient/voice | Opt-in double-clap, login startup, lifecycle handling, Fish/Kokoro/system speech, optional briefings and quiet hours | Physical microphone/sleep/wake/voice fallback tests, latency and idle power measurement |
 | Connected context | Read-only Gmail/Apple Mail, calendar, Mac metrics, configured weather, Apple Music status, AI-designed panels | Semantic importance detection, more integrations, measured panel quality and actionable reminders |
 | iPhone | Separate SwiftUI companion, encrypted per-device enrollment, foreground battery/charging updates, expiry and revocation | Real-device setup/reconnect/revocation tests; iOS background reporting remains OS-limited |
-| Phone calling | Separate configured Twilio provider, explicit confirmation and result reporting | Real authorized provider test; two-way AI voice calls are not implemented |
-| Distribution | Development app packaging, app version metadata and macOS/iOS CI | Signed installable builds, notarization, hardware acceptance, release process |
+| Phone calling | [Keychain setup](PHONE-CALLING.md), connection check, confirmed Twilio call and rejection messages | Real authorized provider test; two-way AI voice calls are not implemented |
+| Distribution | Verified DMG and ZIP, in-app updater, [optional Developer ID signing and notarization](MAC-DISTRIBUTION.md) | Hardware acceptance and end-to-end update verification |
 
 Historical M1–M6 and architecture design records remain in the repository for context, not as current setup guides. No unattended destructive input, self-modifying agent code or automatic model installation is planned.

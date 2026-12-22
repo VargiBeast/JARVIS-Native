@@ -1,4 +1,4 @@
-name: Publish Mac preview
+name: Publish Mac release
 on:
   push:
     branches: [main]
@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 50
     outputs:
       version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.package.outputs.channel }}
+      signing: ${{ steps.package.outputs.signing }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -42,18 +44,32 @@ jobs:
           test -f "docs/RELEASE-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: xcodebuild -version
+      - name: Check scripts, image assets and portable contracts
+        run: |
+          set -euo pipefail
+          for file in scripts/*.sh Packaging/*.sh; do bash -n "$file"; done
+          for file in Sources/JARVIS/Resources/Earth/*.jpg Sources/JARVIS/Resources/*.png; do
+            sips -g pixelWidth -g pixelHeight "$file" | grep -E 'pixelWidth: [1-9][0-9]*$'
+          done
+          bash scripts/test-ambient.sh
       - name: Native macOS tests with strict concurrency
         run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete
       - run: plutil -lint Packaging/Info.plist
       - name: Cross-compile and verify Apple Silicon app, DMG and ZIP
+        id: package
         env:
           JARVIS_TARGET_ARCH: arm64
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          bash scripts/distribute-mac.sh
+          bash scripts/release-mac.sh
           test -f "dist/JARVIS-${{ steps.version.outputs.version }}-arm64.dmg"
       - uses: actions/upload-artifact@v7.0.0
         with:
-          name: mac-preview-installers
+          name: mac-installers
           path: dist/
           if-no-files-found: error
           retention-days: 14
@@ -69,24 +85,36 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: mac-preview-installers
+          name: mac-installers
           path: dist
       - name: Verify checksums
         run: |
           set -euo pipefail
           cd dist
           for checksum in *.sha256; do shasum -a 256 -c "$checksum"; done
-      - name: Publish versioned prerelease
+      - name: Publish versioned release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.build.outputs.version }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
+          SIGNING: ${{ needs.build.outputs.signing }}
         run: |
           set -euo pipefail
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "v$VERSION already exists; published assets will not be overwritten."
             exit 0
           fi
+          flags=(--prerelease)
+          if [[ "$CHANNEL" == public ]]; then flags=(--latest); fi
+          if [[ "$SIGNING" == notarized ]]; then
+            echo '**Developer ID signed and Apple-notarized.**' > release-notes.md
+          else
+            echo '**Ad-hoc signed. Apple has not notarized this build. macOS may block it on first launch.**' > release-notes.md
+          fi
+          echo >> release-notes.md
+          cat "docs/RELEASE-$VERSION.md" >> release-notes.md
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "JARVIS Native $VERSION (Mac preview)" \
-            --notes-file "docs/RELEASE-$VERSION.md" --prerelease \
+            --title "JARVIS Native $VERSION (Apple Silicon)" \
+            --notes-file release-notes.md "${flags[@]}" \
             dist/*.zip dist/*.dmg dist/*.sha256
+          gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep -Fx "JARVIS-$VERSION-arm64.dmg"

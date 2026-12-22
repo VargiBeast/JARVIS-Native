@@ -36,7 +36,10 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var embeddedKind: WorkspaceKind?
     @Published private(set) var embeddedExpanded = false
     private var calling = false
-    private var lastCall: Date?
+    private var lastCall: Date? {
+        get { UserDefaults.standard.object(forKey: "jarvis.twilio.lastRequest") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "jarvis.twilio.lastRequest") }
+    }
 
     func handle(_ text: String, voice: VoiceCoordinator) -> Bool {
         let current = focusedKind
@@ -219,22 +222,29 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         guard !calling, lastCall.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else {
             return ("A call is already pending or was requested recently. Wait a minute before trying again.", false)
         }
-        guard let configuration = PhoneCallConfiguration.fromEnvironment() else {
-            return ("Phone calling is not configured. The iPhone battery companion does not place calls. Set up Twilio and your verified recipient number in the phone calling instructions.", false)
-        }
+        calling = true
+        defer { calling = false }
+        let configuration: PhoneCallConfiguration
+        do {
+            guard let saved = try PhoneCallStore.current() else {
+                return ("Open Settings → Phone calling, save your Twilio details, then choose Check connection. The battery companion is separate.", false)
+            }
+            configuration = saved
+        } catch { return (error.localizedDescription, false) }
+        guard !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
+        NSApp.activate()
         let alert = NSAlert()
         alert.messageText = "Call your phone?"
-        alert.informativeText = "JARVIS will place one outbound call to \(configuration.to). Your phone provider may charge for it. This test speaks a short greeting."
+        alert.informativeText = "Twilio will place one outbound call from \(configuration.from) to \(configuration.to). Your phone provider may charge for it. This test speaks a short greeting."
         alert.addButton(withTitle: "Call")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
-        calling = true; lastCall = .now
-        defer { calling = false }
+        lastCall = .now
         do {
             try await PhoneCallService.call(configuration)
-            return ("The phone provider accepted the call request. Your phone should ring if reachable.", true)
+            return ("Twilio accepted the call request. This does not confirm an answer.", true)
         } catch {
-            return ("I couldn't confirm the call. " + error.localizedDescription + " Check the provider before retrying.", false)
+            return (error.localizedDescription, false)
         }
     }
 

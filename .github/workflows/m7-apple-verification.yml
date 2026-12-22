@@ -37,7 +37,7 @@ jobs:
       - run: bash scripts/setup-kokoro.sh
       - run: JARVIS_VERIFY_KOKORO=1 swift test --jobs 2 --filter actualOfflineKokoroServiceGeneratesPCM
   ios:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1

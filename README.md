@@ -4,13 +4,15 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**Current development version: 1.0.1 (auto-update preview).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
+**JARVIS Native 1.0.2** · [Release notes](docs/RELEASE-1.0.2.md) · [Verification](docs/VERIFICATION.md)
 
 ## Install the Mac app
 
-Download the versioned DMG or ZIP from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases) when the release workflow completes. See [1.0.1 notes](docs/RELEASE-1.0.1.md) for updater behavior, signing and requirements. Install this version once in a writable Applications folder. JARVIS checks GitHub Releases automatically every 15 minutes by default and opens an update window when a newer compatible release is available. Click **Update & Restart** to see download progress, verify the installer, replace the application and relaunch. Settings and conversation data stay in their existing locations. Manual checks and installer fallback are available in Settings or the menu. Current preview releases are ad-hoc signed, not Apple-notarized; macOS may require approval of a new release.
+On Apple Silicon with macOS 14 or later, download the DMG from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases). Check the signing statement on the release. An ad-hoc build can trigger a developer verification warning. See [Mac distribution](docs/MAC-DISTRIBUTION.md) for signing and notarization. Quit any running copy, drag JARVIS into Applications, eject the disk image and open the installed app. Intel users can build from source.
 
-## Get started
+JARVIS checks for compatible GitHub releases every 15 minutes while running by default. Use **Check for Updates…** in the menu or **Settings → Software Update**. **Update & Restart** verifies the downloaded installer, stages the app and relaunches it. A writable Applications folder is required for replacement. The settings panel also controls automatic checks and previews. GitHub's release digest checks the download against the repository. It does not establish Apple notarization.
+
+## Build from source
 
 Requirements: macOS 14+, full Xcode 16+ and Swift 6. Xcode 26/macOS 26 or newer enable native Liquid Glass where available; earlier versions use translucent materials.
 
@@ -56,7 +58,7 @@ Enable computer control from the composer and turn off **Preview only** to execu
 - **Gmail:** [Connect your account](docs/GMAIL.md). Mail is read-only.
 - **iPhone:** [Install and enroll the companion](docs/IPHONE-SETUP.md). Battery/charging reports are encrypted across your local network (Mac can use Ethernet). The companion must be active to guarantee fresh reports.
 - **Camera:** Attach a camera via the composer and explicitly start capture. [Camera setup](docs/CAMERA.md). Standalone text-to-image and camera drawings use a local Stable Diffusion-compatible server.
-- **Phone calls:** [Configure Twilio](docs/NATIVE_WORKSPACE.md#call-your-phone) separately. Calls require confirmation; battery enrollment does not grant calling access.
+- **Phone calls:** Open **Settings → Phone calling**. [Set up Twilio](docs/PHONE-CALLING.md), save in Keychain and check the connection. A confirmed call plays a short greeting. Calls require confirmation; battery enrollment does not grant calling access.
 - **Memory:** Manage locally stored notes and conversation history through the top-right menu. Recall requires explicit approval. Contextual tool snapshots stay session-scoped.
 
 ## Engineering

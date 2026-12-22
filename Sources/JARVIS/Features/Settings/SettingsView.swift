@@ -35,6 +35,10 @@ struct SettingsView: View {
                 GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
                     SoftwareUpdatePanel(updater: runtime.updater)
                 }
+                sectionHeader("PHONE CALLING")
+                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+                    PhoneCallingPanel(workspace: runtime.workspace)
+                }
                 sectionHeader("INTERFACE")
                 GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
                     VStack(alignment: .leading, spacing: 12) {

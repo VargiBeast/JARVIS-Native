@@ -22,3 +22,7 @@ Companion/Info.plist
 xcuserdata/
 
 /dist/
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.keychain-db
