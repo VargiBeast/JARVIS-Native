@@ -23,7 +23,8 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/JARVIS.icns"
 rm -rf "$iconset" "$out/icon.png"
 if [[ -n "${JARVIS_SIGN_IDENTITY:-}" ]]; then
-  codesign --force --sign "$JARVIS_SIGN_IDENTITY" --options runtime --timestamp "$app"
+  plutil -lint Packaging/HardenedRuntime.entitlements
+  codesign --force --sign "$JARVIS_SIGN_IDENTITY" --options runtime --timestamp --entitlements Packaging/HardenedRuntime.entitlements "$app"
 else
   codesign --force --sign - "$app"
 fi
