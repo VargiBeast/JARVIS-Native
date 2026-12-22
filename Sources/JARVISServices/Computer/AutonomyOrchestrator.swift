@@ -142,7 +142,7 @@ public actor AutonomyOrchestrator {
             let observing = intent.intent == .screenObservation
             let pressing = intent.goalSummary.hasPrefix("click ") || intent.goalSummary.hasPrefix("press ")
             guard launch || observing || pressing else {
-                return finish(&task, .failed, "No safe, verifiable action for this goal. Try one app or named button.")
+                return finish(&task, .failed, "This request needs a tool I cannot safely execute yet. No actions were sent.")
             }
             if launch, perception is AccessibilityPerceptionService {
                 // Opening an app requires no inspection of the currently focused window.
@@ -206,10 +206,15 @@ public actor AutonomyOrchestrator {
                 task.actions[0].status = .succeeded
                 task.metrics.actionsVerified = 1
                 task.metrics.totalMs = elapsedMs(since: start)
-                let buttons = snapshot.elements.filter { $0.role == "AXButton" && $0.isEnabled }.compactMap(\.title)
-                let names = buttons.prefix(6).joined(separator: ", ")
-                return finish(&task, .completed, "\(snapshot.frontmostAppName ?? "Unknown app") · \(snapshot.elements.count) accessible elements" +
-                              (names.isEmpty ? "" : "\nButtons: \(names)"))
+                var seen = Set<String>()
+                let labels = snapshot.elements.compactMap { element -> String? in
+                    let label = (element.title ?? element.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return !label.isEmpty && seen.insert(label).inserted ? String(label.prefix(100)) : nil
+                }.prefix(8).joined(separator: ", ")
+                let app = snapshot.frontmostAppName ?? "an unidentified app"
+                let window = snapshot.focusedWindowTitle.map { " The active window is “\($0)”." } ?? ""
+                let description = "You're looking at \(app)."+window+(labels.isEmpty ? "" : "\nVisible accessibility labels include: "+labels+".")
+                return finish(&task, .completed, description + "\nThis is an accessibility summary, not a pixel-level screenshot.")
             }
             guard allowExecution else {
                 return finish(&task, .completed, "Plan ready. Execution not enabled. \(action.description)")

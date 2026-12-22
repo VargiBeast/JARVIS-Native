@@ -236,7 +236,7 @@ public enum HUDRequestIntent {
             if condition && !topics.contains(topic) { topics.append(topic) }
         }
         func has(_ terms: String...) -> Bool { terms.contains(where: words.contains) }
-        add(has("iphone","phone","phones","devices") && has("battery","charge","charging","power","status","connected"), .phoneBattery)
+        add(has("iphone","phone","phones","devices","hpne","phne","fone","phon","ipone") && has("battery","charge","charging","power","status","connected","percent","percentage","perceny","precent"), .phoneBattery)
         add(has("inbox","gmail","mail","emails","email","messages") && (visual || t.contains("my ") || t.contains("from school") || t.contains("that email")), .mail)
         add(has("calendar","appointments","appointment","agenda","meetings","meeting") && (visual || t.contains("my ") || t.contains("next ") || has("today","tomorrow")), .calendar)
         add(has("cpu","ram","storage","system","memory","network","performance") &&

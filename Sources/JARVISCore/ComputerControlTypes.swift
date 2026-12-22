@@ -10,6 +10,8 @@ public enum ComputerActionKind: String, Codable, Sendable, Equatable, CaseIterab
     case keyShortcut
     case scroll
     case activateApp
+    case openURL
+    case draw
     case focusElement
     case wait
     case observe

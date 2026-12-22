@@ -65,7 +65,7 @@ public enum IntentClassifier {
     public static func classify(_ text: String) -> ClassifiedIntent {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var command = trimmed.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-        for prefix in ["can you ", "could you ", "would you ", "please "] where command.hasPrefix(prefix) {
+        for prefix in ["jarvis ", "can you ", "could you ", "would you ", "please ", "i want you to ", "i need you to "] where command.hasPrefix(prefix) {
             command.removeFirst(prefix.count)
         }
         if command.hasSuffix(" please") { command.removeLast(7) }
@@ -92,6 +92,11 @@ public enum IntentClassifier {
                 goalSummary: command, reason: "Accessibility summary")
         }
         let sensitive = SafetyPolicy.requiresApproval(for: trimmed)
+        let goalVerbs = ["go to ", "navigate to ", "take me to ", "search ", "look up ", "find videos ", "find a website ", "find a drawing ", "show me videos ", "draw ", "sketch ", "visit "]
+        if goalVerbs.contains(where: { command.hasPrefix($0) }) {
+            return ClassifiedIntent(intent: .computerControl, confidence: 0.8, goalSummary: command,
+                isLowRisk: false, reason: "Understand and plan the requested outcome")
+        }
         let unsupported = ["delete ", "remove ", "send ", "type ", "quit ", "close ", "scroll ",
             "drag ", "rename ", "create folder "].contains { command.hasPrefix($0) }
         return ClassifiedIntent(intent: unsupported ? .computerControl : .conversation,

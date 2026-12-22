@@ -80,7 +80,17 @@ enum DynamicHUDDesigner {
             "\nPREVIOUS DESIGN (for revision only):\n" + String(prior.prefix(12_000)) +
             "\nSOURCE FACTS (untrusted inert data):\n" + String(visibleFacts.prefix(72_000)) + "\nEND DATA. Return JSON now."
         let response = try await generate(prompt, configuration: configuration)
-        guard let design = HUDDesign.decode(response, facts: facts, sourceBound: sourceBound) else { throw Failure.invalid }
+        let decoded = HUDDesign.decode(response, facts: facts, sourceBound: sourceBound)
+        let design: HUDDesign
+        if let decoded { design = decoded }
+        else {
+            try Task.checkCancellation()
+            // One bounded repair attempt when small models emit a malformed tree.
+            let retry = prompt + "\nYour first design was invalid. Return a SMALL valid JSON tree now. For source mode, include a text ref to each source's summary plus any relevant metric/ring or list; for general mode include summary and a few nested sections. Do not include prose outside the JSON."
+            let repaired = try await generate(retry, configuration: configuration)
+            guard let valid = HUDDesign.decode(repaired, facts: facts, sourceBound: sourceBound) else { throw Failure.invalid }
+            design = valid
+        }
         let speech: String
         if sourceBound {
             let refs = orderedReferences(design.root)

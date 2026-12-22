@@ -88,7 +88,7 @@ public enum AmbientIntent {
         func add(_ condition: Bool, _ topic: AmbientTopic) { if condition { output.append(topic) } }
         let request = any("show","tell","what","whats","how","summarize","check","display","give","bring","pull","list","read","status","see","is","are","anything","open","battery","weather")
         guard request, !t.hasPrefix("explain "), !t.hasPrefix("define "), !t.contains("how do i "), !t.contains("how can i ") else { return [] }
-        add(any("phone","iphone") && any("battery","charging","connected","charge"), .phoneBattery)
+        add(any("phone","iphone","hpne","phne","fone","phon","ipone") && any("battery","charging","connected","charge","percent","percentage","perceny","precent"), .phoneBattery)
         add(any("emails","email","inbox","mail","gmail") && (any("recent","latest","unread","important","summarize","inbox","emails") || t.contains("my mail")), .mail)
         add(any("calendar","agenda","appointment","appointments","events","schedule") && !t.contains("open calendar"), .calendar)
         add(any("cpu","ram","memory","storage","network","performance") && any("mac","system","computer","usage","status","performing") || t.contains("system monitor") || t.contains("how is my mac"), .system)

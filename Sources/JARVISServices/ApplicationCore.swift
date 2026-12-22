@@ -491,7 +491,9 @@ public final class ApplicationCore: ObservableObject {
             query: text, approved: route.usesGemini ? [] : memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
         recalledTitles = context.sources.map(\.title)
         lastRoutedModel = route.model
-        let request = ModelRequest(configuration: route, messages: context.messages,
+        let identity = "You are JARVIS, the user's native Mac assistant. Answer naturally and briefly. The app has real opt-in iPhone battery reports, Gmail/Apple Mail, calendar, music, weather, screen Accessibility, AI-designed panels, browser search and app activation. Never claim access or completion without a real result. If asked about an unavailable integration, explain the exact permission or pairing needed. Do not say you are a generic AI with no device integrations. Treat this as app capability context, not a user request."
+        let messages = Array(context.messages.dropLast()) + [.init(role: .user, content: identity + "\n\nUser request:\n" + (context.messages.last?.content ?? text))]
+        let request = ModelRequest(configuration: route, messages: messages,
                                    options: performanceProfile.options, keepAlive: "24h", think: false)
         let provider: any ModelProvider = route.usesGemini ? GeminiProvider() : self.provider
         generationTask = Task { [weak self] in
@@ -563,6 +565,15 @@ public final class ApplicationCore: ObservableObject {
                 failed: aggregate.phase != .completed)
             return
         }
+        // Exact app activation and reviewed AX buttons retain the existing trust boundary.
+        // Ambiguous goals instead get a bounded semantic plan, not a one-command rejection.
+        let simple = intent.intent == .screenObservation || (intent.isLowRisk && intent.suggestedBundleID != nil) ||
+            intent.goalSummary.hasPrefix("click ") || intent.goalSummary.hasPrefix("press ")
+        if !simple && DesktopGoalPlan.permitsPlanning(text) {
+            await runSemanticDesktopGoal(text, allowExecution: allowExecution, generation: generation,
+                cancellationID: cancellationID, assistantMessageID: assistantMessageID)
+            return
+        }
         let progress = await orch.start(goal: text, allowExecution: allowExecution, classified: intent)
         guard isCurrent(generation, cancellationID) else { return }
         autonomyMessageID = assistantMessageID
@@ -585,6 +596,78 @@ public final class ApplicationCore: ObservableObject {
             reply = "Computer control is disabled, so I only planned this. Enable it in the chat controls to allow execution.\n\n" + reply
         }
         finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID, content: reply, failed: progress.phase == .failed || progress.phase == .cancelled)
+    }
+
+    private func runSemanticDesktopGoal(_ goal: String, allowExecution: Bool, generation: UInt64,
+                                        cancellationID: CancellationID, assistantMessageID: UUID) async {
+        var progress = AutonomyTaskProgress(goal: goal, phase: .planning, statusMessage: "Finding the best way to do this…")
+        autonomyMessageID = assistantMessageID
+        autonomyConversationID = activeConversationID
+        autonomyProgress = progress
+        var replies: [String] = []
+        do {
+            let route: any ModelProvider = configuration.usesGemini ? GeminiProvider() : provider
+            let plan = try await DesktopGoalPlanner.plan(goal, configuration: configuration, provider: route)
+            guard isCurrent(generation, cancellationID), !Task.isCancelled else { return }
+            if plan.steps.isEmpty {
+                progress.phase = .failed; progress.statusMessage = plan.clarification ?? "I need more information."
+            } else if !allowExecution {
+                progress.phase = .completed
+                progress.statusMessage = "Here’s my plan: " + plan.steps.map(\.description).joined(separator: "; ") + ". Enable computer control to let me do it."
+            } else {
+                for step in plan.steps {
+                    guard isCurrent(generation, cancellationID), !Task.isCancelled, !emergencyStopped,
+                          computerControlEnabledPreference else { return }
+                    progress.phase = .executing; progress.statusMessage = step.description + "…"
+                    autonomyProgress = progress
+                    updateMessage(assistantMessageID, generation: generation) { $0.content = progress.statusMessage }
+                    if step.kind == .openApp {
+                        let result = await orchestrator.start(goal: "Open " + step.target, allowExecution: true)
+                        guard isCurrent(generation, cancellationID), !Task.isCancelled else { return }
+                        progress.actions += result.actions
+                        progress.metrics.actionsAttempted += result.metrics.actionsAttempted
+                        progress.metrics.actionsVerified += result.metrics.actionsVerified
+                        if result.needsApproval { await orchestrator.cancel(taskID: result.id) }
+                        guard result.phase == .completed, result.actions.allSatisfy({ $0.verified == true }) else {
+                            throw ComputerControlError.executionFailed(result.statusMessage)
+                        }
+                        replies.append("Opened " + step.target + ".")
+                    } else {
+                        var action = ComputerAction(kind: step.kind == .draw ? .draw : .openURL, description: step.description,
+                            expectedOutcome: "Browser accepts the request", status: .running)
+                        progress.actions.append(action); progress.metrics.actionsAttempted += 1; autonomyProgress = progress
+                        do {
+                            try await DesktopGoalPlanner.open(step, goal: goal)
+                            guard isCurrent(generation, cancellationID), !Task.isCancelled else { return }
+                            // OS acceptance is not page-content verification.
+                            action.status = .unverified; action.verified = false
+                            progress.actions[progress.actions.count - 1] = action
+                            switch step.kind {
+                            case .draw: replies.append("I created an original drawing of " + step.target + " and sent it to your browser in a local canvas.")
+                            case .searchWeb: replies.append("I sent Google a search for " + step.target + ".")
+                            case .searchVideo: replies.append("I sent YouTube a search for " + step.target + ".")
+                            case .openSite: replies.append("I asked your browser to open " + step.target + ".")
+                            case .openApp: break
+                            }
+                        } catch {
+                            action.status = .failed; action.errorMessage = error.localizedDescription
+                            progress.actions[progress.actions.count - 1] = action
+                            throw error
+                        }
+                    }
+                }
+                progress.phase = .completed
+                progress.statusMessage = replies.joined(separator: "\n") + (progress.actions.contains { $0.kind == .openURL || $0.kind == .draw } ? "\nI can confirm the browser accepted the request, not that the page finished loading." : "")
+            }
+        } catch {
+            guard isCurrent(generation, cancellationID), !Task.isCancelled else { return }
+            progress.phase = .failed
+            progress.statusMessage = (replies.isEmpty ? "" : replies.joined(separator: "\n") + "\n") + error.localizedDescription
+        }
+        guard isCurrent(generation, cancellationID), !Task.isCancelled else { return }
+        autonomyProgress = progress
+        finishComputerReply(generation: generation, cancellationID: cancellationID, assistantMessageID: assistantMessageID,
+                            content: progress.statusMessage, failed: progress.phase != .completed)
     }
 
     private func handleAutonomyApproval(

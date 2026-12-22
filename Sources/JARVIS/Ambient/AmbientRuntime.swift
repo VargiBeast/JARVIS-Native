@@ -352,7 +352,9 @@ final class AmbientRuntime: ObservableObject {
             switchingToTarget = true; reconcileWake()
             computerRequest = Task { [weak self] in
                 defer { self?.switchingToTarget = false; self?.reconcileWake() }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                if intent == .screenObservation || ["click ", "press "].contains(where: { lower.hasPrefix($0) }) {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                }
                 guard let self, !Task.isCancelled, conversation == self.intelligence.activeConversationID,
                       !self.intelligence.emergencyStopped else { return }
                 self.intelligence.sendMessage(text, computerPreview: preview)
@@ -442,9 +444,26 @@ final class AmbientRuntime: ObservableObject {
             let term = text.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
             if !term.isEmpty && term.count <= 100 { searchTerm = term; present([.files], speak: voice.configuration.autoSpeakEnabled, request: text); return true }
         }
+        if WorkspaceIntent.parse(text, hasPanel: false) == .callOwner {
+            cancelContext(); intelligence.stopGeneration(); voice.markProcessingComplete()
+            let turn = beginTurn(text), token = requestRevision
+            contextTurnID = turn; contextualBusy = true
+            updateTurn(turn, response: "Checking your phone calling connection…", state: .running)
+            reconcileWake()
+            contextTask = Task { [weak self] in
+                guard let self else { return }
+                let result = await self.workspace.requestCall()
+                guard !Task.isCancelled, self.requestRevision == token else { return }
+                self.updateTurn(turn, response: result.message, state: result.success ? .complete : .failed)
+                self.contextTurnID = nil; self.contextTask = nil; self.contextualBusy = false
+                if self.voice.configuration.autoSpeakEnabled { self.voice.speak(result.message, permitCloudForUtterance: false) }
+                self.reconcileWake()
+            }
+            return true
+        }
         if lower.hasPrefix("open "), let intent = WorkspaceIntent.parse(text, hasPanel: false), case .show(let kind) = intent {
             openWorkspace(kind)
-            updateTurn(beginTurn(text), response: "Opened the connected workspace in this conversation.", state: .complete, workspace: kind)
+            updateTurn(beginTurn(text), response: kind == .mail ? "Here’s your inbox. Connect Gmail or enable Apple Mail if no messages appear." : "Here’s your calendar. Allow calendar access if prompted.", state: .complete, workspace: kind)
             voice.markProcessingComplete(); return true
         }
         if let latest = latestDocumentTurn, let doc = latest.document {
@@ -585,6 +604,14 @@ final class AmbientRuntime: ObservableObject {
     private func finishDesign(request: String, cards: [HUDPresentation], previous: DynamicHUDDocument?, turn: UUID,
                               token: UUID, speak: Bool, forceFloat: Bool, replacing: UUID?) async {
         guard !Task.isCancelled, requestRevision == token else { return }
+        if !cards.isEmpty, cards.allSatisfy(\.unavailable), !forceFloat, !HUDRequestIntent.explicitlyVisual(request), previous == nil {
+            let reply = cards.map(\.speech).joined(separator: "\n")
+            contextualResponse = reply
+            updateTurn(turn, response: reply, state: .complete, cards: [])
+            if speak { voice.speak(reply, permitCloudForUtterance: false) }
+            contextTurnID = nil; contextualBusy = false; contextTask = nil; reconcileWake()
+            return
+        }
         updateTurn(turn, response: "AI is designing your panel…", state: .running)
         var document: DynamicHUDDocument?
         var failure: String?

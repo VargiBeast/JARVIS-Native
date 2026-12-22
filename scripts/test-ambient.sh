@@ -98,6 +98,23 @@ check("unbound enrollment accepts first identity", DeviceRegistration.acceptedIn
 check("enrolled key rejects different installation", DeviceRegistration.acceptedIndex(slot: enrolled.id, device: UUID(), in: [enrolled]) == nil)
 check("revoked token cannot submit in-flight report", DeviceRegistration.acceptedIndex(slot: enrolled.id, device: device, in: []) == nil)
 check("one installation cannot enroll with two keys", DeviceRegistration.acceptedIndex(slot: secondSlot.id, device: device, in: [enrolled, secondSlot]) == nil)
+check("phone battery percent question routes to actual connector", HUDRequestIntent.contextTopics("how many perceny is my hpne") == [.phoneBattery])
+check("ordinary phone percentage question routes to actual connector", HUDRequestIntent.contextTopics("How many percent is my iPhone?") == [.phoneBattery])
+let videoPlan = DesktopGoalPlan.direct("open youtbe and search for mrbeast")
+check("typo-tolerant YouTube compound search", videoPlan?.steps.first?.kind == .searchVideo && videoPlan?.steps.first?.target == "mrbeast")
+check("web search preserves punctuation and escapes query", URLComponents(url: DesktopGoalPlan.searchURL("cats & dogs", video: false)!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "cats & dogs")
+check("natural web navigation intent", IntentClassifier.classify("Can you go to YouTube").intent == .computerControl)
+check("drawing goal needs semantic planning", DesktopGoalPlan.direct("open google and draw a cat") == nil)
+let drawGoal = "open google and draw a cat"
+let originalDrawing = Data(##"{"steps":[{"kind":"draw","target":"cat","paths":[{"d":"M 10 10 L 100 10 L 50 60 Z","fill":"#ffcc00","stroke":"#333333","width":2}]}]}"##.utf8)
+let drawingPlan = DesktopGoalPlan.decode(originalDrawing, goal: drawGoal)
+check("model-generated drawing plan validates", drawingPlan?.steps.first?.kind == .draw && DesktopGoalPlan.drawingHTML(drawingPlan?.steps.first?.paths ?? [])?.contains("<path d=") == true)
+let injectedDrawing = Data(##"{"steps":[{"kind":"draw","target":"cat","paths":[{"d":"M 10 10","fill":"url(https://example.com)","stroke":"#333333","width":2}]}]}"##.utf8)
+check("drawing cannot embed external assets", DesktopGoalPlan.decode(injectedDrawing, goal: drawGoal) == nil)
+check("destructive compound goal never gets automatic browser plan", DesktopGoalPlan.direct("open google and delete my account") == nil)
+check("model cannot invent arbitrary website host", DesktopGoalPlan.siteURL("https://notrequested.com", goal: "open google") == nil)
+check("explicit host accepted without arbitrary query", DesktopGoalPlan.siteURL("https://example.com", goal: "open example.com")?.host == "example.com")
+check("URL injection rejected", DesktopGoalPlan.siteURL("https://example.com?x=secret", goal: "open example.com") == nil)
 print("\(passed) passed, 0 failed")
 SWIFT
 # Every platform-neutral core file is compiled, including the desktop safety policy.

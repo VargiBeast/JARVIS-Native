@@ -70,7 +70,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
             guard current == .mail, let model = models[.mail], model.visibleRows.indices.contains(index) else { return false }
             model.selectedID = model.visibleRows[index].id
         case .callOwner:
-            requestCall()
+            return false // The unified chat owns the async call and its outcome.
         }
         return true
     }
@@ -215,38 +215,29 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         return try await MailWorkspaceReader.recent()
     }
 
-    private func requestCall() {
-        guard !calling, lastCall.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
-        let configuration = PhoneCallConfiguration.fromEnvironment()
-        guard let configuration else {
-            notice("Phone calling is not configured", "Set the Twilio credentials and your verified recipient number using the setup instructions.")
-            return
+    func requestCall() async -> (message: String, success: Bool) {
+        guard !calling, lastCall.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else {
+            return ("A call is already pending or was requested recently. Wait a minute before trying again.", false)
+        }
+        guard let configuration = PhoneCallConfiguration.fromEnvironment() else {
+            return ("Phone calling is not configured. The iPhone battery companion does not place calls. Set up Twilio and your verified recipient number in the phone calling instructions.", false)
         }
         let alert = NSAlert()
         alert.messageText = "Call your phone?"
         alert.informativeText = "JARVIS will place one outbound call to \(configuration.to). Your phone provider may charge for it. This test speaks a short greeting."
         alert.addButton(withTitle: "Call")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        calling = true
-        lastCall = .now
-        Task {
-            defer { calling = false }
-            do {
-                try await PhoneCallService.call(configuration)
-                notice("Call requested", "The provider accepted the request. Your phone should ring if the number is reachable.")
-            } catch {
-                notice("Call not confirmed", error.localizedDescription + " Check the provider before trying again.")
-            }
+        guard alert.runModal() == .alertFirstButtonReturn, !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
+        calling = true; lastCall = .now
+        defer { calling = false }
+        do {
+            try await PhoneCallService.call(configuration)
+            return ("The phone provider accepted the call request. Your phone should ring if reachable.", true)
+        } catch {
+            return ("I couldn't confirm the call. " + error.localizedDescription + " Check the provider before retrying.", false)
         }
     }
 
-    private func notice(_ title: String, _ message: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.runModal()
-    }
 }
 
 struct WorkspaceFailure: LocalizedError, Sendable {
