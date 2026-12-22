@@ -87,7 +87,11 @@ public actor MicrophoneService: MicrophoneCapturing {
         }
     }
     public func currentLevel() -> Float { store?.snapshot().level ?? 0 }
-    public func health() -> MicrophoneHealth? {
+    public func health() async -> MicrophoneHealth? { healthSnapshot() }
+
+    // Keep the actor-local read synchronous so it cannot accidentally resolve
+    // to the protocol's async default implementation or suspend capture startup.
+    private func healthSnapshot() -> MicrophoneHealth? {
         guard let store, let format else { return nil }
         let snapshot = store.snapshot()
         return .init(device: deviceName, sampleRate: Int(format.sampleRate), channels: Int(format.channelCount),
@@ -114,7 +118,7 @@ public actor MicrophoneService: MicrophoneCapturing {
                 for _ in 0..<18 {
                     try await Task.sleep(for: .milliseconds(80))
                     guard revision == session else { throw CancellationError() }
-                    if let health = health(), health.frames > 0, health.running {
+                    if let health = healthSnapshot(), health.frames > 0, health.running {
                         DiagnosticLog.shared.record(.microphoneReady, value: health.sampleRate, secondary: health.channels)
                         return
                     }

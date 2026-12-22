@@ -3,7 +3,12 @@ on:
   push:
     branches: [main]
     paths:
-      - 'Packaging/Info.plist'
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'scripts/**'
+      - 'Package.swift'
+      - 'Packaging/**'
+      - 'docs/RELEASE-*.md'
       - '.github/workflows/release-mac.yml'
   workflow_dispatch:
 permissions:
