@@ -34,6 +34,11 @@ jobs:
           set -euo pipefail
           version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Packaging/Info.plist)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          source_version="$(sed -n 's/^[[:space:]]*public static let version = "\([^"]*\)"[[:space:]]*$/\1/p' Sources/JARVISCore/JARVISIdentity.swift)"
+          if [[ "$source_version" != "$version" ]]; then
+            echo "Release version mismatch: source=$source_version, plist=$version" >&2
+            exit 1
+          fi
           test -f "docs/RELEASE-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: xcodebuild -version

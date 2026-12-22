@@ -215,7 +215,7 @@ import Testing
 
 @Test func jarvisIdentityProvidesStableApplicationValues() {
     #expect(JARVISIdentity.displayName == "J.A.R.V.I.S.")
-    #expect(JARVISIdentity.version == "0.7.4")
+    #expect(JARVISIdentity.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil)
     #expect(JARVISIdentity.bundleIdentifier == "com.jarvis.native")
     let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let plist = try? Data(contentsOf: packageRoot.appendingPathComponent("Packaging/Info.plist"))
