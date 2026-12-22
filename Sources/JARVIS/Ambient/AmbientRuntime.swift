@@ -269,7 +269,12 @@ final class AmbientRuntime: ObservableObject {
         }
         if preferences.phoneSharing { battery.enable() }
         updateLoginStatus(); reconcileWake(); configureProactive()
-        updater.checkAutomaticallyIfNeeded()
+        updater.beforeRestart = { [weak self] in
+            guard let self else { return }
+            self.stopAll()
+            await self.intelligence.flushMemoryWrites()
+        }
+        updater.startAutomaticChecks()
         startupTask = Task { [weak self] in
             guard let self else { return }
             await intelligence.initializeMemory()
@@ -281,7 +286,7 @@ final class AmbientRuntime: ObservableObject {
     }
     func shutdown() {
         DiagnosticLog.shared.record(.applicationStopped)
-        updater.cancel()
+        updater.stopAutomaticChecks()
         suspend(); timerTask?.cancel(); startupTask?.cancel(); subscriptions.removeAll()
         lifecycle.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; lifecycle.removeAll()
         started = false

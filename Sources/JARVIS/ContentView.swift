@@ -376,7 +376,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .help(showDeck ? "Open conversation" : "Open live command deck")
             if let version = updater.availableVersion {
-                Button { runtime.showSettings = true } label: {
+                Button { updater.presentUpdateWindow() } label: {
                     Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(.cyan)
                 }.buttonStyle(.plain).help("A verified JARVIS update is available")
             }
@@ -388,7 +388,7 @@ struct ContentView: View {
                 .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
             Menu {
                 Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
-                Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { runtime.showSettings = true; updater.check() }
+                Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { updater.check() }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
                 Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)
                 Button("Replay startup", systemImage: "play.circle") {

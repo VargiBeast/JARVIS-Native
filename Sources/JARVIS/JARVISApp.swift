@@ -32,7 +32,9 @@ final class JARVISApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         runtime.start()
+        NativeUpdateInstaller.confirmRelaunch()
     }
+    func applicationDidBecomeActive(_ notification: Notification) { runtime.updater.checkAutomaticallyIfNeeded() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { runtime.shutdown() }
 }
@@ -53,7 +55,7 @@ private struct AmbientMenu: View {
         Divider()
         Button("Open J.A.R.V.I.S.") { openWindow(id: "main"); NSApp.activate() }
         Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") {
-            runtime.showSettings = true; runtime.updater.check(); openWindow(id: "main"); NSApp.activate()
+            openWindow(id: "main"); NSApp.activate(); runtime.updater.check()
         }
         Button("Ambient settings") { runtime.showSettings = true; openWindow(id: "main"); NSApp.activate() }
         Divider()

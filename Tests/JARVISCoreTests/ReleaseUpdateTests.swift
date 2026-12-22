@@ -85,7 +85,9 @@ private func releaseFixture(_ tag: String, preview: Bool = false, draft: Bool = 
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let initial = NativePreferenceStore(defaults: defaults)
-    #expect(!initial.automaticUpdateChecks)
+    #expect(initial.automaticUpdateChecks)
+    initial.saveAutomaticUpdateChecks(false)
+    #expect(!NativePreferenceStore(defaults: defaults).automaticUpdateChecks)
     #expect(initial.includePreviewUpdates)
     let time = Date(timeIntervalSince1970: 1_700_000_000)
     initial.saveAutomaticUpdateChecks(true)
@@ -95,4 +97,15 @@ private func releaseFixture(_ tag: String, preview: Bool = false, draft: Bool = 
     #expect(reloaded.automaticUpdateChecks)
     #expect(!reloaded.includePreviewUpdates)
     #expect(reloaded.lastUpdateCheck == time)
+}
+
+@Test func automaticInstallerRestrictsDestinationToApplications() {
+    let home = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
+    #expect(NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Applications/JARVIS.app"), home: home))
+    #expect(NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Users/tester/Applications/JARVIS.app"), home: home))
+    #expect(!NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Applications/Other.app"), home: home))
+    #expect(!NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Volumes/JARVIS/JARVIS.app"), home: home))
+    #expect(!NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Users/tester/Downloads/JARVIS.app"), home: home))
+    #expect(!NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Applications/Other/JARVIS.app"), home: home))
+    #expect(!NativeUpdateInstaller.acceptsDestination(URL(string: "https://example.com/Applications/JARVIS.app")!, home: home))
 }

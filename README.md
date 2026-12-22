@@ -4,11 +4,11 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**Current development version: 1.0.0 (release candidate).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
+**Current development version: 1.0.1 (auto-update preview).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
 
 ## Install the Mac app
 
-Download the versioned DMG or ZIP from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases) when the release workflow completes. See [1.0.0 notes](docs/RELEASE-1.0.0.md) for architecture, checksums, signing and requirements. The release candidate is ad-hoc signed, not Apple-notarized. Once 1.0.0 is installed, choose **Settings → Software Update** (or **Check for Updates…** in the menu) to find future versions, verify the official GitHub asset checksum, and open the matching DMG. You choose when to replace the app; local settings remain under the same bundle identifier. Automatic daily launch checks are optional.
+Download the versioned DMG or ZIP from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases) when the release workflow completes. See [1.0.1 notes](docs/RELEASE-1.0.1.md) for updater behavior, signing and requirements. Install this version once in a writable Applications folder. JARVIS checks GitHub Releases automatically every 15 minutes by default and opens an update window when a newer compatible release is available. Click **Update & Restart** to see download progress, verify the installer, replace the application and relaunch. Settings and conversation data stay in their existing locations. Manual checks and installer fallback are available in Settings or the menu. Current preview releases are ad-hoc signed, not Apple-notarized; macOS may require approval of a new release.
 
 ## Get started
 
