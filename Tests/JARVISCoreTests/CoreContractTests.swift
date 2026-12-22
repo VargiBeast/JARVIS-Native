@@ -215,6 +215,11 @@ import Testing
 
 @Test func jarvisIdentityProvidesStableApplicationValues() {
     #expect(JARVISIdentity.displayName == "J.A.R.V.I.S.")
-    #expect(JARVISIdentity.version == "5.0")
-    #expect(JARVISIdentity.bundleIdentifier == "com.vargibeast.JARVIS")
+    #expect(JARVISIdentity.version == "0.7.3")
+    #expect(JARVISIdentity.bundleIdentifier == "com.jarvis.native")
+    let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let plist = try? Data(contentsOf: packageRoot.appendingPathComponent("Packaging/Info.plist"))
+    let metadata = plist.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+    #expect(metadata?["CFBundleShortVersionString"] as? String == JARVISIdentity.version)
+    #expect(metadata?["CFBundleIdentifier"] as? String == JARVISIdentity.bundleIdentifier)
 }

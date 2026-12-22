@@ -1,10 +1,10 @@
 # Camera Vision engineering report
 
-**Status** — Source integrated on codex/development. Mac compilation, camera hardware, provider execution and visual quality remain unverified.
+**Status** — Integrated into main. Automated Mac builds/tests passed on the M7.3 baseline; camera hardware, real provider execution and visual quality still need acceptance.
 
 ## Behavior and boundaries
 
-Open Camera and select a built-in or connected device. Only Start camera or Resume opens the device. macOS may ask for permission. Use the packaged app because an unbundled Swift executable lacks the privacy description. If macOS interrupts startup for permission, return to the app and press Resume. Refresh rescans devices while stopped. Disconnects or stalled previews should report an error within about five seconds after the frame stream stops.
+Attach Camera from the chat composer and select a built-in or connected device. Only Start camera or Resume opens the device. macOS may ask for permission. Use the packaged app because an unbundled Swift executable lacks the privacy description. If macOS interrupts startup for permission, return to the app and press Resume. Refresh rescans devices while stopped. Disconnects or stalled previews should report an error within about five seconds after the frame stream stops.
 
 A live question, Read text, Draw or Capture still selects the latest preview frame. The still is timestamped and subsequent requests reuse it. The small LIVE inset indicates that the camera continues running. Choose Live to ask about a new frame. Capture replaces the previous still, drawing and turns. Pause releases the device and leaves the still available for questions. Stop & clear cancels local work and releases session content. Changing conversations or leaving Camera stops the session. Minimizing or deactivating pauses capture. Entering Camera pauses the desktop observer. Resume that observer manually afterward.
 
@@ -21,8 +21,8 @@ Requests use ephemeral HTTP sessions and ask WebUI to disable sample and grid sa
 From a clean checkout with Xcode 16 or newer on macOS 14 or later, run the following. The final script includes strict concurrency checks, debug and release tests, signing and package verification.
 
 ~~~sh
-git switch codex/development
-git pull --ff-only origin codex/development
+git switch main
+git pull --ff-only origin main
 swift --version
 xcodebuild -version
 swift build -Xswiftc -strict-concurrency=complete
@@ -51,6 +51,6 @@ JARVIS_CAMERA_PROVIDERS=1 JARVIS_CAMERA_MODEL=gemma3:4b swift test --filter came
 4. Draw the apple, try all seven styles, remove the background and request a revision. Inspect the rendered pixels and export to PNG. Stop each provider, verify honest errors and retry after restarting. Check WebUI output folders for unwanted images.
 5. Decline a note, inspect Memory and check that no note appeared. Confirm a different answer and verify only its text was saved. Stop & clear, return to Camera and verify that no still, drawing or history reappears. Use only synthetic subjects when testing remote consent.
 
-## Linux results
+## Historical Linux results
 
-Swift and Xcode were absent. No camera device or local Ollama or WebUI listener was available. Tree-sitter syntax parsing, plist validation, whitespace checks, shell syntax checks, the four Python benchmark tests and the SQLite fixture checks passed. These checks do not type-check Swift or establish native functionality. The new Swift tests include controlled device and inference fixtures, real Apple OCR on a generated label and the opt-in provider test above.
+At the time of that earlier Linux review, Swift and Xcode were absent. No camera device or local Ollama or WebUI listener was available. Tree-sitter syntax parsing, plist validation, whitespace checks, shell syntax checks, the four Python benchmark tests and the SQLite fixture checks passed. These checks do not type-check Swift or establish native functionality. The new Swift tests include controlled device and inference fixtures, real Apple OCR on a generated label and the opt-in provider test above.

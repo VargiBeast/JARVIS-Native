@@ -1,35 +1,58 @@
 # J.A.R.V.I.S. Native
 
-A local-first macOS assistant in SwiftUI. This development branch needs a native build and acceptance run before release.
+A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass conversation brings together chat, desktop actions, live context, camera and connected devices.
 
-## Start here
+![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-Use macOS 14 or later with Xcode 16 or newer and Swift 6. Xcode 26 supplies the newer glass APIs. [Build and verify](BUILD.md) includes the Mac commands, local app bundle, permissions and acceptance checklist.
+**Current development version: 0.7.3 (M7.3).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md).
 
-- **Chat** streams an installed local Ollama model. The default tag is qwen3.5:9b. Change it in Settings. Intelligence optionally selects another installed chat model for short requests. No automatic downloads.
-- **Memory** stores conversations locally. Right-click a completed message to review a note. Enable recall separately for each long-term note in Memory.
-- **Voice** uses the same chat path. Hold the microphone to speak. Fish Audio requires separate session consent. [Voice setup](docs/VOICE.md)
-- **Camera** previews a selected camera, answers questions about stills, reads text and generates drawings. Use the packaged app. [Setup, privacy and Mac tests](docs/CAMERA.md)
-- **Computer** starts in preview on a fresh installation. Try “Open Calculator” or “Describe my screen”. Only exact supported app launches and individually reviewed AX button presses can send input. Review [safety limits](docs/M5.md) before enabling control.
-- **Home** provides system metrics, a bundled Earth scene, a selected-source Live View and recent session activity. Window → Floating assistant opens a shared compact window with Shift-Command-J.
+## Get started
 
-## Engineering notes
+Requirements: macOS 14+, full Xcode 16+ and Swift 6. Xcode 26/macOS 26 or newer enable native Liquid Glass where available; earlier versions use translucent materials.
 
-[Architecture](docs/ARCHITECTURE.md) · [Roadmap and limitations](docs/ROADMAP.md) · [Research](docs/TECHNOLOGY_RESEARCH.md) · [Memory](docs/MEMORY.md) · [Privacy](docs/SECURITY.md) · [Performance](docs/PERFORMANCE.md) · [Verification](docs/VERIFICATION.md)
+```sh
+git clone https://github.com/VargiBeast/JARVIS-Native.git
+cd JARVIS-Native
+bash scripts/run-m7.sh
+```
 
-The separate Python project is not required to run this package. Optional speech helpers use independently installed dependencies.
+Already cloned? Quit JARVIS, then run:
 
-## Switch models
+```sh
+cd ~/JARVIS-Native
+git switch main
+git pull --ff-only origin main
+bash scripts/run-m7.sh
+```
 
-Click the model name in the top bar to switch between installed Ollama models and **Gemini 3.1 Flash-Lite**. Use the refresh button there after installing another local model. J.A.R.V.I.S. remembers the last local model across launches and starts with that model.
+The launcher builds and opens a fresh development bundle. It prints the commit, version and bundle path. See [build and acceptance](BUILD.md) for backups, permissions and testing before release.
 
-For Gemini, create a key in [Google AI Studio](https://aistudio.google.com/apikey) with paid billing disabled. Paste it in **Settings → AI Provider → Gemini API key**, click **Save key**, then choose Gemini from the top bar. The key lives in macOS Keychain. An existing GEMINI_API_KEY launch environment setting also works when no Keychain key is available.
+## One assistant, one conversation
 
-Gemini receives the current chat and recent turns. Start a new conversation to keep older turns local. Camera stills require the separate session toggle in Camera. Switching models cancels the current reply or camera inference. OCR continues on-device, and drawing uses your local image server.
+| Ask JARVIS | What it does |
+|---|---|
+| “Open YouTube and search for MrBeast” | Opens a real search in the default browser. |
+| “Open Google and draw a cat” | Plans a drawing, generates original safe vector artwork and opens its own local browser canvas. Editing arbitrary third-party sites is not supported yet. |
+| “Show my recent emails” / “Open inbox” | Reads authorized Gmail or Apple Mail and shows the results or inbox in chat. |
+| “Make a floating battery and CPU dashboard” | Designs a native panel from actual connected measurements. |
+| “What's on my calendar tomorrow?” | Retrieves authorized Calendar events for the requested time range. |
+| “What's playing?” | Reads the current Apple Music track if Music is running and access is enabled. |
+| “What’s on my screen?” | Reads Accessibility labels from the foreground window; use screen or camera attachments for other visual tasks. |
 
-To rebuild and open the app on your Mac:
+Enable computer control from the composer and turn off **Preview only** to execute supported actions. Sensitive button presses still require explicit review. The assistant reports browser dispatch separately from webpage verification.
 
-~~~sh
-bash scripts/package-mac.sh
-open "$(ls -td .build/preview.*/JARVIS.app | head -1)"
-~~~
+## Connect your services
+
+- **AI:** Select an installed Ollama model (default tag `qwen3.5:9b`) in Settings or the top bar. The app never downloads models automatically. Optional Gemini 3.1 Flash-Lite uses your own API key; requests and recent ordinary chat turns are sent to Google. Check provider quotas and billing. Private connected-data panels and mail summarization use local Ollama only.
+- **Voice and wake:** Click the orb or microphone. Enable double-clap listening, launch at login and briefings in Ambient settings if desired. Fish Audio, Kokoro and system speech are supported; cloud speech consent is separate from connected-context consent. [Voice setup](docs/VOICE.md)
+- **Gmail:** [Connect your account](docs/GMAIL.md). Mail is read-only.
+- **iPhone:** [Install and enroll the companion](docs/IPHONE-SETUP.md). Battery/charging reports are encrypted across your local network (Mac can use Ethernet). The companion must be active to guarantee fresh reports.
+- **Camera:** Attach a camera via the composer and explicitly start capture. [Camera setup](docs/CAMERA.md). Standalone text-to-image and camera drawings use a local Stable Diffusion-compatible server.
+- **Phone calls:** [Configure Twilio](docs/NATIVE_WORKSPACE.md#call-your-phone) separately. Calls require confirmation; battery enrollment does not grant calling access.
+- **Memory:** Manage locally stored notes and conversation history through the top-right menu. Recall requires explicit approval. Contextual tool snapshots stay session-scoped.
+
+## Engineering
+
+[Architecture](docs/ARCHITECTURE.md) · [M7 features](docs/M7.md) · [Desktop safety](docs/M5.md) · [Security & privacy](docs/SECURITY.md) · [Roadmap](docs/ROADMAP.md) · [Verification](docs/VERIFICATION.md) · [Performance](docs/PERFORMANCE.md)
+
+SwiftPM has no external Swift package dependencies. The original Python project is not required; optional local voice/image tools are provisioned separately. No claim of unrestricted computer control, permanent iOS background telemetry, or production release readiness is made.

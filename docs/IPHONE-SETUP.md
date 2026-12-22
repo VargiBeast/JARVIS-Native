@@ -8,12 +8,12 @@ Quit older JARVIS instances first. In Terminal, run each command on its own line
 
 ```sh
 cd ~/JARVIS-Native
-git switch feature/m7-unified-chat
-git pull --ff-only origin feature/m7-unified-chat
+git switch main
+git pull --ff-only origin main
 bash scripts/run-m7.sh
 ```
 
-The launcher prints the exact version, commit and fresh app-bundle path. If the branch isn't checked out yet, run `git fetch origin` then `git switch --track origin/feature/m7-unified-chat`. Do not run an older app in Applications at the same time.
+The launcher prints the exact version, commit and fresh app-bundle path. If main does not exist locally, run `git fetch origin` followed by `git switch --track origin/main`. Do not run an older app in Applications at the same time.
 
 ## 2. Install the iPhone companion from source
 

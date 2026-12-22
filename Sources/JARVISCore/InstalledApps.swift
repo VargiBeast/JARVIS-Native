@@ -1,6 +1,6 @@
 import Foundation
 #if os(macOS)
-import CoreServices
+import AppKit
 #endif
 
 public struct InstalledAppRecord: Equatable, Sendable {
@@ -37,7 +37,8 @@ public enum InstalledApps {
                 if fileName != name { apps.append(.init(name: fileName, bundleID: id)) }
             }
         }
-        let browser = LSCopyDefaultHandlerForURLScheme("https" as CFString)?.takeRetainedValue() as String?
+        let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
+            .flatMap { Bundle(url: $0)?.bundleIdentifier }
         return resolve(target, in: apps, defaultBrowser: browser)
         #else
         return nil

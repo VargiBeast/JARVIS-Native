@@ -1,17 +1,17 @@
 # Build and verify on macOS
 
-Use macOS 14+, Swift 6 and the full Xcode 16+ toolchain. Xcode 26 is preferred for native Liquid Glass. The fallback uses SwiftUI materials. No Swift or Xcode installation was attempted on Linux.
+Use macOS 14+, Swift 6 and the full Xcode 16+ toolchain. Xcode 26 or newer is preferred for native Liquid Glass. Earlier supported SDK/OS versions use SwiftUI materials. See [verification](docs/VERIFICATION.md) for actual Apple SDK CI results.
 
-## Obtain the development branch
+## Obtain current main
 
 ~~~bash
-git clone --branch codex/development --single-branch https://github.com/VargiBeast/JARVIS-Native.git JARVIS-Native-review
-cd JARVIS-Native-review
+git clone https://github.com/VargiBeast/JARVIS-Native.git
+cd JARVIS-Native
 git status --short --branch
 git rev-parse HEAD
 ~~~
 
-Alternatively unzip the delivered archive and enter its JARVIS-Native folder. Git commands only apply to the checkout. Before running the app, quit any existing instance and use a disposable macOS account or back up the existing database. Launch applies a schema migration and 30-day unsaved conversation retention.
+For an existing checkout, use `git switch main` and `git pull --ff-only origin main`. Alternatively use a source archive; Git commands apply only to a checkout. Before running the app, quit any existing instance and use a disposable macOS account or back up the existing database. Launch applies a schema migration and 30-day unsaved conversation retention.
 
 ~~~bash
 db="$HOME/Library/Application Support/JARVIS/jarvis.sqlite"
@@ -36,6 +36,7 @@ sw_vers
 xcodebuild -version
 swift --version
 swift package describe
+bash scripts/test-ambient.sh
 swift build -Xswiftc -strict-concurrency=complete
 swift test --filter 'emptyModelResponseIsReportedAsFailure|applicationCoreReportsProviderErrorsAndMissingModels'
 swift test
@@ -55,15 +56,17 @@ plutil -lint "$app/Contents/Info.plist"
 open "$app"
 ~~~
 
-The bundle supplies microphone and speech usage strings and SwiftPM resources. It is ad hoc signed for development only. Rebuilds may require regranting permissions. Do not issue a release based on these checks alone.
+For everyday updates, quit the current app and run `bash scripts/run-m7.sh` instead: it builds and opens the exact fresh bundle. The bundle supplies camera, microphone, speech, Calendar, Automation and local-network usage strings and SwiftPM resources. It is ad hoc signed for development only. Rebuilds may require regranting permissions. Do not issue a release based on these checks alone.
 
 ## Acceptance checklist
 
-1. Verify Home at 1440×900 and a smaller window. Check scrolling, globe texture, Reduce Motion, live metrics, activity timestamps, contrast, keyboard focus and Shift-Command-J. Confirm the HUD hides output by default and shares conversation state.
-2. Run ollama list and ollama ps. Configure a loopback endpoint and an installed chat tag. Verify a missing tag, an unused local port, recovery after correcting the endpoint, and optional short routing. Submit a long reply, cancel it, start a new one and switch conversations. Confirm partial text, stopped timer, no stale chunks, no replay and final metrics after restart.
-3. Create a synthetic note from a completed reply. Confirm no recall until approval. Test a matching and unrelated prompt. Edit it and verify revocation. Relaunch and verify note persistence with recall off. Delete the note and search for it. Import a disposable legacy fixture twice. Confirm unchanged thread counts, FTS deletion, saved-thread retention and an interrupted turn reopening as cancelled.
-4. Deny and then grant microphone access. Test press, release, silence, short taps, long speech, interruption and cancellation. Test on-device Apple Speech, missing CLI, system voice and cached Kokoro when available. Leave Fish disabled unless intentionally testing an authorized account. Verify no old answer plays after a failed turn.
-5. Deny Screen Recording, then choose a disposable window. Verify preview, layout counts, pause, resume, stop and closing that source. Confirm no switch to another window or entire display. Navigate away and verify capture stops.
-6. Preview Open Calculator with control off. Enable it explicitly and verify Calculator becomes frontmost. Repeat with Calculator already foreground via the three-second Computer switch window. Test a missing app, a negated instruction, unsupported compound goal and an ordinary conversation mentioning Safari. No unrelated input should occur.
-7. Use a harmless disposable test window with one Apply button that disables itself. Grant Accessibility only to the tested app. Switch to the target during both countdowns. Check preview, approval expiry, wrong window, moved or obscured button, approval replay, emergency stop and explicit reset. A failed verification must never repeat the press. Test Suggest with local model and confirm it only edits the draft.
-8. Follow [performance protocol](docs/PERFORMANCE.md). Inspect the database after quitting with sqlite3 "$db" 'PRAGMA user_version; PRAGMA quick_check; PRAGMA foreign_key_check;'. Expect 2, ok and no foreign-key rows. Record exact build, suite counts, permission failures and timings. Redact personal content.
+1. Verify the unified glass chat at large and small window sizes. Check the voice orb, Reduce Motion, scrolling, contrast, keyboard focus, history, settings, inline and floating panels. Verify different AI-generated layouts from the same real source.
+2. Configure an installed local model or explicitly choose Gemini. Test missing tags, disconnected services, cancellation, conversation switches, streaming metrics and recovery. Verify contextual private data is not copied into cloud chat.
+3. Exercise note approval and revocation, persistence, search, retention and legacy import on a disposable database. Check `PRAGMA user_version; PRAGMA quick_check; PRAGMA foreign_key_check;` after quitting.
+4. Deny and grant microphone/speech permissions. Test live listening, Fish/Kokoro/system voice, consent, interruption, double-clap wake, sleep/wake, login and the menu bar with the primary window closed.
+5. Deny Screen Recording, then choose a disposable window using the composer attachment. Verify pause, resume, stop, source disappearance and no fallback to full-display capture. Test camera separately using [camera acceptance](docs/CAMERA.md).
+6. With **Preview only** enabled, ask “Open Calculator” and “Open YouTube and search for MrBeast”. Confirm no execution. Enable computer control and turn preview off. Confirm app activation, browser search and “Open Google and draw a cat”. The browser canvas is local; its page contents are not verified by the executor.
+7. Review a harmless AX button press in chat; exercise approval expiry, changed target, cancellation and emergency stop. Switch to the target during the observation/press countdown. Never retry consequential input merely because verification failed.
+8. Connect Gmail and Calendar with synthetic or disposable test records. Test missing permissions, actual source values, private local summaries, generated layouts and truthful missing-provider messages.
+9. Follow the [iPhone setup](docs/IPHONE-SETUP.md) for physical enrollment, live reporting, stale expiry, reconnect and revocation. Call tests require separate Twilio setup and explicit approval.
+10. Follow the [performance protocol](docs/PERFORMANCE.md); record exact build, CPU/memory, response and voice latency, acceptance results and any permission failures. Redact private content.

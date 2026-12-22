@@ -1,5 +1,24 @@
 # Verification record
 
+## M7.3 baseline — 22 December 2026
+
+Tested GitHub main commit [`b678fbe`](https://github.com/VargiBeast/JARVIS-Native/commit/b678fbeb518e712098659aad3a4a3d43b1aebc06). [Apple SDK verification run 51042875525](https://github.com/VargiBeast/JARVIS-Native/actions/runs/51042875525) completed successfully. The macOS runner used Apple Swift 6.1.2.
+
+| Check | Observed result |
+|---|---|
+| Portable core runner (`scripts/test-ambient.sh`) | 60 passed, 0 failed |
+| Full macOS XCTest suite | 41 executed, 0 failures |
+| Full macOS Swift Testing suite | 91 passed |
+| Swift app debug build | Passed |
+| macOS packaging plist lint | Passed |
+| Companion XcodeGen generation and unsigned iOS simulator SDK build | Passed |
+
+This run establishes compilation and automated checks for the tested commit. It does not establish Liquid Glass appearance on macOS 26, physical hardware, provider credentials, live voice, camera, arbitrary web interactions, real phone battery reports or production release readiness. See the [current Actions runs](https://github.com/VargiBeast/JARVIS-Native/actions) for newer commits. The [Mac acceptance checklist](../BUILD.md) and [iPhone setup](IPHONE-SETUP.md) remain required.
+
+## Historical development record
+
+The following record describes an older development pass, not current main or current test totals.
+
 Baseline main was 0fbaef4de6aee0c90eb563ecb04af3acc80488ee. Development used codex/development. The selected computer was Linux x86_64. Swift, xcodebuild and Ollama were absent. No Mac, microphone, Apple SDK, live model or remote build was used.
 
 ## Reported regressions
@@ -23,6 +42,6 @@ The supplied Mac results contained two failures. Source inspection found that fi
 
 The 95 files include the manifest. The static test counts need not match the earlier handoff total because the checkout and counted declarations are the source of this inventory. No Swift test passed or failed on this computer because **zero Swift tests executed**.
 
-## Required on Mac
+## Earlier required Mac checks (historical)
 
 Use [the Mac runbook](../BUILD.md) for exact commands and expected observations. In particular, verify both original failures, the complete debug and release suites, sanitizer output, actor diagnostics, the packaged texture and permission prompts, real voice and desktop behavior, SQLite restart and actual performance. Mocks do not establish physical input, speech quality or UI fidelity.

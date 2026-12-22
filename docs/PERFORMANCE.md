@@ -1,6 +1,6 @@
 # Performance evidence
 
-## Linux measurement
+## Historical Linux measurement
 
 The development host reported Linux x86_64, AMD EPYC 9V74, Python 3.12.14 and SQLite 3.53.1. No Swift, macOS, target GPU, voice device or live model measurements were available.
 
@@ -38,4 +38,4 @@ ps -o pid,%cpu,rss,etime,comm -p "$(pgrep -x JARVIS | head -1)"
 
 Substitute an installed local model. The harness only talks to 127.0.0.1 port 11434. It uses the Turbo options, a fixed synthetic prompt, six streams, a 24-hour keep-alive and outputs first run plus subsequent medians. The first run may already be warm. Check residency before labeling a run cold. Run the app separately with the same prompt and fresh conversations. The app can prewarm the selected model. Compare TTFT, total, tokens/s, load and response quality. The Python parser has four synthetic tests. No live inference was run here.
 
-Repeat at least ten representative interactions per scenario. Use Instruments Time Profiler, Allocations, Hangs and Metal System Trace when available. Sample idle Home with motion on/off, active chat, Live View with a stable and changing window, and a long conversation. Record CPU, GPU, peak resident memory, UI hitches and time to cancel. Use fixed microphone clips, measure end of speech to text, generation and physical first audio separately, and compare system speech with already provisioned local engines. Time activation, already-frontmost and delayed AX outcomes. Keep raw traces local. Native before/after values remain pending.
+Repeat at least ten representative interactions per scenario. Use Instruments Time Profiler, Allocations, Hangs and Metal System Trace when available. Sample idle unified chat with motion on/off, active chat, Live View with a stable and changing window, and a long conversation. Record CPU, GPU, peak resident memory, UI hitches and time to cancel. Use fixed microphone clips, measure end of speech to text, generation and physical first audio separately, and compare system speech with already provisioned local engines. Time activation, already-frontmost and delayed AX outcomes. Keep raw traces local. Native before/after values remain pending. Also compare idle CPU and memory with ambient wake off/on, foreground companion heartbeat, panel-generation latency and browser/semantic-planner dispatch.

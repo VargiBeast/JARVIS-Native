@@ -15,3 +15,8 @@ DerivedData/
 *.trace
 __pycache__/
 *.pyc
+
+# Generated locally by XcodeGen / Xcode. Keep project.yml as source.
+Companion/JARVISPhone.xcodeproj/
+Companion/Info.plist
+xcuserdata/

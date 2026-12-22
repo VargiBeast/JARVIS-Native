@@ -7,10 +7,13 @@ permissions:
   contents: read
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
       - run: swift --version
       - run: bash scripts/test-ambient.sh
       - run: swift test
@@ -20,7 +23,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - run: brew install xcodegen
       - run: cd Companion && xcodegen generate
       - run: cd Companion && xcodebuild -project JARVISPhone.xcodeproj -scheme JARVISPhone -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
