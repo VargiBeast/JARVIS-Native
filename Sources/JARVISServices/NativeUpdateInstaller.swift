@@ -51,12 +51,16 @@ public enum NativeUpdateInstaller {
     }
 
     public static func prepare(installer: URL, release: ReleaseUpdate,
-                               target: URL) throws -> PreparedNativeUpdate {
+                               target: URL, artifact: ReleaseArtifact? = nil) throws -> PreparedNativeUpdate {
         guard canInstall(in: target) else { throw NativeUpdateError.unsupportedLocation }
         guard let installed = ReleaseVersion(JARVISIdentity.version), release.version > installed else {
             throw NativeUpdateError.invalidBundle
         }
-        try GitHubUpdateService.validateInstaller(at: installer, expectedBytes: release.bytes, expectedSHA256: release.sha256)
+        let artifact = artifact ?? release.installer
+        guard [release.installer, release.fullArchive, release.delta].compactMap({ $0 }).contains(artifact) else {
+            throw NativeUpdateError.invalidBundle
+        }
+        try GitHubUpdateService.validateInstaller(at: installer, expectedBytes: artifact.bytes, expectedSHA256: artifact.sha256)
         let manager = FileManager.default
         let token = UUID().uuidString
         let stage = target.deletingLastPathComponent().appendingPathComponent(".jarvis-update-\(token)", isDirectory: true)
@@ -67,17 +71,39 @@ public enum NativeUpdateInstaller {
         var mounted = false
         do {
             let team = try verifyBundle(target, version: installed.description)
-            try manager.createDirectory(at: mount, withIntermediateDirectories: false)
-            _ = try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, installer.path])
-            mounted = true
-            let source = mount.appendingPathComponent("JARVIS.app", isDirectory: true)
-            guard source.resolvingSymlinksInPath().path == source.path else { throw NativeUpdateError.invalidBundle }
-            let candidateTeam = try verifyBundle(source, version: release.version.description)
+            if artifact.filename.hasSuffix(".delta.zip") {
+                let extracted = stage.appendingPathComponent("delta")
+                try manager.createDirectory(at: extracted, withIntermediateDirectories: false)
+                _ = try run("/usr/bin/ditto", ["-x", "-k", installer.path, extracted.path])
+                _ = try run("/usr/bin/ditto", [target.path, candidate.path])
+                try applyDelta(extracted: extracted, candidate: candidate, base: installed.description,
+                               version: release.version.description)
+            } else if artifact.filename.hasSuffix(".zip") {
+                _ = try run("/usr/bin/ditto", ["-x", "-k", installer.path, stage.path])
+            } else {
+                try manager.createDirectory(at: mount, withIntermediateDirectories: false)
+                _ = try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, installer.path])
+                mounted = true
+                let source = mount.appendingPathComponent("JARVIS.app", isDirectory: true)
+                guard source.resolvingSymlinksInPath().path == source.path else { throw NativeUpdateError.invalidBundle }
+                _ = try run("/usr/bin/ditto", [source.path, candidate.path])
+            }
+            guard candidate.resolvingSymlinksInPath().path == candidate.path else { throw NativeUpdateError.invalidBundle }
+            let candidateTeam = try verifyBundle(candidate, version: release.version.description)
             guard team == "not set" || team == candidateTeam else { throw NativeUpdateError.invalidSignature }
+            if team != "not set" {
+                let details = try run("/usr/bin/codesign", ["-d", "-r-", target.path])
+                guard let line = details.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("designated => ") }) else {
+                    throw NativeUpdateError.invalidSignature
+                }
+                _ = try run("/usr/bin/codesign", ["--verify", "--strict", "-R=" + String(line.dropFirst("designated => ".count)), candidate.path])
+            }
+            if candidateTeam != "not set" {
+                _ = try run("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])
+            }
             let helper = target.appendingPathComponent("Contents/Resources/install-update.sh")
             try manager.copyItem(at: helper, to: stage.appendingPathComponent("install-update.sh"))
             try Data(release.version.description.utf8).write(to: stage.appendingPathComponent("expected-version"), options: .atomic)
-            _ = try run("/usr/bin/ditto", [source.path, candidate.path])
             // Keep the Internet quarantine on the staged app. Never strip it.
             let existing = try candidate.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
             if existing == nil || existing?.isEmpty == true {
@@ -94,8 +120,7 @@ public enum NativeUpdateInstaller {
             guard try verifyBundle(candidate, version: release.version.description) == candidateTeam else {
                 throw NativeUpdateError.invalidSignature
             }
-            _ = try run("/usr/bin/hdiutil", ["detach", mount.path])
-            mounted = false
+            if mounted { _ = try run("/usr/bin/hdiutil", ["detach", mount.path]); mounted = false }
             return PreparedNativeUpdate(target: target, stage: stage, token: token)
         } catch {
             if mounted {
@@ -111,6 +136,55 @@ public enum NativeUpdateInstaller {
                 }
             }
             throw error
+        }
+    }
+
+    private struct DeltaManifest: Decodable {
+        let base: String
+        let target: String
+        let removed: [String]
+        let changed: [String]
+    }
+
+    // A delta may modify only ordinary files within a private copy of the
+    // installed bundle. The complete resulting bundle is signature-checked
+    // before the helper can touch the live application.
+    public static func applyDelta(extracted: URL, candidate: URL, base: String, version: String) throws {
+        let fm = FileManager.default
+        let manifestURL = extracted.appendingPathComponent("manifest.json")
+        guard manifestURL.resolvingSymlinksInPath().path == manifestURL.path,
+              let size = try manifestURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size < 1024 * 1024 else { throw NativeUpdateError.invalidBundle }
+        let manifest = try JSONDecoder().decode(DeltaManifest.self, from: Data(contentsOf: manifestURL))
+        let paths = manifest.removed + manifest.changed
+        guard manifest.base == base, manifest.target == version, paths.count <= 10000,
+              Set(paths).count == paths.count, paths.allSatisfy({ path in
+                  let components = path.split(separator: "/", omittingEmptySubsequences: false)
+                  return components.first == "Contents" && components.count >= 2 &&
+                      components.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }
+              }) else { throw NativeUpdateError.invalidBundle }
+        func checked(_ root: URL, _ path: String) throws -> URL {
+            let url = root.appendingPathComponent(path)
+            guard url.resolvingSymlinksInPath().path == url.path else { throw NativeUpdateError.invalidBundle }
+            return url
+        }
+        func regular(_ url: URL) throws {
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw NativeUpdateError.invalidBundle
+            }
+        }
+        for path in manifest.removed {
+            let file = try checked(candidate, path)
+            try regular(file)
+            try fm.removeItem(at: file)
+        }
+        let overlay = extracted.appendingPathComponent("files")
+        for path in manifest.changed {
+            let source = try checked(overlay, path), dest = try checked(candidate, path)
+            try regular(source)
+            if fm.fileExists(atPath: dest.path) { try regular(dest); try fm.removeItem(at: dest) }
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try run("/usr/bin/ditto", [source.path, dest.path])
         }
     }
 

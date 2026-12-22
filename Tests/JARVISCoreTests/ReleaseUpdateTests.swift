@@ -109,3 +109,53 @@ private func releaseFixture(_ tag: String, preview: Bool = false, draft: Bool = 
     #expect(!NativeUpdateInstaller.acceptsDestination(URL(fileURLWithPath: "/Applications/Other/JARVIS.app"), home: home))
     #expect(!NativeUpdateInstaller.acceptsDestination(URL(string: "https://example.com/Applications/JARVIS.app")!, home: home))
 }
+
+@Test func updateCatalogPrefersMatchingSmallerDeltaAndKeepsFullFallback() throws {
+    var fixture = releaseFixture("v1.0.6", size: 1000)
+    var assets = try #require(fixture["assets"] as? [[String: Any]])
+    func asset(_ name: String, size: Int64) -> [String: Any] {
+        ["name": name, "size": size, "digest": "sha256:" + digestFixture,
+         "browser_download_url": "https://github.com/VargiBeast/JARVIS-Native/releases/download/v1.0.6/" + name]
+    }
+    assets.append(asset("JARVIS-1.0.6-arm64.zip", size: 900))
+    assets.append(asset("JARVIS-1.0.6-arm64-from-1.0.5.delta.zip", size: 200))
+    fixture["assets"] = assets
+    let data = try JSONSerialization.data(withJSONObject: [fixture])
+    let installed = try #require(ReleaseVersion("1.0.5"))
+    let result = try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: false)
+    let update = try #require(result)
+    #expect(update.preferred.filename.hasSuffix(".delta.zip"))
+    #expect(update.fullArchive?.bytes == 900)
+    let older = try #require(ReleaseVersion("1.0.4"))
+    let other = try ReleaseUpdateCatalog.latest(from: data, installed: older, architecture: .arm64, includePreviews: false)
+    #expect(other?.delta == nil)
+    #expect(other?.preferred.filename == "JARVIS-1.0.6-arm64.zip")
+}
+
+@Test func deltaApplicationChangesOnlyListedFilesAndRefusesTraversal() throws {
+    // Resolve /var -> /private/var on macOS before path validation.
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString)
+    let candidate = root.appendingPathComponent("candidate")
+    let extracted = root.appendingPathComponent("delta")
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    try fm.createDirectory(at: candidate.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: extracted.appendingPathComponent("files/Contents"), withIntermediateDirectories: true)
+    for name in ["same", "change", "remove"] {
+        try Data("old".utf8).write(to: candidate.appendingPathComponent("Contents/" + name))
+    }
+    try Data("new".utf8).write(to: extracted.appendingPathComponent("files/Contents/change"))
+    let manifest = extracted.appendingPathComponent("manifest.json")
+    try Data(#"{"base":"1.0.4","target":"1.0.5","removed":["Contents/remove"],"changed":["Contents/change"]}"#.utf8).write(to: manifest)
+    try NativeUpdateInstaller.applyDelta(extracted: extracted, candidate: candidate, base: "1.0.4", version: "1.0.5")
+    let unchanged = try Data(contentsOf: candidate.appendingPathComponent("Contents/same"))
+    let changed = try Data(contentsOf: candidate.appendingPathComponent("Contents/change"))
+    #expect(unchanged == Data("old".utf8))
+    #expect(changed == Data("new".utf8))
+    #expect(!fm.fileExists(atPath: candidate.appendingPathComponent("Contents/remove").path))
+    try Data(#"{"base":"1.0.4","target":"1.0.5","removed":["Contents/../outside"],"changed":[]}"#.utf8).write(to: manifest)
+    #expect(throws: NativeUpdateError.self) {
+        try NativeUpdateInstaller.applyDelta(extracted: extracted, candidate: candidate, base: "1.0.4", version: "1.0.5")
+    }
+}

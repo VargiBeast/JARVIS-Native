@@ -27,6 +27,7 @@ final class AmbientRuntime: ObservableObject {
     private var shouldSpeakReplies: Bool { voice.configuration.autoSpeakEnabled || continuousVoiceActive }
     let updater = UpdateController()
     let remoteBridge = RemoteBridge()
+    let mobileBridge = MobileBridge()
     let dashboard = DesktopDashboard()
     let appState = AppState()
     let intelligence: ApplicationCore
@@ -278,6 +279,7 @@ final class AmbientRuntime: ObservableObject {
         }
         workspace.remoteVoiceURL = { [weak self] in self?.remoteBridge.voiceURL }
         remoteBridge.restore()
+        mobileBridge.restore()
         dashboard.restore(runtime: self)
         updater.startAutomaticChecks()
         startupTask = Task { [weak self] in
@@ -293,6 +295,7 @@ final class AmbientRuntime: ObservableObject {
         DiagnosticLog.shared.record(.applicationStopped)
         updater.stopAutomaticChecks()
         remoteBridge.stop()
+        mobileBridge.stop()
         suspend(); timerTask?.cancel(); startupTask?.cancel(); subscriptions.removeAll()
         lifecycle.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; lifecycle.removeAll()
         started = false

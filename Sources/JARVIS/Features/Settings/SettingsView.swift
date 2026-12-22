@@ -41,6 +41,8 @@ struct SettingsView: View {
                         PhoneCallingPanel(workspace: runtime.workspace, credentialsChanged: { runtime.remoteBridge.disable() })
                         Divider()
                         RemoteBridgePanel(bridge: runtime.remoteBridge)
+                        Divider()
+                        MobileBridgePanel(bridge: runtime.mobileBridge)
                     }
                 }
                 sectionHeader("INTERFACE")

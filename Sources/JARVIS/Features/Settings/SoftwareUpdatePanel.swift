@@ -20,6 +20,8 @@ final class UpdateController: ObservableObject {
     var beforeRestart: (@MainActor () async -> Void)?
     @Published private(set) var state: State = .idle
     @Published private(set) var progress: Double = 0
+    @Published private(set) var transferLabel = ""
+    private var transferToken = UUID()
     @Published private(set) var installNote: String?
     @Published var automaticChecks = NativePreferenceStore().automaticUpdateChecks {
         didSet {
@@ -140,42 +142,59 @@ final class UpdateController: ObservableObject {
         progress = 0; installNote = nil
         state = .downloading(update)
         task = Task { [weak self] in
-            do {
-                let url = try await service.download(update) { [weak self] received, total in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.revision == token, case .downloading = self.state, total > 0 else { return }
-                        self.progress = max(self.progress, min(1, Double(received) / Double(total)))
-                    }
-                }
-                guard let self, !Task.isCancelled, self.revision == token else { return }
-                self.progress = 1
-                if !autoInstall {
-                    self.state = .downloaded(update, url)
-                    self.installNote = "Install JARVIS in a writable Applications folder once to enable Update & Restart."
-                    self.task = nil
-                    self.mountInstaller(url)
-                    return
-                }
-                self.state = .preparing(update)
-                let target = Bundle.main.bundleURL
+            guard let self else { return }
+            let artifacts = autoInstall ? [update.delta, update.fullArchive, update.fullArchive == nil ? update.installer : nil].compactMap { $0 } : [update.installer]
+            for artifact in artifacts {
+                guard !Task.isCancelled, self.revision == token else { return }
+                self.transferToken = UUID()
+                let attempt = self.transferToken
+                self.progress = 0
+                self.transferLabel = artifact.filename.hasSuffix(".delta.zip") ? "Downloading changed files" : "Downloading update archive"
+                self.state = .downloading(update)
+                var downloaded: URL?
                 do {
+                    let url = try await service.download(artifact, privateCache: autoInstall) { [weak self] received, total in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.revision == token, self.transferToken == attempt,
+                                  case .downloading = self.state, total > 0 else { return }
+                            self.progress = max(self.progress, min(1, Double(received) / Double(total)))
+                        }
+                    }
+                    downloaded = url
+                    guard !Task.isCancelled, self.revision == token else {
+                        if autoInstall { try? FileManager.default.removeItem(at: url) }
+                        return
+                    }
+                    self.progress = 1
+                    if !autoInstall {
+                        self.state = .downloaded(update, url)
+                        self.installNote = "Move JARVIS to a writable Applications folder once to enable automatic updates."
+                        self.task = nil
+                        return
+                    }
+                    self.state = .preparing(update)
+                    let target = Bundle.main.bundleURL
                     let prepared = try await Task.detached(priority: .userInitiated) {
-                        try NativeUpdateInstaller.prepare(installer: url, release: update, target: target)
+                        try NativeUpdateInstaller.prepare(installer: url, release: update, target: target, artifact: artifact)
                     }.value
+                    try? FileManager.default.removeItem(at: url)
                     self.state = .restarting(update)
                     await self.beforeRestart?()
                     try prepared.launchHelper()
                     self.task = nil
                     NSApp.terminate(nil)
+                    return
                 } catch {
-                    self.installNote = error.localizedDescription
-                    self.state = .downloaded(update, url)
+                    if autoInstall, let downloaded { try? FileManager.default.removeItem(at: downloaded) }
+                    guard !Task.isCancelled, self.revision == token else { return }
+                    if artifact == update.delta, update.fullArchive != nil {
+                        self.installNote = "Incremental update could not be verified. Using the full update archive instead."
+                        continue
+                    }
+                    self.state = .failed(error.localizedDescription)
                     self.task = nil
+                    return
                 }
-            } catch {
-                guard let self, !Task.isCancelled, self.revision == token else { return }
-                self.state = .failed(error.localizedDescription)
-                self.task = nil
             }
         }
     }
@@ -274,24 +293,24 @@ struct SoftwareUpdatePanel: View {
             case .available(let update):
                 Label("Version \(update.version.description) available\(update.isPreview ? " · Preview" : "")", systemImage: "arrow.down.circle")
                     .font(.callout.weight(.medium)).foregroundStyle(.cyan)
-                Text(updater.canAutoInstall ? "Your version is outdated. Update now to download, install and restart JARVIS automatically." : "This copy cannot install itself. Download the verified installer to update manually.")
+                Text(updater.canAutoInstall ? "Install in place and restart. Your documents, settings and Keychain entries stay where they are." : "This copy cannot install itself. Download the verified installer to update manually.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
                     Button(updater.canAutoInstall ? "Update & Restart" : "Download installer", systemImage: "arrow.down.to.line") { updater.download(update) }
                         .buttonStyle(.borderedProminent)
                     Link("Release notes", destination: update.releaseURL)
                     Spacer()
-                    Text(ByteCountFormatter.string(fromByteCount: update.bytes, countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: updater.canAutoInstall ? update.preferred.bytes : update.bytes, countStyle: .file))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             case .downloading(let update):
                 HStack {
-                    Text("Downloading \(update.version.description)…").font(.callout)
+                    Text("\(updater.transferLabel) · \(update.version.description)…").font(.callout)
                     Spacer()
                     Text("\(Int(updater.progress * 100))%").monospacedDigit().font(.callout.weight(.medium))
                 }
                 ProgressView(value: updater.progress).tint(.cyan)
-                Text("Verifying the installer after download.").font(.caption).foregroundStyle(.secondary)
+                Text(updater.installNote ?? "Verifying downloaded files before installation.").font(.caption).foregroundStyle(.secondary)
             case .preparing(let update):
                 ProgressView(value: 1.0).tint(.cyan)
                 ProgressView("Verifying and preparing \(update.version.description)…").controlSize(.small)
@@ -300,7 +319,7 @@ struct SoftwareUpdatePanel: View {
                 ProgressView(value: 1.0).tint(.green)
                 Label("Restarting to install \(update.version.description)…", systemImage: "checkmark.shield")
                     .foregroundStyle(.green)
-                Text("Your settings and conversations are preserved.").font(.caption).foregroundStyle(.secondary)
+                Text("Your settings and conversations remain in place. macOS may ask again for permissions on unsigned builds.").font(.caption).foregroundStyle(.secondary)
             case .downloaded(let update, let url):
                 Label("Verified installer \(update.version.description) downloaded", systemImage: "checkmark.shield")
                     .font(.caption).foregroundStyle(.green)
@@ -315,6 +334,7 @@ struct SoftwareUpdatePanel: View {
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+                Link("Manual installation (if needed)", destination: ReleaseUpdateCatalog.releasesPage)
             }
             if showPreferences {
                 Divider()

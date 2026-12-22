@@ -53,6 +53,8 @@ jobs:
             sips -g pixelWidth -g pixelHeight "$file" | grep -E 'pixelWidth: [1-9][0-9]*$'
           done
           python3 -m unittest discover -s Remote -v
+          python3 scripts/test-update-delta.py
+          python3 -c 'import sys; sys.path.insert(0, "Remote"); from bridge import MOBILE_JS; print(MOBILE_JS)' | node --check
           bash scripts/test-ambient.sh
       - name: Native macOS tests with strict concurrency
         run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete
@@ -69,6 +71,11 @@ jobs:
         run: |
           bash scripts/release-mac.sh
           test -f "dist/JARVIS-${{ steps.version.outputs.version }}-arm64.dmg"
+      - name: Generate and verify incremental update from latest public release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JARVIS_TARGET_ARCH: arm64
+        run: bash scripts/build-update-delta.sh
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: mac-installers

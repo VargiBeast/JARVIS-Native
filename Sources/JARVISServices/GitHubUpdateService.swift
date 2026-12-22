@@ -43,27 +43,29 @@ public struct GitHubUpdateService: Sendable {
         return try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: architecture, includePreviews: includePreviews)
     }
 
-    public func download(_ release: ReleaseUpdate,
+    public func download(_ artifact: ReleaseArtifact,
+                         privateCache: Bool = true,
                          progress: @escaping @Sendable (Int64, Int64) -> Void = { _, _ in }) async throws -> URL {
-        var request = URLRequest(url: release.downloadURL)
+        var request = URLRequest(url: artifact.downloadURL)
         request.setValue("JARVIS-Native-Update", forHTTPHeaderField: "User-Agent")
-        let delegate = UpdateTransferDelegate(expected: release.bytes, progress: progress)
+        let delegate = UpdateTransferDelegate(expected: artifact.bytes, progress: progress)
         let (temporary, response) = try await session.download(for: request, delegate: delegate)
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Self.validate(response, hosts: ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com"])
         try Task.checkCancellation()
-        try Self.validateInstaller(at: temporary, expectedBytes: release.bytes, expectedSHA256: release.sha256)
+        try Self.validateInstaller(at: temporary, expectedBytes: artifact.bytes, expectedSHA256: artifact.sha256)
         try Task.checkCancellation()
 
         let manager = FileManager.default
-        guard let downloads = manager.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+        guard let base = manager.urls(for: privateCache ? .cachesDirectory : .downloadsDirectory, in: .userDomainMask).first else {
             throw UpdateDownloadError.downloadsUnavailable
         }
-        try manager.createDirectory(at: downloads, withIntermediateDirectories: true)
-        var destination = downloads.appendingPathComponent(release.filename)
+        let downloads = privateCache ? base.appendingPathComponent("com.jarvis.native/Updates", isDirectory: true) : base
+        try manager.createDirectory(at: downloads, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var destination = downloads.appendingPathComponent(artifact.filename)
         // Never overwrite or delete a user's existing download.
         if manager.fileExists(atPath: destination.path) {
-            destination = downloads.appendingPathComponent("JARVIS-\(release.version)-\(ReleaseArchitecture.current.rawValue)-\(UUID().uuidString.prefix(8)).dmg")
+            destination = downloads.appendingPathComponent("\(UUID().uuidString)-\(artifact.filename)")
         }
         try manager.moveItem(at: temporary, to: destination)
         do {
@@ -75,13 +77,13 @@ public struct GitHubUpdateService: Sendable {
                 quarantine.quarantineProperties = [
                     "LSQuarantineType": "LSQuarantineTypeOtherDownload",
                     "LSQuarantineAgentName": "JARVIS",
-                    "LSQuarantineDataURL": release.downloadURL,
+                    "LSQuarantineDataURL": artifact.downloadURL,
                     "LSQuarantineTimeStamp": Date()
                 ]
                 try destination.setResourceValues(quarantine)
             }
             try Task.checkCancellation()
-            progress(release.bytes, release.bytes)
+            progress(artifact.bytes, artifact.bytes)
             return destination
         } catch {
             try? manager.removeItem(at: destination)

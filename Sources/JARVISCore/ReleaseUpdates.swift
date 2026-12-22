@@ -35,6 +35,13 @@ public enum ReleaseArchitecture: String, Sendable {
     }
 }
 
+public struct ReleaseArtifact: Equatable, Sendable {
+    public let downloadURL: URL
+    public let filename: String
+    public let sha256: String
+    public let bytes: Int64
+}
+
 public struct ReleaseUpdate: Equatable, Sendable {
     public let version: ReleaseVersion
     public let isPreview: Bool
@@ -43,10 +50,16 @@ public struct ReleaseUpdate: Equatable, Sendable {
     public let filename: String
     public let sha256: String
     public let bytes: Int64
+    public let fullArchive: ReleaseArtifact?
+    public let delta: ReleaseArtifact?
+    public var installer: ReleaseArtifact {
+        .init(downloadURL: downloadURL, filename: filename, sha256: sha256, bytes: bytes)
+    }
+    public var preferred: ReleaseArtifact { delta ?? fullArchive ?? installer }
 }
 
-/// The updater trusts only this repository's versioned, digest-bearing DMG
-/// assets. An arbitrary link in release notes or missing digest isn't enough.
+/// The updater trusts only this repository's versioned, digest-bearing
+/// release assets. An arbitrary link in release notes or missing digest isn't enough.
 public enum ReleaseUpdateCatalog {
     public static let feed = URL(string: "https://api.github.com/repos/VargiBeast/JARVIS-Native/releases?per_page=100")!
     public static let releasesPage = URL(string: "https://github.com/VargiBeast/JARVIS-Native/releases")!
@@ -75,6 +88,19 @@ public enum ReleaseUpdateCatalog {
                   version > installed else { continue }
             let filename = "JARVIS-\(version)-\(architecture.rawValue).dmg"
             let expectedURL = "\(releasesPage.absoluteString)/download/v\(version)/\(filename)"
+            func artifact(_ filename: String) -> ReleaseArtifact? {
+                let url = "\(releasesPage.absoluteString)/download/v\(version)/\(filename)"
+                guard let asset = release.assets.first(where: { $0.name == filename && $0.browser_download_url == url }),
+                      asset.size > 0, asset.size <= maximumInstallerBytes,
+                      let digest = asset.digest, digest.hasPrefix("sha256:") else { return nil }
+                let sha = String(digest.dropFirst(7)).lowercased()
+                guard sha.utf8.count == 64, sha.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                      let downloadURL = URL(string: url) else { return nil }
+                return .init(downloadURL: downloadURL, filename: filename, sha256: sha, bytes: asset.size)
+            }
+            let archive = artifact("JARVIS-\(version)-\(architecture.rawValue).zip")
+            let patch = artifact("JARVIS-\(version)-\(architecture.rawValue)-from-\(installed).delta.zip")
+            let delta = patch.flatMap { p in (archive.map { p.bytes < $0.bytes } ?? false) ? p : nil }
             for asset in release.assets {
                 guard asset.name == filename, asset.browser_download_url == expectedURL,
                       asset.size > 0, asset.size <= maximumInstallerBytes,
@@ -84,7 +110,8 @@ public enum ReleaseUpdateCatalog {
                       let downloadURL = URL(string: expectedURL),
                       let releaseURL = URL(string: "\(releasesPage.absoluteString)/tag/v\(version)") else { continue }
                 let candidate = ReleaseUpdate(version: version, isPreview: release.prerelease, releaseURL: releaseURL,
-                                              downloadURL: downloadURL, filename: filename, sha256: sha, bytes: asset.size)
+                                              downloadURL: downloadURL, filename: filename, sha256: sha, bytes: asset.size,
+                                              fullArchive: archive, delta: delta)
                 if let old = best {
                     if candidate.version > old.version || (candidate.version == old.version && !candidate.isPreview && old.isPreview) {
                         best = candidate

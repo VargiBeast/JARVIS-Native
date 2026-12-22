@@ -31,18 +31,21 @@ def say(text):
 def clean(text, limit=480):
     return "".join(c for c in text if c in "\n\t" or ord(c) >= 32 and not 0xd800 <= ord(c) <= 0xdfff).strip()[:limit]
 
+def validate_local(config):
+    model = config["model"]
+    local = urlsplit(config["ollama"])
+    if local.scheme != "http" or local.hostname not in ("localhost", "127.0.0.1", "::1") or local.username or local.password or local.path not in ("", "/") or local.query or local.fragment:
+        raise ValueError("Local Ollama only")
+    if not re.fullmatch(r"[a-zA-Z0-9_./:-]{1,150}", model) or "cloud" in model.lower():
+        raise ValueError("Local installed model required")
+
 class Bridge:
     def __init__(self, config, answer=None):
         self.c = config
         u = urlsplit(config["public"])
         if u.scheme != "https" or not u.hostname or u.path or u.query or u.fragment or u.username or u.password or u.port:
             raise ValueError("HTTPS origin required")
-        model = config["model"]
-        local = urlsplit(config["ollama"])
-        if local.scheme != "http" or local.hostname not in ("localhost", "127.0.0.1", "::1") or local.username or local.password or local.path not in ("", "/") or local.query or local.fragment:
-            raise ValueError("Local Ollama only")
-        if not re.fullmatch(r"[a-zA-Z0-9_./:-]{1,150}", model) or "cloud" in model.lower():
-            raise ValueError("Local installed model required")
+        validate_local(config)
         if not re.fullmatch(r"[0-9]{6,8}", config["pin"]) or not NUMBER.fullmatch(config["owner"]) or not NUMBER.fullmatch(config["number"]):
             raise ValueError("Invalid owner or PIN")
         self.answer = answer or self.ollama
@@ -66,7 +69,7 @@ class Bridge:
                 "messages": [{"role": "system", "content": "You are JARVIS on the owner's Mac. Answer briefly for a phone conversation. You have no desktop tools, personal records, or live sensors. Never claim to have performed actions."}] + history[-6:] + [{"role": "user", "content": message}],
                 "options": {"num_predict": 100, "num_ctx": 2048}}
         request = Request(self.c["ollama"].rstrip("/") + "/api/chat", data=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
-        with opener.open(request, timeout=8) as response:
+        with opener.open(request, timeout=45 if self.c.get("mode") == "mobile" else 8) as response:
             return json.loads(response.read(256000))["message"]["content"]
 
     def reply(self, text, history):
@@ -201,10 +204,123 @@ class Server(ThreadingHTTPServer):
         try: super().process_request_thread(request,address)
         finally: self.workers.release()
 
+# Separate private HTTPS web endpoint. No Twilio account or phone number;
+# Tailscale Serve supplies HTTPS and private-network access. The independent
+# long random bearer token must still be present on every AI request.
+MOBILE_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080e19">
+<title>J.A.R.V.I.S.</title><style>
+*{box-sizing:border-box}body{margin:auto;max-width:600px;padding:26px 18px;background:#080e19;color:#e0f4ff;font:16px -apple-system,BlinkMacSystemFont,sans-serif}
+h1{letter-spacing:.18em;font-size:24px;margin:8px 0 5px;color:#69ddff}p{color:#99b4c8;line-height:1.5}label{display:block;margin:.8em 0 .4em;color:#c4dfee}input,textarea,button{font:inherit;border-radius:12px;padding:13px;width:100%;border:1px solid #385a70;background:#132338;color:#f0fbff}
+button{margin-top:8px;background:#193f53;border-color:#55a7c6;cursor:pointer}button:disabled{opacity:.5}#conversation{min-height:90px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #25475c;background:#101c2c;border-radius:16px;padding:14px;line-height:1.5}#status{font-size:14px;min-height:1.5em;color:#83cde8}.orb{width:80px;height:80px;border-radius:50%;margin:10px auto;background:radial-gradient(circle at 38% 32%,#b8f8ff,#1e8cb5 30%,#0e2d4f 65%,#050d1a);box-shadow:0 0 28px #369ace88;border:1px solid #8cc7e0}
+</style></head><body><div class="orb" aria-hidden="true"></div><h1>J.A.R.V.I.S.</h1>
+<p>Private connection to your Mac's local AI.</p><label for="key">Access key from Mac settings</label><input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+<label for="question">Message or use your keyboard microphone to dictate</label><textarea id="question" rows="3" maxlength="1200" placeholder="How can I help?"></textarea>
+<button id="send">Send to JARVIS</button><div id="status" role="status"></div><div id="conversation" aria-live="polite">Ready when you are.</div><button id="speak" disabled>Speak latest reply</button><button id="clear">Clear conversation and key</button>
+<p>Replies play on this device. No cellular calls, texts or remote desktop access.</p><script src="/app.js" defer></script></body></html>"""
+
+MOBILE_JS = r"""'use strict';
+const q=document.getElementById('question'), key=document.getElementById('key'), send=document.getElementById('send'), speak=document.getElementById('speak'), clear=document.getElementById('clear'), status=document.getElementById('status'), convo=document.getElementById('conversation');
+let latest='', turns=[], revision=0, request=null;
+send.addEventListener('click',async()=>{
+ const message=q.value.trim(), access=key.value.trim(); if(!message || !access){status.textContent='Enter the access key and message.';return}
+ const token=++revision; request=new AbortController(); send.disabled=true; status.textContent='Waiting for local AI…';
+ try{
+  const r=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+access},body:JSON.stringify({message,history:turns}),signal:request.signal,cache:'no-store'});
+  if(!r.ok) throw Error(r.status===403?'Access denied. Check your key.':r.status===429?'Busy. Try again shortly.':'Unable to reach JARVIS.');
+  const body=await r.json(); if(token!==revision)return; latest=body.reply;
+  turns=[...turns,{role:'user',content:message},{role:'assistant',content:latest}].slice(-6);
+  convo.textContent=turns.map(t=>(t.role==='user'?'You':'JARVIS')+': '+t.content).join('\n\n'); q.value=''; speak.disabled=!('speechSynthesis' in window); status.textContent='Reply received.';
+ }catch(e){if(token===revision)status.textContent=e.message||'Connection failed.'}
+ finally{if(token===revision){send.disabled=false; request=null}}
+});
+speak.addEventListener('click',()=>{if(latest && 'speechSynthesis' in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(latest);u.lang='en-GB';speechSynthesis.speak(u)}});
+clear.addEventListener('click',()=>{revision++;if(request)request.abort();request=null;if('speechSynthesis' in window)speechSynthesis.cancel();turns=[];latest='';key.value='';q.value='';convo.textContent='Ready when you are.';status.textContent='';speak.disabled=true;send.disabled=false});
+"""
+
+class Mobile:
+    # Reuse the existing local-only Ollama transport and bounded inference.
+    ollama = Bridge.ollama
+    reply = Bridge.reply
+
+    def __init__(self, config, answer=None):
+        self.c = config
+        u = urlsplit(config["public"])
+        if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".ts.net") or u.path or u.query or u.fragment or u.username or u.password or u.port:
+            raise ValueError("Enter the private Tailscale HTTPS origin")
+        if not re.fullmatch(r"[a-fA-F0-9-]{64,80}", config["access"]):
+            raise ValueError("A random access key is required")
+        validate_local(config)
+        self.answer = answer or self.ollama
+        self.slots = threading.BoundedSemaphore(1)
+        self.lock = threading.Lock()
+        self.last = -10
+        self.status = "Waiting for private phone connection"
+
+    def chat(self, origin, auth, body):
+        if origin != self.c["public"] or not hmac.compare_digest(auth, "Bearer " + self.c["access"]):
+            return 403, {"error":"Access denied"}
+        if not isinstance(body, dict) or not isinstance(body.get("message"), str):
+            return 400, {"error":"Invalid message"}
+        message = clean(body["message"], 1200)
+        history = body.get("history", [])
+        if not message or not isinstance(history, list) or len(history) > 6 or len(history) % 2:
+            return 400, {"error":"Invalid message or history"}
+        checked = []
+        for i, entry in enumerate(history):
+            role = "user" if i % 2 == 0 else "assistant"
+            if not isinstance(entry, dict) or entry.get("role") != role or not isinstance(entry.get("content"), str):
+                return 400, {"error":"Invalid history"}
+            checked.append({"role":role,"content":clean(entry["content"], 1200)})
+        with self.lock:
+            now = time.monotonic()
+            if now - self.last < 2:
+                return 429, {"error":"Busy"}
+            self.last = now
+            self.status = "Authorized private phone request"
+        return 200, {"reply":self.reply(message, checked)}
+
+class MobileHandler(Handler):
+    def respond(self, status, body, kind="application/json; charset=utf-8"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/health" and hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+self.server.bridge.c["health"]):
+            self.respond(200,self.server.bridge.status.encode(),"text/plain; charset=utf-8")
+        elif self.path == "/":
+            self.respond(200,MOBILE_PAGE.encode(),"text/html; charset=utf-8")
+        elif self.path == "/app.js":
+            self.respond(200,MOBILE_JS.encode(),"text/javascript; charset=utf-8")
+        else:
+            self.respond(404,b'{}')
+
+    def do_POST(self):
+        if self.path != "/chat":
+            self.respond(404,b'{}'); return
+        try:
+            size=int(self.headers.get("Content-Length","-1"))
+            if not 0 < size <= 16384 or self.headers.get_content_type() != "application/json":
+                self.respond(400,b'{}'); return
+            body=json.loads(self.rfile.read(size))
+            code,result=self.server.bridge.chat(self.headers.get("Origin",""),self.headers.get("Authorization",""),body)
+            self.respond(code,json.dumps(result).encode())
+        except (ValueError, UnicodeError, TypeError):
+            self.respond(400,b'{}')
+
+
 def main():
     config=json.loads(sys.stdin.readline(16384))
-    bridge=Bridge(config)
-    server=Server(("127.0.0.1",8765),Handler); server.bridge=bridge
+    mobile = config.get("mode") == "mobile"
+    bridge = Mobile(config) if mobile else Bridge(config)
+    server=Server(("127.0.0.1",8766 if mobile else 8765),MobileHandler if mobile else Handler); server.bridge=bridge
     def watch_parent():
         sys.stdin.read()
         server.shutdown()
