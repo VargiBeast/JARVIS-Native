@@ -7,11 +7,15 @@ import JARVISServices
 final class DesktopDashboard: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     func restore(runtime: AmbientRuntime) {
-        if UserDefaults.standard.bool(forKey: "jarvis.dashboard.open") { show(runtime: runtime) }
+        if UserDefaults.standard.bool(forKey: "jarvis.dashboard.open") { show(runtime: runtime, activate: false) }
     }
-    func show(runtime: AmbientRuntime) {
-        if let panel { panel.makeKeyAndOrderFront(nil); return }
-        let window = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 370, height: 400),
+    func show(runtime: AmbientRuntime, activate: Bool = true) {
+        if let panel {
+            if activate { panel.makeKeyAndOrderFront(nil); NSApp.activate() }
+            else { panel.orderFront(nil) }
+            return
+        }
+        let window = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 400, height: 490),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .utilityWindow],
                              backing: .buffered, defer: false)
         window.title = "J.A.R.V.I.S. Desktop HUD"
@@ -19,18 +23,24 @@ final class DesktopDashboard: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 300, height: 205)
+        window.minSize = NSSize(width: 320, height: 265)
         window.delegate = self
         window.level = UserDefaults.standard.object(forKey: "jarvis.dashboard.pin") as? Bool == false ? .normal : .floating
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        window.contentView = NSHostingView(rootView: DesktopDashboardView(runtime: runtime, voice: runtime.voice, appState: runtime.appState, battery: runtime.battery) { [weak window] pinned in
+        window.contentView = NSHostingView(rootView: DesktopDashboardView(runtime: runtime, voice: runtime.voice, appState: runtime.appState, battery: runtime.battery, intelligence: runtime.intelligence, phone: runtime.sipPhone) { [weak window] pinned in
             window?.level = pinned ? .floating : .normal
         })
-        window.center()
+        if let frame = NSScreen.main?.visibleFrame {
+            window.setFrameOrigin(NSPoint(x: frame.maxX - window.frame.width - 20,
+                                          y: frame.maxY - window.frame.height - 20))
+        } else { window.center() }
         window.setFrameAutosaveName("jarvis.dashboard.frame")
+        _ = window.setFrameUsingName("jarvis.dashboard.frame")
+
         panel = window
         UserDefaults.standard.set(true, forKey: "jarvis.dashboard.open")
-        window.makeKeyAndOrderFront(nil)
+        if activate { window.makeKeyAndOrderFront(nil); NSApp.activate() }
+        else { window.orderFront(nil) }
     }
     func windowWillClose(_ notification: Notification) {
         UserDefaults.standard.set(false, forKey: "jarvis.dashboard.open")
@@ -43,43 +53,87 @@ private struct DesktopDashboardView: View {
     @ObservedObject var voice: VoiceCoordinator
     @ObservedObject var appState: AppState
     @ObservedObject var battery: BatteryLink
+    @ObservedObject var intelligence: ApplicationCore
+    @ObservedObject var phone: SIPPhoneBridge
     let pinChanged: (Bool) -> Void
     @AppStorage("jarvis.dashboard.pin") private var pinned = true
     @AppStorage("jarvis.dashboard.compact") private var compact = false
     @State private var music = "Unavailable"
     @State private var draft = ""
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }; draft = ""; runtime.submit(text)
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(voice.status.phase.rawValue.uppercased()).font(.caption.monospaced()).foregroundStyle(.cyan)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("J.A.R.V.I.S.").font(.headline.monospaced()).tracking(2)
+                        Label(voice.status.phase.rawValue.capitalized, systemImage: "waveform")
+                            .font(.caption).foregroundStyle(.cyan)
+                    }
                     Spacer()
-                    Button { pinned.toggle(); pinChanged(pinned) } label: { Image(systemName: pinned ? "pin.fill" : "pin") }.help("Always on top")
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(context.date, style: .time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Button { pinned.toggle(); pinChanged(pinned) } label: {
+                        Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Color.cyan : Color.secondary)
+                    }.help(pinned ? "Unpin from desktop" : "Keep above other windows")
                     Button { compact.toggle() } label: { Image(systemName: compact ? "chevron.down" : "chevron.up") }.help("Collapse telemetry")
                 }.buttonStyle(.plain)
-                HStack {
+                HStack(spacing: 12) {
                     Button { runtime.pressVoiceButton() } label: {
                         AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel,
                                     active: voice.status.phase != .idle, phase: voice.status.phase)
-                            .frame(width: compact ? 54 : 108, height: compact ? 54 : 108)
+                            .frame(width: compact ? 54 : 102, height: compact ? 54 : 102)
                     }.buttonStyle(.plain).help("Talk to JARVIS")
-                    VStack(alignment: .leading) {
-                        Text("CPU  " + (appState.systemMetrics?.formattedCPUUsage ?? "—")).monospacedDigit()
-                        Text("RAM  " + (appState.systemMetrics?.formattedMemoryUsage ?? "—")).monospacedDigit()
-                        Text(battery.current.map { "iPhone  \($0.percent)%" } ?? "iPhone  unavailable").font(.caption)
-                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(intelligence.backendStatus.isConnected ? "AI connected" : "AI not connected", systemImage: "circle.fill")
+                            .foregroundStyle(intelligence.backendStatus.isConnected ? Color.green : Color.orange)
+                        if !compact {
+                            Label(appState.systemMetrics?.formattedCPUUsage ?? "—", systemImage: "cpu")
+                            Label(appState.systemMetrics?.formattedMemoryUsage ?? "—", systemImage: "memorychip")
+                            Label(battery.current.map { "iPhone \($0.percent)%" } ?? "iPhone unavailable", systemImage: "iphone")
+                        }
+                    }.font(.caption.monospacedDigit())
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    Button { runtime.toggleContinuousVoice() } label: {
+                        Label(runtime.continuousVoiceActive ? "End continuous mic" : "Continuous mic",
+                              systemImage: runtime.continuousVoiceActive ? "mic.fill" : "mic")
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).tint(runtime.continuousVoiceActive ? .orange : .cyan)
+                    Button { runtime.stopAll() } label: { Label("Stop", systemImage: "stop.fill") }
+                        .buttonStyle(.bordered).tint(.orange)
+                }
+                if runtime.continuousVoiceActive {
+                    Text("Continuous conversation active · ends on lock or sleep").font(.caption).foregroundStyle(.orange)
                 }
                 if !compact {
-                    Label(music, systemImage: "music.note").font(.caption).lineLimit(3)
-                    Button("Call me", systemImage: "phone") { runtime.submit("Call me") }.buttonStyle(.bordered)
+                    Divider().overlay(Color.cyan.opacity(0.12))
+                    HStack {
+                        Label(phone.registered ? "Phone connected" : "Phone offline", systemImage: "phone")
+                            .font(.caption).foregroundStyle(phone.registered ? Color.green : Color.secondary)
+                        Spacer()
+                        Button("Call me", systemImage: "phone.arrow.up.right") { runtime.submit("Call me") }
+                            .buttonStyle(.bordered).disabled(!phone.registered || !phone.voiceReady || phone.inCall)
+                    }
+                    if runtime.preferences.musicEnabled {
+                        Label(music, systemImage: "music.note").font(.caption).lineLimit(2)
+                    }
                 }
-                TextField("Ask JARVIS", text: $draft).textFieldStyle(.roundedBorder).onSubmit {
-                    let text = draft; draft = ""; runtime.submit(text)
+                HStack {
+                    TextField("Ask JARVIS", text: $draft).textFieldStyle(.roundedBorder).onSubmit { send() }
+                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                        .buttonStyle(.plain).foregroundStyle(.cyan).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityLabel("Send message")
                 }
                 if !runtime.contextualResponse.isEmpty { Text(runtime.contextualResponse).font(.caption).lineLimit(compact ? 2 : 6) }
             }.padding(16)
         }
-        .background(DesktopGlass()).jarvisGlass(cornerRadius: 18, tint: .cyan.opacity(0.2), glowIntensity: 0.6)
+        .background(Color.black.opacity(0.55)).background(DesktopGlass()).jarvisGlass(cornerRadius: 18, tint: .cyan.opacity(0.26), glowIntensity: 0.8)
         .preferredColorScheme(.dark)
         .task {
             while !Task.isCancelled {

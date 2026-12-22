@@ -38,11 +38,7 @@ struct SettingsView: View {
                 sectionHeader("PHONE CALLING")
                 GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
                     VStack(alignment: .leading, spacing: 18) {
-                        PhoneCallingPanel(workspace: runtime.workspace, credentialsChanged: { runtime.remoteBridge.disable() })
-                        Divider()
-                        RemoteBridgePanel(bridge: runtime.remoteBridge)
-                        Divider()
-                        MobileBridgePanel(bridge: runtime.mobileBridge)
+                        PhoneCallingPanel(workspace: runtime.workspace, bridge: runtime.sipPhone)
                     }
                 }
                 sectionHeader("INTERFACE")

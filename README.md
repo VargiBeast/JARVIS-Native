@@ -4,7 +4,7 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 1.0.5** · [Release notes](docs/RELEASE-1.0.5.md) · [Verification](docs/VERIFICATION.md)
+**JARVIS Native 1.0.6** · [Release notes](docs/RELEASE-1.0.6.md) · [Verification](docs/VERIFICATION.md)
 
 ## Install the Mac app
 
@@ -60,7 +60,7 @@ Open **Desktop HUD** from the menu-bar icon for an independent draggable live da
 - **Gmail:** [Connect your account](docs/GMAIL.md). Mail is read-only.
 - **iPhone:** [Install and enroll the companion](docs/IPHONE-SETUP.md). Battery/charging reports are encrypted across your local network (Mac can use Ethernet). The companion must be active to guarantee fresh reports.
 - **Camera:** Attach a camera via the composer and explicitly start capture. [Camera setup](docs/CAMERA.md). Standalone text-to-image and camera drawings use a local Stable Diffusion-compatible server.
-- **Phone calls:** Open **Settings → Phone calling**. [Set up Twilio](docs/PHONE-CALLING.md), save in Keychain and check the connection. A confirmed call plays a greeting by default. [Enable remote calls and SMS](docs/REMOTE-COMMUNICATION.md) to talk or text from your approved mobile using local Ollama. Calls require confirmation; battery enrollment does not grant calling access.
+- **Free phone calls and messages:** Open **Settings → Phone calling** and follow the [Linphone SIP setup](docs/PHONE-CALLING.md). Two free SIP accounts, local Whisper and Ollama support incoming and outgoing internet calls, keypad-PIN authorization and two-way SIP messages. No cellular number or paid carrier gateway is used.
 - **Memory:** Manage locally stored notes and conversation history through the top-right menu. Recall requires explicit approval. Contextual tool snapshots stay session-scoped.
 
 ## Engineering

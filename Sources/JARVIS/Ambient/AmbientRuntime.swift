@@ -26,8 +26,7 @@ final class AmbientRuntime: ObservableObject {
     private var voiceSubmissionTask: Task<Void, Never>?
     private var shouldSpeakReplies: Bool { voice.configuration.autoSpeakEnabled || continuousVoiceActive }
     let updater = UpdateController()
-    let remoteBridge = RemoteBridge()
-    let mobileBridge = MobileBridge()
+    let sipPhone = SIPPhoneBridge()
     let dashboard = DesktopDashboard()
     let appState = AppState()
     let intelligence: ApplicationCore
@@ -277,9 +276,8 @@ final class AmbientRuntime: ObservableObject {
             self.stopAll()
             await self.intelligence.flushMemoryWrites()
         }
-        workspace.remoteVoiceURL = { [weak self] in self?.remoteBridge.voiceURL }
-        remoteBridge.restore()
-        mobileBridge.restore()
+        workspace.sipPhone = sipPhone
+        sipPhone.restore()
         dashboard.restore(runtime: self)
         updater.startAutomaticChecks()
         startupTask = Task { [weak self] in
@@ -294,8 +292,7 @@ final class AmbientRuntime: ObservableObject {
     func shutdown() {
         DiagnosticLog.shared.record(.applicationStopped)
         updater.stopAutomaticChecks()
-        remoteBridge.stop()
-        mobileBridge.stop()
+        sipPhone.stop()
         suspend(); timerTask?.cancel(); startupTask?.cancel(); subscriptions.removeAll()
         lifecycle.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; lifecycle.removeAll()
         started = false

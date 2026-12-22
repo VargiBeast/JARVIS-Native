@@ -16,7 +16,7 @@ In Settings, save the API key in Keychain, select Fish Audio as primary, select 
 Mail defaults to direct Gmail OAuth (see GMAIL.md). Apple Mail remains available from the Mail panel menu; its read-only script requests recent inbox messages, not the entire mailbox, and requires Automation permission. Calendar uses EventKit and requests full access because read access is required. Neither provider writes or sends data. Email contents and event details are rendered as inert text, not instructions for the agent. No private records are persisted by the workspace. Window frames and unread preference are persisted. The inbox/calendar viewer uses typed rows. Contextual panels use an AI-designed component tree validated against source fact IDs, with no model-provided code, shell or network actions.
 
 ### Call your phone
-Use **Settings → Phone calling** to save Twilio details in Keychain. Follow the [setup guide](PHONE-CALLING.md) to check your Voice number, verify the destination and test a confirmed call. An accepted request plays a fixed greeting if answered. Two-way AI calls are not supported.
+Use **Settings → Phone calling** to configure the free Linphone SIP helper, confirm calls to your approved account, and send messages. See the [setup guide](PHONE-CALLING.md). Voice conversations use local Whisper and system speech in turns.
 
 ### Validation
 - Confirm Fish output engine and hear the selected voice; verify cancellation and repeated responses.

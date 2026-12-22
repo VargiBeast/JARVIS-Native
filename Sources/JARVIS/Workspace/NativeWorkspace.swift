@@ -35,7 +35,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     private let gmail = GmailConnection()
     @Published private(set) var embeddedKind: WorkspaceKind?
     @Published private(set) var embeddedExpanded = false
-    var remoteVoiceURL: (() -> URL?)?
+    weak var sipPhone: SIPPhoneBridge?
     private var calling = false
     private var lastCall: Date? {
         get { UserDefaults.standard.object(forKey: "jarvis.twilio.lastRequest") as? Date }
@@ -225,29 +225,20 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         }
         calling = true
         defer { calling = false }
-        let configuration: PhoneCallConfiguration
-        do {
-            guard let saved = try PhoneCallStore.current() else {
-                return ("Open Settings → Phone calling, save your Twilio details, then choose Check connection. The battery companion is separate.", false)
-            }
-            configuration = saved
-        } catch { return (error.localizedDescription, false) }
+        guard let phone = sipPhone, phone.registered, phone.voiceReady, !phone.inCall else {
+            return ("Open Settings → Phone calling, connect your free Linphone account and configure local Whisper for calls.", false)
+        }
         guard !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
         NSApp.activate()
-        let webhook = remoteVoiceURL?()
         let alert = NSAlert()
-        alert.messageText = "Call your phone?"
-        alert.informativeText = "Twilio will place one outbound call from \(configuration.from) to \(configuration.to). Your phone provider may charge for it. \(webhook == nil ? "This test speaks a short greeting." : "Enter your PIN after answering to talk with JARVIS.")"
+        alert.messageText = "Call your Linphone account?"
+        alert.informativeText = "Your iPhone's Linphone app will receive an internet call. Enter your PIN after answering."
         alert.addButton(withTitle: "Call")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
         lastCall = .now
-        do {
-            try await PhoneCallService.call(configuration, webhook: webhook)
-            return ("Twilio accepted the call request. This does not confirm an answer.", true)
-        } catch {
-            return (error.localizedDescription, false)
-        }
+        do { return (try await phone.command("call"), true) }
+        catch { return (error.localizedDescription, false) }
     }
 
 }

@@ -12,7 +12,7 @@ See [current release notes](RELEASE-1.0.4.md) and [verification](VERIFICATION.md
 | Ambient/voice | Opt-in double-clap, login startup, lifecycle handling, Fish/Kokoro/system speech, optional briefings and quiet hours | Physical microphone/sleep/wake/voice fallback tests, latency and idle power measurement |
 | Connected context | Read-only Gmail/Apple Mail, calendar, Mac metrics, configured weather, Apple Music status, AI-designed panels | Semantic importance detection, more integrations, measured panel quality and actionable reminders |
 | iPhone | Separate SwiftUI companion, encrypted per-device enrollment, foreground battery/charging updates, expiry and revocation | Real-device setup/reconnect/revocation tests; iOS background reporting remains OS-limited |
-| Phone calling | [Keychain setup](PHONE-CALLING.md), connection check, confirmed Twilio call and rejection messages | [Remote voice and SMS](REMOTE-COMMUNICATION.md) use turn-based local Ollama; real carrier and tunnel acceptance pending |
+| Phone calling | [Free Linphone setup](PHONE-CALLING.md), confirmed calls, keypad PIN, SIP messages, local Whisper/Ollama | Real authorized Linphone/iPhone test and latency assessment |
 | Distribution | Verified DMG and ZIP, in-app updater, [optional Developer ID signing and notarization](MAC-DISTRIBUTION.md) | Hardware acceptance and end-to-end update verification |
 
 Historical M1–M6 and architecture design records remain in the repository for context, not as current setup guides. No unattended destructive input, self-modifying agent code or automatic model installation is planned.

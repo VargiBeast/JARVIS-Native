@@ -1,28 +1,31 @@
-# Call your phone from JARVIS
+# Free JARVIS phone calling and messaging
 
-For conversational incoming/outgoing calls and SMS, see [Remote communication](REMOTE-COMMUNICATION.md). This page covers basic Twilio setup and greeting-only calls.
+JARVIS now uses the [Linphone Free SIP Service](https://subscribe.linphone.org/) instead of Twilio or a Tailscale browser page. Calls and messages between SIP accounts use Wi-Fi or mobile data; they do not send carrier SMS or dial a normal telephone number. Linphone's free service has no uptime guarantee. Normal data charges may apply.
 
-JARVIS makes a single outbound Twilio Voice call to your own phone. Answer to hear a fixed greeting spoken by Twilio. It does not stream conversations, record calls or use your Fish voice. The battery companion and its pairing code are unrelated. A call can incur Twilio charges.
+## One-time setup
 
-## Set up once
+1. Install [Linphone on iPhone](https://apps.apple.com/no/app/linphone/id360065638). Create a free individual account in the app; use it for your phone. Create a second free account for your JARVIS Mac through [Linphone registration](https://subscribe.linphone.org/register/email). Activate each account as instructed by Linphone. Do not share the Mac account password.
+2. On the Mac, keep Ollama installed and choose an installed local model. Install Homebrew and Xcode Command Line Tools if not already available. Install the open-source SIP and Whisper prerequisites:
+   ```sh
+   brew install swig openssl@3 python@3.12 whisper-cpp
+   bash /Applications/JARVIS.app/Contents/Resources/setup-sip.sh
+   ```
+   The setup script builds the official PJSIP 2.17 Python binding in `~/.local/share/jarvis-sip/venv`. It downloads source and tool dependencies; it requires no SIP credentials or payment. This may take several minutes. If the app is in your home Applications folder, use that path. The user-installed PJSIP library is GPL-licensed; it is not bundled in the JARVIS release.
+3. In JARVIS Voice settings, configure the local Whisper executable (`/opt/homebrew/bin/whisper-cli` on Apple Silicon) and an installed model. If you have no model, download one from the [official whisper.cpp model collection](https://huggingface.co/ggerganov/whisper.cpp), such as `ggml-base.bin`, and set its actual local path. Voice calls require this local model. Messaging works without Whisper.
+4. Open **Settings → Phone calling**. Enter the JARVIS Linphone username and password, your phone's Linphone username, and a private 6–8 digit keypad PIN. Leave the default SIP Python path if setup used the default. Choose **Save & connect**. The credentials are stored in Keychain. The status must show registered before trying a call. Keep JARVIS and the Mac awake.
+5. In Linphone on iPhone, add `sip:JARVIS_USERNAME@sip.linphone.org` as a contact. Enable notifications and choose SRTP media encryption if necessary. JARVIS requires encrypted audio and certificate-verified TLS signalling. Use basic one-to-one SIP text chat rather than encrypted/group chat features.
 
-1. Open [Twilio Console](https://console.twilio.com/). Choose the account that owns the sending number. Under Phone Numbers → Manage → Active Numbers, choose a number with **Voice** capability. Use its international number as **From**.
-2. Use your own mobile as **To**. For Norway, enter +47 and the eight local digits. Do not type an international dialing prefix such as 00. The two numbers must differ.
-3. On a trial, add your mobile under Phone Numbers → Manage → Verified Caller IDs and complete verification. Check [Voice Geographic Permissions](https://www.twilio.com/docs/voice/geo-permissions) for the destination country. Account, trial and country restrictions may still apply.
-4. In the Mac app open **Settings → Phone calling**. Copy the live Account SID (starts with AC) and corresponding Auth Token from the Twilio account dashboard. Enter both numbers, then choose **Save in Keychain**. Keep your token out of chats, screenshots, commits and issues. If exposed, rotate it in Twilio.
-5. Choose **Check connection**. This reads the sending number and Voice capability from Twilio. No call is placed and the destination is not sent. Success does not establish destination permissions, account balance or delivery.
-6. Choose **Test call…**. Review the numbers and cost warning. Select Cancel to send nothing or Call to submit one request. You can also say or type “Call my phone” or use the composer menu. The same confirmation and one-minute cooldown apply to all three paths. If you get a timeout, inspect the call log before trying again.
+## Use it
 
-## If the phone does not ring
+- **Call JARVIS:** tap the contact's audio-call button, then enter your PIN on the in-call keypad. Speak after the prompt and wait for a pause or press # to finish. JARVIS transcribes with local Whisper, answers with local Ollama, and reads replies using the macOS voice. This is turn-based, not simultaneous full-duplex AI.
+- **JARVIS calls you:** say “JARVIS, call me” on the Mac, confirm, and answer in Linphone. Enter your PIN. An accepted SIP call request is not proof your phone rang; iOS notification settings and the provider must cooperate.
+- **Message JARVIS:** send `PIN 123456` (replace with your actual PIN) in the basic SIP chat to authorize a one-hour session, then send ordinary messages. This PIN message may remain in your Linphone history, so delete it after authorization. Avoid sensitive information. JARVIS only accepts requests from the exact approved SIP identity.
+- **JARVIS sends a message:** type it in Mac phone settings, select Send and confirm. There is no carrier SMS fee. SIP acceptance is not proof of delivery.
 
-| Result | What to check |
-|---|---|
-| 20003 / 401 | Match the live Account SID and Auth Token. Do not use test credentials or an API key SID. |
-| From number missing, 21210 or 21212 | Check the account, country code, active number and Voice capability. |
-| 21219 | [Verify the destination](https://www.twilio.com/docs/api/errors/21219) for trial calls. |
-| 21215 | Check [country permissions](https://www.twilio.com/docs/api/errors/21215) and account restrictions. |
-| Accepted or unknown | Check Twilio Console → Monitor → Logs → Calls for busy, failed, no answer or completed. An accepted request does not prove your mobile rang or you answered. Check Focus and unknown-caller filtering on the phone. |
+If voice remains offline, confirm the Whisper model is installed and reconnect. Registration errors can mean incorrect credentials, an inactive account, provider authentication changes, or network/TLS incompatibility. Check that a basic audio call and SIP text between two Linphone accounts work first. This software's third-party SIP interoperability with the public Linphone service and iPhone ringing must still be verified on your actual devices.
 
-Use **Edit** to replace the numbers or token. A blank token keeps the old token only for the same account. **Remove** deletes the Keychain record. Advanced users can still supply TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, JARVIS_CALL_FROM and JARVIS_CALL_TO in a trusted launch environment. Saved settings take precedence. The settings check uses saved values. Do not put tokens into shell history.
+No remote desktop commands, private records or files are exposed. The SIP helper uses a loopback-only local control port; do not tunnel or expose it. TLS/SRTP protect transport, but the provider may relay communications and SIP identity is not independently guaranteed. Voice is PIN gated; messaging has short PIN-based authorization. Call recordings are temporary local transcription buffers.
 
-[Twilio Call API](https://www.twilio.com/docs/voice/api/call-resource) · [Voice trials](https://www.twilio.com/docs/usage/trials/try-out-voice)
+**Migration:** v1.0.6 removes the Twilio and Tailscale web phone features. Old credentials are not used. Cancel any paid Twilio number/plan in Twilio directly if you no longer need it, and disable any previously configured webhook or Tailscale Serve endpoint separately. The battery companion is unchanged.
+
+[Linphone service terms](https://www.linphone.org/en/terms-of-use/) · [PJSIP build instructions](https://docs.pjsip.org/en/latest/pjsua2/building.html)

@@ -6,7 +6,7 @@ The review began at commit 1d993c2 with 201 tracked files. All 197 text blobs we
 
 [Release workflow](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/release-mac.yml) runs the portable contracts, Swift tests, Apple Silicon cross-build and installer checks. [Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml) separately exercises simulator compilation, native Apple Silicon and Kokoro. Check the commit and individual results before inferring coverage. An Apple Silicon cross-build on Intel does not execute the release binary.
 
-The [phone tests](../Tests/JARVISCoreTests/PhoneCallingTests.swift) exercise number validation, the read-only connection request, form encoding and simulated Twilio results. Real Keychain prompts, a confirmed chargeable call, physical iPhone reporting, macOS permissions, end-to-end relaunch, animation frame rates and real audio still need acceptance on devices. Follow the [phone guide](PHONE-CALLING.md) and [Mac checklist](../BUILD.md).
+The [phone tests](../Tests/JARVISCoreTests/PhoneCallingTests.swift) exercise SIP identity and credential validation. The SIP loopback workflow builds PJSIP and tests real local SIP MESSAGE, call setup and RTP audio without a provider account. Python policy tests cover PIN, owner validation, rate limits and local-only Ollama. A real Linphone account, iPhone push ringing, SRTP interoperability, Keychain prompts, microphone behavior and end-to-end relaunch still require testing on devices. Follow the [phone guide](PHONE-CALLING.md) and [Mac checklist](../BUILD.md).
 
 ## M7.4 — 22 December 2026
 

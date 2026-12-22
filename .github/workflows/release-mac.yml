@@ -18,6 +18,24 @@ concurrency:
   group: mac-release
   cancel-in-progress: false
 jobs:
+  sip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install open-source SIP build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y swig libssl-dev python3-dev python3-venv
+      - name: Build and exercise real SIP signalling and RTP on loopback
+        env:
+          JARVIS_SIP_VENV: ${{ runner.temp }}/sip-venv
+        run: |
+          bash scripts/setup-sip.sh
+          "$JARVIS_SIP_VENV/bin/python" scripts/sip-loopback-check.py
+          "$JARVIS_SIP_VENV/bin/python" -c 'import sys; sys.path.insert(0,"Remote"); import sip_bridge'
   build:
     if: github.ref == 'refs/heads/main'
     # Intel pool is separate from the congested arm64 hosted runner pool.
@@ -54,7 +72,7 @@ jobs:
           done
           python3 -m unittest discover -s Remote -v
           python3 scripts/test-update-delta.py
-          python3 -c 'import sys; sys.path.insert(0, "Remote"); from bridge import MOBILE_JS; print(MOBILE_JS)' | node --check
+          python3 -m py_compile Remote/*.py scripts/sip-loopback-check.py
           bash scripts/test-ambient.sh
       - name: Native macOS tests with strict concurrency
         run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete
@@ -84,7 +102,7 @@ jobs:
           retention-days: 14
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, sip]
     runs-on: ubuntu-latest
     permissions:
       contents: write

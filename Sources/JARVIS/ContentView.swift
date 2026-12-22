@@ -412,6 +412,13 @@ struct ContentView: View {
                     Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(.cyan)
                 }.buttonStyle(.plain).help("A verified JARVIS update is available")
             }
+            Button { runtime.dashboard.show(runtime: runtime) } label: {
+                Label("Desktop HUD", systemImage: "rectangle.on.rectangle")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.cyan)
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .jarvisGlass(cornerRadius: 10, tint: .cyan.opacity(0.20), interactive: true, glowIntensity: 0.5)
+            }.buttonStyle(.plain).help("Open the floating desktop HUD")
+                .keyboardShortcut("h", modifiers: [.command, .shift])
             ModelSwitcher()
             Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")

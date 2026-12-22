@@ -1,0 +1,6 @@
+# JARVIS Native 1.0.6 — Free SIP phone and clearer desktop HUD
+
+- Replaced the Twilio and Tailscale browser phone features with the free Linphone SIP option. JARVIS can receive an internet call, request the owner PIN, listen using local Whisper, answer through local Ollama and speak using a macOS voice. Confirmed outbound calls and two-way basic SIP messaging use the approved Linphone address. No carrier phone number or carrier SMS is included. Follow the [one-time local setup](PHONE-CALLING.md) to install the SIP binding and configure accounts/models.
+- Dedicated Desktop HUD button in the main header, plus Command-Shift-H and menu-bar access. The floating HUD is more readable, opens near the top-right on first use, retains its frame, and provides a continuous-mic button, explicit stop, time, AI/phone connection indicators, system metrics, battery and composer. The microphone does not automatically activate when the HUD opens.
+- The incremental updater and local-first data storage are retained.
+- Release checks include unit tests and a separate local PJSIP protocol test (SIP MESSAGE, call signalling and RTP). These do not verify live Linphone account registration, cross-network call delivery, iPhone push, SRTP provider interoperability, actual voice latency or physical HUD interaction.
