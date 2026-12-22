@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import JARVISCore
 
 struct AmbientSettings: View {
     @EnvironmentObject private var runtime: AmbientRuntime
