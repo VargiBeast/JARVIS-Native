@@ -11,8 +11,8 @@ final class AmbientVoicePanel {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main else { return }
         let frame = screen.visibleFrame
         let window = NSPanel(contentRect: NSRect(x: frame.midX - 150, y: frame.maxY - 146, width: 300, height: 112),
-                             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView], backing: .buffered, defer: false)
-        window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
+                             styleMask: [.nonactivatingPanel, .titled, .resizable], backing: .buffered, defer: false)
+        window.title = "J.A.R.V.I.S. Voice"; window.titleVisibility = .visible; window.titlebarAppearsTransparent = true
         window.isOpaque = false; window.backgroundColor = .clear; window.isMovableByWindowBackground = true
         window.level = .floating; window.hidesOnDeactivate = false; window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -20,6 +20,8 @@ final class AmbientVoicePanel {
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentView = NSHostingView(rootView: VoiceWakeCard(voice: voice, cancel: cancel))
+        window.minSize = NSSize(width: 260, height: 110)
+        window.setFrameAutosaveName("jarvis.voice.popup")
         panel = window; window.orderFrontRegardless()
     }
     func hide() { panel?.orderOut(nil) }

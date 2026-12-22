@@ -4,7 +4,7 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 1.0.3** · [Release notes](docs/RELEASE-1.0.3.md) · [Verification](docs/VERIFICATION.md)
+**JARVIS Native 1.0.4** · [Release notes](docs/RELEASE-1.0.4.md) · [Verification](docs/VERIFICATION.md)
 
 ## Install the Mac app
 
@@ -51,6 +51,8 @@ JARVIS opens with a short, skippable native ignition sequence and a live command
 
 Enable computer control from the composer and turn off **Preview only** to execute supported actions. Sensitive button presses still require explicit review. The assistant reports browser dispatch separately from webpage verification.
 
+Open **Desktop HUD** from the menu-bar icon for an independent draggable live dashboard. Use the Float button on deck results to detach them into resizable native windows.
+
 ## Connect your services
 
 - **AI:** Select an installed Ollama model (default tag `qwen3.5:9b`) in Settings or the top bar. The app never downloads models automatically. Optional Gemini 3.1 Flash-Lite uses your own API key; requests and recent ordinary chat turns are sent to Google. Check provider quotas and billing. Private connected-data panels and mail summarization use local Ollama only.
@@ -58,7 +60,7 @@ Enable computer control from the composer and turn off **Preview only** to execu
 - **Gmail:** [Connect your account](docs/GMAIL.md). Mail is read-only.
 - **iPhone:** [Install and enroll the companion](docs/IPHONE-SETUP.md). Battery/charging reports are encrypted across your local network (Mac can use Ethernet). The companion must be active to guarantee fresh reports.
 - **Camera:** Attach a camera via the composer and explicitly start capture. [Camera setup](docs/CAMERA.md). Standalone text-to-image and camera drawings use a local Stable Diffusion-compatible server.
-- **Phone calls:** Open **Settings → Phone calling**. [Set up Twilio](docs/PHONE-CALLING.md), save in Keychain and check the connection. A confirmed call plays a short greeting. Calls require confirmation; battery enrollment does not grant calling access.
+- **Phone calls:** Open **Settings → Phone calling**. [Set up Twilio](docs/PHONE-CALLING.md), save in Keychain and check the connection. A confirmed call plays a greeting by default. [Enable remote calls and SMS](docs/REMOTE-COMMUNICATION.md) to talk or text from your approved mobile using local Ollama. Calls require confirmation; battery enrollment does not grant calling access.
 - **Memory:** Manage locally stored notes and conversation history through the top-right menu. Recall requires explicit approval. Contextual tool snapshots stay session-scoped.
 
 ## Engineering

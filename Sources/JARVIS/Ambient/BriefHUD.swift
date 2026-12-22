@@ -58,12 +58,12 @@ final class BriefHUD: NSObject, NSWindowDelegate {
             }
         }
         let panel = NSPanel(contentRect: frame,
-                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+                            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.title = topic.title
-        panel.titleVisibility = .hidden
+        panel.titleVisibility = .visible
         panel.titlebarAppearsTransparent = true
-        panel.standardWindowButton(.closeButton)?.isHidden = true
+        panel.standardWindowButton(.closeButton)?.isHidden = false
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.isOpaque = false; panel.backgroundColor = .clear
@@ -77,6 +77,7 @@ final class BriefHUD: NSObject, NSWindowDelegate {
             expand: { [weak self] in self?.toggleExpand(topic) },
             refresh: { [weak self] in self?.refresh?(topic) },
             openDetails: [.mail, .calendar].contains(topic) ? { [weak self] in self?.openDetails?(topic) } : nil))
+        panel.setFrameAutosaveName("jarvis.brief." + topic.rawValue)
         items[topic] = Item(panel: panel, model: model, expiry: nil)
         panel.orderFrontRegardless()
         scheduleExpiry(topic)

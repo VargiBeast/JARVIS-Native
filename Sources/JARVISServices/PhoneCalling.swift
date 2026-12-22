@@ -98,7 +98,7 @@ public enum PhoneCallService {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
-    static func request(_ c: PhoneCallConfiguration, checkOnly: Bool) throws -> URLRequest {
+    static func request(_ c: PhoneCallConfiguration, checkOnly: Bool, webhook: URL? = nil) throws -> URLRequest {
         let endpoint = checkOnly ? "IncomingPhoneNumbers.json?PhoneNumber=\(encoded(c.from))" : "Calls.json"
         guard let url = URL(string: "https://api.twilio.com/2010-04-01/Accounts/\(c.account)/\(endpoint)") else {
             throw PhoneCallError("Invalid Twilio configuration.")
@@ -112,10 +112,10 @@ public enum PhoneCallService {
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             let fields = [
                 ("To", c.to), ("From", c.from),
-                ("Twiml", "<Response><Say>Hello boss. This is JARVIS. Your phone connection is online.</Say></Response>"),
+                webhook.map { ("Url", $0.absoluteString) } ?? ("Twiml", "<Response><Say>Hello boss. This is JARVIS. Your phone connection is online.</Say></Response>"),
                 ("Timeout", "25")
             ]
-            request.httpBody = Data(fields.map { $0.0 + "=" + encoded($0.1) }.joined(separator: "&").utf8)
+            request.httpBody = Data((fields + (webhook == nil ? [] : [("Method", "POST")])).map { $0.0 + "=" + encoded($0.1) }.joined(separator: "&").utf8)
         }
         return request
     }
@@ -153,8 +153,8 @@ public enum PhoneCallService {
             }
         }
     }
-    private static func send(_ c: PhoneCallConfiguration, checkOnly: Bool) async throws {
-        let request = try Self.request(c, checkOnly: checkOnly)
+    private static func send(_ c: PhoneCallConfiguration, checkOnly: Bool, webhook: URL? = nil) async throws {
+        let request = try Self.request(c, checkOnly: checkOnly, webhook: webhook)
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.urlCredentialStorage = nil
@@ -173,8 +173,41 @@ public enum PhoneCallService {
     public static func checkConnection(_ configuration: PhoneCallConfiguration) async throws {
         try await send(configuration, checkOnly: true)
     }
-    public static func call(_ configuration: PhoneCallConfiguration) async throws {
-        try await send(configuration, checkOnly: false)
+    public static func call(_ configuration: PhoneCallConfiguration, webhook: URL? = nil) async throws {
+        if let webhook {
+            guard webhook.scheme == "https", webhook.host != nil, webhook.user == nil, webhook.password == nil,
+                  webhook.path == "/voice/out", webhook.query == nil, webhook.fragment == nil else {
+                throw PhoneCallError("Invalid remote voice webhook.")
+            }
+        }
+        try await send(configuration, checkOnly: false, webhook: webhook)
+    }
+
+    public static func sendSMS(_ c: PhoneCallConfiguration, text: String) async throws {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, body.count <= 480,
+              let url = URL(string: "https://api.twilio.com/2010-04-01/Accounts/\(c.account)/Messages.json") else {
+            throw PhoneCallError("Enter a message of up to 480 characters.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("Basic " + Data("\(c.account):\(c.token)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data([("To", c.to), ("From", c.from), ("Body", body)].map { $0.0 + "=" + encoded($0.1) }.joined(separator: "&").utf8)
+        let session = URLSession(configuration: .ephemeral, delegate: CallNoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sid = result["sid"] as? String, sid.hasPrefix("SM") else {
+            throw PhoneCallError("Twilio did not confirm the SMS. Check message logs, SMS capability and country permissions.")
+        }
+    }
+
+    public static func remoteConfiguration(_ c: PhoneCallConfiguration, origin: String, pin: String, host: String, model: String, health: String) throws -> Data {
+        try JSONEncoder().encode(["account": c.account, "token": c.token, "number": c.from, "owner": c.to,
+                                  "public": origin, "pin": pin, "ollama": host, "model": model, "health": health])
     }
 }
 

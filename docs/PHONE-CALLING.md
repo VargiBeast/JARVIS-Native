@@ -1,5 +1,7 @@
 # Call your phone from JARVIS
 
+For conversational incoming/outgoing calls and SMS, see [Remote communication](REMOTE-COMMUNICATION.md). This page covers basic Twilio setup and greeting-only calls.
+
 JARVIS makes a single outbound Twilio Voice call to your own phone. Answer to hear a fixed greeting spoken by Twilio. It does not stream conversations, record calls or use your Fish voice. The battery companion and its pairing code are unrelated. A call can incur Twilio charges.
 
 ## Set up once

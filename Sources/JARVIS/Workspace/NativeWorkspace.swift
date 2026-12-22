@@ -35,6 +35,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     private let gmail = GmailConnection()
     @Published private(set) var embeddedKind: WorkspaceKind?
     @Published private(set) var embeddedExpanded = false
+    var remoteVoiceURL: (() -> URL?)?
     private var calling = false
     private var lastCall: Date? {
         get { UserDefaults.standard.object(forKey: "jarvis.twilio.lastRequest") as? Date }
@@ -233,15 +234,16 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         } catch { return (error.localizedDescription, false) }
         guard !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
         NSApp.activate()
+        let webhook = remoteVoiceURL?()
         let alert = NSAlert()
         alert.messageText = "Call your phone?"
-        alert.informativeText = "Twilio will place one outbound call from \(configuration.from) to \(configuration.to). Your phone provider may charge for it. This test speaks a short greeting."
+        alert.informativeText = "Twilio will place one outbound call from \(configuration.from) to \(configuration.to). Your phone provider may charge for it. \(webhook == nil ? "This test speaks a short greeting." : "Enter your PIN after answering to talk with JARVIS.")"
         alert.addButton(withTitle: "Call")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
         lastCall = .now
         do {
-            try await PhoneCallService.call(configuration)
+            try await PhoneCallService.call(configuration, webhook: webhook)
             return ("Twilio accepted the call request. This does not confirm an answer.", true)
         } catch {
             return (error.localizedDescription, false)

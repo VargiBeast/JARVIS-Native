@@ -3,6 +3,7 @@ import JARVISServices
 
 struct PhoneCallingPanel: View {
     let workspace: NativeWorkspace
+    var credentialsChanged: () -> Void = {}
     @State private var account = ""
     @State private var token = ""
     @State private var from = ""
@@ -13,6 +14,8 @@ struct PhoneCallingPanel: View {
     @State private var message = ""
     @State private var failed = false
     @State private var removePrompt = false
+    @State private var sms = ""
+    @State private var smsPrompt = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -22,7 +25,7 @@ struct PhoneCallingPanel: View {
                 Link("Twilio Console", destination: URL(string: "https://console.twilio.com/")!)
                 Link("Setup guide", destination: URL(string: "https://github.com/VargiBeast/JARVIS-Native/blob/main/docs/PHONE-CALLING.md")!)
             }
-            Text("JARVIS calls your phone and plays a short greeting. A Twilio Voice number is required. Calls can cost money.")
+            Text("JARVIS calls your phone. Enable remote communication below for two-way conversation; otherwise it plays a greeting. A Twilio Voice number is required. Calls can cost money.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
                 Text("1. In Twilio Console, copy your live Account SID and Auth Token.").font(.callout)
@@ -35,6 +38,7 @@ struct PhoneCallingPanel: View {
                     Button("Save in Keychain") {
                         do {
                             try PhoneCallStore.save(account: account, token: token, from: from, to: to)
+                            credentialsChanged()
                             token = ""
                             loadSaved()
                             if saved && !editing { report("Saved. Check the connection before placing a call.") }
@@ -51,6 +55,10 @@ struct PhoneCallingPanel: View {
                     Button("Edit") { editing = true; message = "" }
                     Button("Remove", role: .destructive) { removePrompt = true }
                 }
+                HStack {
+                    TextField("SMS to your approved phone", text: $sms)
+                    Button("Send SMS…") { smsPrompt = true }.disabled(sms.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sms.count > 480)
+                }
                 Text("Check connection verifies your account and sending number without placing a call. Test calls require confirmation.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -63,10 +71,24 @@ struct PhoneCallingPanel: View {
         .disabled(busy)
         .onAppear { loadSaved() }
         .onDisappear { token = "" }
+        .confirmationDialog("Send this message to your approved phone? Carrier charges may apply.", isPresented: $smsPrompt) {
+            Button("Send SMS") {
+                busy = true
+                Task { @MainActor in
+                    defer { busy = false }
+                    do {
+                        guard let c = try PhoneCallStore.saved() else { return }
+                        try await PhoneCallService.sendSMS(c, text: sms)
+                        sms = ""; report("Twilio accepted the SMS. Delivery is not confirmed.")
+                    } catch { report("SMS not confirmed. Check Twilio logs before retrying.", error: true) }
+                }
+            }
+        }
         .confirmationDialog("Remove the saved Twilio details from this Mac?", isPresented: $removePrompt) {
             Button("Remove from Keychain", role: .destructive) {
                 do {
                     try PhoneCallStore.remove()
+                    credentialsChanged()
                     loadSaved()
                     report("Saved details removed. Launch environment settings, if supplied, still apply.")
                 } catch { report(error.localizedDescription, error: true) }

@@ -253,6 +253,35 @@ struct ContentView: View {
         "\(showDeck)-\(deckKind?.rawValue ?? "")-\(deckTurnID?.uuidString ?? "")-\(deckBusy)-\(deckPinned)-\(deckHover)-\(deckCharacterCount)"
     }
 
+    private func floatDeckPanel(_ kind: DeckPopupKind) {
+        if kind == .workspace, let workspace = runtime.workspace.embeddedKind {
+            runtime.workspace.show(workspace)
+            return
+        }
+        guard let item = deckItem else { return }
+        switch item {
+        case .tool(let turn):
+            if let document = turn.document {
+                runtime.generatedWindows.present(document)
+                return
+            }
+            if let document = DynamicHUDDocument.fallback(request: turn.request, cards: turn.cards) {
+                runtime.generatedWindows.present(document)
+                return
+            }
+            floatText(turn.response)
+        case .message(let message):
+            floatText(message.errorMessage ?? message.content)
+        }
+    }
+
+    private func floatText(_ text: String) {
+        let value = String(text.prefix(1800))
+        guard !value.isEmpty else { return }
+        let design = HUDDesign(title: "JARVIS response", root: HUDNode(.text, text: value))
+        runtime.generatedWindows.present(.init(request: "Response", design: design, speech: value, modelGenerated: false))
+    }
+
     @ViewBuilder private var deckPanel: some View {
         if let kind = deckKind {
             VStack(alignment: .leading, spacing: 10) {
@@ -272,6 +301,9 @@ struct ContentView: View {
                         }.buttonStyle(.plain).help("Open full conversation")
                     }
                     if kind != .approval {
+                        Button { floatDeckPanel(kind) } label: {
+                            Image(systemName: "rectangle.portrait.on.rectangle.portrait").foregroundStyle(CommandPalette.muted)
+                        }.buttonStyle(.plain).help("Float as movable desktop panel").disabled(deckBusy)
                         Button {
                             if kind == .workspace { runtime.workspace.closeEmbedded() }
                             deckTurnID = nil; deckPinned = false; deckHover = false
@@ -388,6 +420,7 @@ struct ContentView: View {
                 .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
             Menu {
                 Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
+                Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.dashboard.show(runtime: runtime) }
                 Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { updater.check() }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
                 Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)

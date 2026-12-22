@@ -47,6 +47,15 @@ final class PhoneCallingTests: XCTestCase {
         XCTAssertTrue(body.hasSuffix("&Timeout=25"))
     }
 
+    func testRemoteVoiceConnectsToWebhook() throws {
+        let c = try fixture()
+        let endpoint = try XCTUnwrap(URL(string: "https://jarvis.example/voice/out"))
+        let request = try PhoneCallService.request(c, checkOnly: false, webhook: endpoint)
+        let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+        XCTAssertTrue(body.contains("Url=https%3A%2F%2Fjarvis.example%2Fvoice%2Fout"))
+        XCTAssertTrue(body.contains("Method=POST"))
+        XCTAssertFalse(body.contains("Twiml="))
+    }
     func testProviderOutcomesAreSanitized() throws {
         let sid = "CA" + String(repeating: "b", count: 32)
         for state in ["queued", "failed", "canceled", "busy"] {

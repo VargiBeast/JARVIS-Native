@@ -47,6 +47,7 @@ private struct AmbientMenu: View {
         Text(runtime.wakeStatus)
         Text("Voice: " + voice.status.phase.rawValue.capitalized)
         Divider()
+        Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.dashboard.show(runtime: runtime); NSApp.activate() }
         Button("Listen now", systemImage: "mic") { runtime.listen() }
         Button(runtime.preferences.wakeEnabled ? "Disable double-clap" : "Enable double-clap") {
             runtime.enableClap(!runtime.preferences.wakeEnabled)

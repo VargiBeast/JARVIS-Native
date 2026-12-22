@@ -21,7 +21,7 @@ public enum WorkspaceIntent: Equatable, Sendable {
         let value = raw.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }.joined(separator: " ")
         let text = value.hasPrefix("jarvis ") ? String(value.dropFirst(7)) : value
-        if ["call my phone", "call me", "ring my phone", "ring me"].contains(text) { return .callOwner }
+        if ["call my phone", "call me", "ring my phone", "ring me", "please call me", "could you call me", "can you call me", "call me please", "give me a call", "call my mobile", "call my iphone", "call me on my phone", "call me now"].contains(text) { return .callOwner }
         let verbs = ["show ", "open ", "display ", "put up ", "pull up ", "bring up "]
         for verb in verbs where text.hasPrefix(verb) {
             let object = String(text.dropFirst(verb.count))

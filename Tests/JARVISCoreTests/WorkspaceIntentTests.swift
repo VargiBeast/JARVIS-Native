@@ -8,6 +8,8 @@ final class WorkspaceIntentTests: XCTestCase {
         XCTAssertEqual(WorkspaceIntent.parse("Only unread", hasPanel: true), .unread)
         XCTAssertEqual(WorkspaceIntent.parse("Open the second email", hasPanel: true), .select(1))
         XCTAssertEqual(WorkspaceIntent.parse("Call my phone", hasPanel: false), .callOwner)
+        XCTAssertEqual(WorkspaceIntent.parse("Jarvis, can you call me?", hasPanel: false), .callOwner)
+        XCTAssertEqual(WorkspaceIntent.parse("Give me a call", hasPanel: false), .callOwner)
     }
     func testNonCommandsDoNotTriggerTools() {
         XCTAssertNil(WorkspaceIntent.parse("Do not call my phone", hasPanel: true))

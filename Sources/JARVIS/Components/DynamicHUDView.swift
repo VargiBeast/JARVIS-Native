@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Charts
 import SwiftUI
 import JARVISCore
@@ -275,10 +276,10 @@ final class DynamicHUDWindows: NSObject, NSWindowDelegate {
         let offset = CGFloat(windows.count % 4) * 24
         let panel = NSPanel(contentRect: NSRect(x: safe.maxX - width - 14 - offset, y: safe.maxY - height - 14 - offset,
                                                 width: width, height: height),
-                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+                            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                             backing: .buffered, defer: false)
-        panel.title = document.design.title; panel.titleVisibility = .hidden; panel.titlebarAppearsTransparent = true
-        panel.standardWindowButton(.closeButton)?.isHidden = true
+        panel.title = document.design.title; panel.titleVisibility = .visible; panel.titlebarAppearsTransparent = true
+        panel.standardWindowButton(.closeButton)?.isHidden = false
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.isMovableByWindowBackground = true
@@ -290,6 +291,8 @@ final class DynamicHUDWindows: NSObject, NSWindowDelegate {
             pin: { [weak self] in self?.togglePin(id) }, expand: { [weak self] in self?.toggleExpand(id) },
             refresh: { [weak self] in if let doc = self?.windows[id]?.model.document { self?.refresh?(doc) } },
             details: { [weak self] topic in self?.details?(topic) }))
+        let key = SHA256.hash(data: Data(document.request.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        panel.setFrameAutosaveName("jarvis.visual." + key)
         windows[id] = Item(panel: panel, model: model, expiry: nil)
         panel.orderFrontRegardless(); expire(id)
     }

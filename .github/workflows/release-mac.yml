@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'Sources/**'
+      - 'Remote/**'
       - 'Tests/**'
       - 'scripts/**'
       - 'Package.swift'
@@ -51,6 +52,7 @@ jobs:
           for file in Sources/JARVIS/Resources/Earth/*.jpg Sources/JARVIS/Resources/*.png; do
             sips -g pixelWidth -g pixelHeight "$file" | grep -E 'pixelWidth: [1-9][0-9]*$'
           done
+          python3 -m unittest discover -s Remote -v
           bash scripts/test-ambient.sh
       - name: Native macOS tests with strict concurrency
         run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete
