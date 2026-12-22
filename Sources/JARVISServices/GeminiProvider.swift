@@ -96,10 +96,11 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
             let contents = request.messages.map { message in
                 ["role": message.role == .user ? "user" : "model", "parts": [["text": message.content]]]
             }
+            var generationConfig: [String: Any] = ["maxOutputTokens": request.options.numPredict,
+                                                   "thinkingConfig": ["thinkingLevel": "MINIMAL"]]
+            if request.outputFormat == .json { generationConfig["responseMimeType"] = "application/json" }
             return stream(try self.request(method: "POST", body: [
-                "contents": contents,
-                "generationConfig": ["maxOutputTokens": request.options.numPredict,
-                                     "thinkingConfig": ["thinkingLevel": "MINIMAL"]]
+                "contents": contents, "generationConfig": generationConfig
             ]))
         } catch {
             return AsyncThrowingStream { $0.finish(throwing: error) }

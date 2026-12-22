@@ -84,6 +84,11 @@ enum DynamicHUDDesigner {
         let speech: String
         if sourceBound {
             let refs = orderedReferences(design.root)
+            // Every requested connector must actually be represented; unavailable
+            // results must be shown rather than hidden behind a generated title.
+            guard cards.enumerated().allSatisfy({ index, card in
+                card.unavailable ? refs.contains("s\(index).summary") : refs.contains(where: { $0.hasPrefix("s\(index).") })
+            }) else { throw Failure.invalid }
             let selected = refs.compactMap { id in facts.first(where: { $0.id == id }) }
             let phrases = selected.prefix(10).map { fact in
                 fact.id.hasSuffix(".summary") ? fact.value : fact.label + ": " + fact.value
@@ -115,7 +120,7 @@ enum DynamicHUDDesigner {
     private static func generate(_ prompt: String, configuration: ModelConfiguration) async throws -> Data {
         let provider: any ModelProvider = configuration.usesGemini ? GeminiProvider() : OllamaProvider()
         let request = ModelRequest(configuration: configuration, messages: [.init(role: .user, content: prompt)],
-                                   options: .init(temperature: 0.15, numPredict: 2400, numContext: 12_288), keepAlive: "5m", think: false)
+                                   options: .init(temperature: 0.15, numPredict: 2400, numContext: 12_288), keepAlive: "5m", think: false, outputFormat: .json)
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 var response = ""

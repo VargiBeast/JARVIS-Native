@@ -240,7 +240,7 @@ public enum HUDRequestIntent {
         add(has("inbox","gmail","mail","emails","email","messages") && (visual || t.contains("my ") || t.contains("from school") || t.contains("that email")), .mail)
         add(has("calendar","appointments","appointment","agenda","meetings","meeting") && (visual || t.contains("my ") || t.contains("next ") || has("today","tomorrow")), .calendar)
         add(has("cpu","ram","storage","system","memory","network","performance") &&
-            (visual || has("mac","computer","usage","monitor","status","workload")), .system)
+            (has("mac","computer","usage","monitor","status","workload") || visual && (has("cpu","ram") || t.contains("my "))), .system)
         add(has("weather","forecast") && (visual || !t.contains("what is weather")), .weather)
         add(t.contains("now playing") || t.contains("current track") || t.contains("current song") || (visual && t.contains("apple music")), .music)
         add(t.contains("your capabilities") || t.contains("what can you do") || t.contains("connected services") || t.contains("your permissions"), .identity)

@@ -35,10 +35,11 @@ final class PhoneLink: ObservableObject {
         let id = UUID(); UserDefaults.standard.set(id.uuidString, forKey: "jarvis.device.id"); return id
     }()
     func pair() {
+        lastConfirmed = nil
         do { try DevicePairing.saveSecret(secret.trimmingCharacters(in: .whitespacesAndNewlines), account: "phone"); secret = DevicePairing.loadSecret(account: "phone") ?? ""; start() }
         catch { status = error.localizedDescription }
     }
-    func revoke() { stop(); DevicePairing.deleteSecret(account: "phone"); secret = ""; status = "Not paired" }
+    func revoke() { stop(); DevicePairing.deleteSecret(account: "phone"); secret = ""; lastConfirmed = nil; status = "Not paired" }
     func start() {
         stop()
         guard DevicePairing.loadSecret(account: "phone") != nil else { status = "Enter your Mac pairing key"; return }
