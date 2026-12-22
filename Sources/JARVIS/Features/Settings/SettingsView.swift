@@ -20,7 +20,9 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Toggle("Use rotating 3D Earth on Home", isOn: $rotatingEarth)
+                Text("Ambient & connected ecosystem").font(.title2.weight(.semibold))
+                AmbientSettings()
+                Divider()
                 sectionHeader("AI PROVIDER")
                 GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {

@@ -33,6 +33,8 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     private var active: WorkspaceKind?
     private let eventStore = EKEventStore()
     private let gmail = GmailConnection()
+    @Published private(set) var embeddedKind: WorkspaceKind?
+    @Published private(set) var embeddedExpanded = false
     private var calling = false
     private var lastCall: Date?
 
@@ -42,7 +44,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         voice.markProcessingComplete()
         switch intent {
         case .show(let kind):
-            show(kind)
+            showEmbedded(kind)
         case .unread:
             guard current == .mail, let model = models[.mail] else { return false }
             model.unreadOnly = true; model.selectedID = nil
@@ -54,9 +56,12 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         case .refresh:
             if let current { refresh(current) }
         case .close:
-            if let current { panels[current]?.close(); clear(current) }
+            if let current {
+                if embeddedKind == current { closeEmbedded() } else { panels[current]?.close(); clear(current) }
+            }
         case .enlarge:
-            if let current, let panel = panels[current], let screen = panel.screen ?? NSScreen.main {
+            if current == embeddedKind && embeddedKind != nil { embeddedExpanded.toggle() }
+            else if let current, let panel = panels[current], let screen = panel.screen ?? NSScreen.main {
                 let frame = screen.visibleFrame
                 let size = NSSize(width: min(frame.width, panel.frame.width + 180), height: min(frame.height, panel.frame.height + 120))
                 panel.setFrame(NSRect(x: frame.midX - size.width/2, y: frame.midY - size.height/2, width: size.width, height: size.height), display: true, animate: true)
@@ -71,19 +76,47 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     private var focusedKind: WorkspaceKind? {
+        if let embeddedKind { return embeddedKind }
         if let key = NSApp.keyWindow, let match = panels.first(where: { $0.value === key && $0.value.isVisible }) { return match.key }
         if let active, panels[active]?.isVisible == true { return active }
         return WorkspaceKind.allCases.first { panels[$0]?.isVisible == true }
     }
 
-    private func show(_ kind: WorkspaceKind) {
+    func showEmbedded(_ kind: WorkspaceKind) {
+        if let old = embeddedKind, old != kind { closeEmbedded() }
+        if models[kind] == nil {
+            let model = WorkspaceModel(kind: kind)
+            if kind == .mail {
+                model.unreadOnly = UserDefaults.standard.bool(forKey: "jarvis.workspace.unread")
+                model.useAppleMail = !gmail.connected && UserDefaults.standard.bool(forKey: "jarvis.ambient.appleMail")
+            }
+            models[kind] = model
+        }
+        embeddedKind = kind; active = kind
+        refresh(kind)
+    }
+
+    func closeEmbedded() {
+        guard let old = embeddedKind else { return }
+        embeddedKind = nil; embeddedExpanded = false
+        if panels[old]?.isVisible != true { clear(old) }
+    }
+
+    @ViewBuilder func embeddedContent() -> some View {
+        if let kind = embeddedKind, let model = models[kind] {
+            WorkspacePanel(gmail: gmail, model: model, refresh: { [weak self] in self?.refresh(kind) },
+                           close: { [weak self] in self?.closeEmbedded() })
+        }
+    }
+
+    func show(_ kind: WorkspaceKind) {
         active = kind
         if let panel = panels[kind] {
             panel.makeKeyAndOrderFront(nil)
             refresh(kind)
             return
         }
-        let model = WorkspaceModel(kind: kind)
+        let model = models[kind] ?? WorkspaceModel(kind: kind)
         if kind == .mail { model.unreadOnly = UserDefaults.standard.bool(forKey: "jarvis.workspace.unread") }
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: kind == .mail ? 880 : 640, height: 570),
                             styleMask: [.titled, .closable, .resizable, .utilityWindow],
@@ -95,6 +128,9 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: kind == .mail ? 650 : 420, height: 400)
         panel.appearance = NSAppearance(named: .darkAqua)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.titlebarAppearsTransparent = true
         panel.contentView = NSHostingView(rootView: WorkspacePanel(gmail: gmail, model: model,
             refresh: { [weak self] in self?.refresh(kind) },
             close: { [weak self] in self?.panels[kind]?.close(); self?.clear(kind) }))
@@ -109,7 +145,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               let kind = panels.first(where: { $0.value === window })?.key else { return }
-        clear(kind)
+        if embeddedKind != kind { clear(kind) }
     }
 
     private func clear(_ kind: WorkspaceKind) {
@@ -139,7 +175,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
                 case .calendar: result = try await self.calendarRows()
                 }
                 try Task.checkCancellation()
-                guard self.panels[kind]?.isVisible == true else { return }
+                guard self.panels[kind]?.isVisible == true || self.embeddedKind == kind else { return }
                 model.rows = result
                 if !result.contains(where: { $0.id == model.selectedID }) { model.selectedID = nil }
                 model.loading = false
@@ -151,7 +187,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    private func calendarRows() async throws -> [WorkspaceRow] {
+    func calendarRows(scope: CalendarQuery? = nil) async throws -> [WorkspaceRow] {
         let allowed: Bool = try await withCheckedThrowingContinuation { continuation in
             eventStore.requestFullAccessToEvents { granted, error in
                 if let error { continuation.resume(throwing: error) }
@@ -161,14 +197,22 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         guard allowed else {
             throw WorkspaceFailure("Allow Calendar access in System Settings → Privacy & Security.")
         }
-        let now = Date(), end = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(604800)
+        let now = scope?.start ?? Calendar.current.startOfDay(for: Date()), end = scope?.end ?? Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now.addingTimeInterval(604800)
         let predicate = eventStore.predicateForEvents(withStart: now, end: end, calendars: nil)
         return eventStore.events(matching: predicate).sorted { $0.startDate < $1.startDate }.prefix(40).map { event in
             WorkspaceRow(id: (event.eventIdentifier ?? UUID().uuidString) + String(event.startDate.timeIntervalSince1970),
                          title: event.title ?? "Untitled event",
                          subtitle: event.startDate.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened),
-                         detail: [event.calendar.title, event.location, event.notes].compactMap { $0 }.joined(separator: "\n"))
+                         detail: [event.calendar.title, event.location, event.notes].compactMap { $0 }.joined(separator: "\n"), date: event.startDate)
         }
+    }
+
+    func recentMailRows() async throws -> [WorkspaceRow] {
+        if gmail.connected && models[.mail]?.useAppleMail != true { return try await gmail.recent() }
+        guard models[.mail]?.useAppleMail == true || UserDefaults.standard.bool(forKey: "jarvis.ambient.appleMail") else {
+            throw WorkspaceFailure("Connect Gmail in Mail, or enable Apple Mail read access in Ambient settings.")
+        }
+        return try await MailWorkspaceReader.recent()
     }
 
     private func requestCall() {
@@ -270,7 +314,7 @@ private struct WorkspacePanel: View {
             }
         }
         .padding(20)
-        .background(Color(red: 0.018, green: 0.045, blue: 0.078))
+        .background(DesktopGlass()).jarvisGlass(cornerRadius: 20, tint: .cyan.opacity(0.20), glowIntensity: 0.6)
         .preferredColorScheme(.dark)
     }
 }

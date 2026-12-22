@@ -11,7 +11,7 @@ struct GmailPanel: View {
     @State private var clientSecret = ""
     @State private var confirmDisconnect = false
     private let background = Color(red: 0.027, green: 0.046, blue: 0.080)
-    private let surface = Color(red: 0.050, green: 0.080, blue: 0.128)
+    private let surface = Color.white.opacity(0.055)
     private let accent = Color(red: 0.36, green: 0.65, blue: 1)
 
     var body: some View {
@@ -27,7 +27,7 @@ struct GmailPanel: View {
                 }
             }
         }
-        .background(background)
+        .jarvisGlass(cornerRadius: 22, tint: .cyan.opacity(0.22), glowIntensity: 0.6)
         .preferredColorScheme(.dark)
         .confirmationDialog("Disconnect Gmail from JARVIS?", isPresented: $confirmDisconnect) {
             Button("Disconnect", role: .destructive) {

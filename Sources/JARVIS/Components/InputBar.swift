@@ -1,159 +1,189 @@
+import AppKit
 import SwiftUI
 import JARVISCore
 import JARVISServices
 
 struct InputBar: View {
-    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
-    @FocusState private var isFocused: Bool
-
+    @FocusState private var focused: Bool
+    private var busy: Bool {
+        intelligence.isGenerating || runtime.contextualBusy || runtime.approving || runtime.switchingToTarget
+    }
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !runtime.approving && !runtime.switchingToTarget
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if voice.status.phase != .idle || intelligence.isGenerating || intelligence.autonomyProgress?.needsApproval == true {
-            HStack {
-                VoiceStatusChip()
-                Spacer()
-                if intelligence.autonomyProgress?.needsApproval == true {
-                    Button("Review action") { appState.selectedDestination = .computer }
-                }
-                if intelligence.isGenerating || intelligence.autonomyProgress?.needsApproval == true {
-                    Button("Emergency stop") {
-                        voice.stopSpeaking()
-                        Task { await intelligence.emergencyStopComputerControl() }
-                    }
-                    .keyboardShortcut(".", modifiers: [.command, .shift])
-                    .tint(.red)
-                }
-                if voice.status.phase == .speaking {
-                    Button { voice.stopSpeaking() } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(JARVISTheme.Colors.statusError)
-                }
+        VStack(spacing: 10) {
+            if runtime.cameraOpen {
+                ChatCameraAttachment(studio: runtime.camera)
             }
-            .padding(.horizontal, 4)
+            if runtime.screenOpen {
+                VStack(alignment: .trailing) {
+                    Button("Detach screen", systemImage: "xmark") { runtime.screenOpen = false }
+                        .buttonStyle(.plain).font(.caption)
+                    LiveViewPanel().frame(maxHeight: 225)
+                }.padding(12).jarvisGlass(cornerRadius: 19, tint: .cyan.opacity(0.18), glowIntensity: 0.6)
             }
-
-            HStack(spacing: 14) {
-                PushToTalkButton()
-                    .background(controlRing)
-
-                ZStack(alignment: .leading) {
-                    if draft.isEmpty {
-                        Text(placeholder)
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(Color(red: 0.78, green: 0.86, blue: 0.96).opacity(0.62))
-                            .allowsHitTesting(false)
+            if busy || voice.status.phase != .idle || intelligence.emergencyStopped || intelligence.autonomyProgress?.needsApproval == true {
+                HStack(spacing: 9) {
+                    VoiceStatusChip()
+                    if runtime.switchingToTarget || runtime.approving {
+                        Text("Switch to target window…").font(.caption).foregroundStyle(.orange)
                     }
-                    TextField("", text: $draft, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(JARVISTheme.Colors.textPrimary)
-                        .lineLimit(1...4)
-                        .focused($isFocused)
-                        .onSubmit(send)
-                        .accessibilityLabel("Message J.A.R.V.I.S.")
+                    Spacer()
+                    if intelligence.emergencyStopped {
+                        Button("Reset stop") { Task { await intelligence.resetEmergencyStop() } }.buttonStyle(.plain).foregroundStyle(.cyan)
+                    }
+                    if busy || voice.status.phase != .idle || intelligence.autonomyProgress?.needsApproval == true {
+                        Button("Stop", systemImage: "stop.fill") { runtime.stopAll() }
+                            .buttonStyle(.plain).foregroundStyle(.orange)
+                            .keyboardShortcut(".", modifiers: [.command, .shift])
+                    }
+                }.padding(.horizontal, 8)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                if runtime.cameraAttached {
+                    Label("Camera attached · questions use the captured frame", systemImage: "camera")
+                        .font(.caption).foregroundStyle(.cyan)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if intelligence.isGenerating {
-                    Button {
-                        intelligence.stopGeneration()
-                        voice.stopSpeaking()
+                TextField("Ask J.A.R.V.I.S. anything…", text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain).font(.system(size: 16)).lineLimit(1...5)
+                    .focused($focused).onSubmit(send)
+                    .accessibilityLabel("Message J.A.R.V.I.S.")
+                HStack(spacing: 12) {
+                    Menu {
+                        Button(runtime.cameraOpen ? "Detach camera" : "Attach camera", systemImage: "camera") {
+                            if runtime.cameraOpen { runtime.detachCamera() } else { runtime.cameraOpen = true }
+                        }
+                        Button(runtime.screenOpen ? "Detach screen" : "Share screen", systemImage: "display") { runtime.screenOpen.toggle() }
+                        Divider()
+                        Button("Inbox", systemImage: "envelope") { runtime.submit("Open inbox") }
+                        Button("Calendar", systemImage: "calendar") { runtime.submit("Open calendar") }
+                        Button("Weather", systemImage: "cloud.sun") { runtime.submit("What's the weather?") }
+                        Button("Now playing", systemImage: "music.note") { runtime.submit("What's playing?") }
+                        Divider()
+                        Button("Call my phone", systemImage: "phone") { runtime.submit("Call my phone") }
+                    } label: { Image(systemName: "plus.circle").font(.system(size: 20, weight: .light)).frame(width: 27, height: 30) }
+                        .menuStyle(.borderlessButton).fixedSize().help("Attach or request a tool")
+                    Menu {
+                        Toggle("Enable computer control", isOn: Binding(get: { intelligence.computerControlEnabledPreference },
+                                                                          set: { intelligence.setComputerControlEnabled($0) }))
+                        Toggle("Preview only", isOn: $runtime.computerPreview).disabled(!intelligence.computerControlEnabledPreference)
+                        Text("Computer requests use the conversation. Sensitive actions need approval.")
                     } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(JARVISTheme.Colors.statusError)
-                            .frame(width: 42, height: 46)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stop generation")
+                        HStack(spacing: 5) {
+                            Image(systemName: "cursorarrow.rays").font(.system(size: 13))
+                            Text(!intelligence.computerControlEnabledPreference || runtime.computerPreview ? "Preview" : "Control enabled").font(.caption)
+                        }.foregroundStyle(!intelligence.computerControlEnabledPreference || runtime.computerPreview ? Color.secondary : .cyan)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(.white.opacity(0.065), in: Capsule())
+                    }.menuStyle(.borderlessButton).fixedSize().help("Computer action permissions")
+                    Spacer()
+                    Button {
+                        if voice.status.phase == .listening {
+                            Task {
+                                if let transcript = await voice.endListeningAndTranscribe() { runtime.submit(transcript) }
+                            }
+                        } else { runtime.listen() }
+                    } label: {
+                        Image(systemName: voice.status.phase == .listening ? "waveform" : "mic")
+                            .font(.system(size: 18)).foregroundStyle(.cyan)
+                            .frame(width: 35, height: 36)
+                    }.buttonStyle(.plain)
+                        .disabled(voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone)
+                        .help(voice.status.phase == .listening ? "Finish listening" : "Start voice conversation")
+                    Button(action: send) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(canSend ? Color.white : Color.white.opacity(0.45))
+                            .frame(width: 38, height: 38)
+                            .background(canSend ? Color(red: 0.13, green: 0.44, blue: 0.77) : .white.opacity(0.08), in: Circle())
+                            .overlay(Circle().stroke(.white.opacity(0.16)))
+                    }.buttonStyle(.plain).disabled(!canSend).help("Send message").accessibilityLabel("Send message")
                 }
-
-                Button(action: send) {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(canSend ? JARVISTheme.Colors.cyanBright : JARVISTheme.Colors.cyan.opacity(0.8))
-                        .frame(width: 42, height: 46)
-                }
-                .background(controlRing)
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .help("Send message")
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 64)
-            .jarvisGlass(
-                cornerRadius: JARVISTheme.Radius.pill,
-                tint: JARVISTheme.Colors.cyan.opacity(0.48),
-                glowIntensity: 1.2
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                JARVISTheme.Colors.cyanBright.opacity(0.80),
-                                JARVISTheme.Colors.blue.opacity(0.40),
-                                JARVISTheme.Colors.cyan.opacity(0.60),
-                                JARVISTheme.Colors.blue.opacity(0.40),
-                                JARVISTheme.Colors.cyanBright.opacity(0.72)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        lineWidth: 1.2
-                    )
-                    .allowsHitTesting(false)
-            )
-            .overlay(Capsule().stroke(.cyan.opacity(0.57), lineWidth: 1).shadow(color: .blue, radius: 6).allowsHitTesting(false))
-            .shadow(color: JARVISTheme.Colors.cyan.opacity(0.22), radius: 24, x: 0, y: 5)
+            }.padding(.horizontal, 17).padding(.vertical, 13)
+                .jarvisGlass(cornerRadius: 25, tint: .cyan.opacity(0.28), glowIntensity: 0.72)
+            HStack {
+                Text(runtime.wakeStatus).lineLimit(1)
+                Spacer()
+                if runtime.cameraAttached { Text(runtime.cameraCloudConsent ? "Camera cloud consent active" : "Camera context is private") }
+                else { Text(intelligence.configuration.usesGemini ? "Chat uses Gemini" : "Local model") }
+            }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 5)
         }
-        .onAppear { isFocused = true }
+        .onAppear { focused = true }
+        .onChange(of: intelligence.activeConversationID) { _, _ in draft = "" }
     }
-
-    private var controlRing: some View {
-        Circle().fill(.blue.opacity(0.16))
-            .overlay(Circle().stroke(.cyan.opacity(0.7), lineWidth: 1))
-            .overlay {
-                if !reduced && scenePhase == .active {
-                    TimelineView(.animation(minimumInterval: 1.0 / 24)) { tick in
-                        let seconds = tick.date.timeIntervalSinceReferenceDate
-                        Circle().trim(from: 0, to: 0.18)
-                            .stroke(.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .rotationEffect(.degrees(seconds.truncatingRemainder(dividingBy: 5) * 72))
-                    }.allowsHitTesting(false)
-                }
-            }
-            .shadow(color: .blue, radius: 6)
-    }
-
-    private var placeholder: String {
-        switch voice.status.phase {
-        case .listening: "Listening…"
-        case .transcribing: "Transcribing…"
-        case .speaking: "Speaking…"
-        default: "Ask J.A.R.V.I.S. anything…"
-        }
-    }
-
     private func send() {
         guard canSend else { return }
-        let message = draft
+        let text = draft
         draft = ""
-        voice.stopSpeaking()
-        intelligence.sendMessage(message)
-        isFocused = true
+        runtime.submit(text)
+        focused = true
+    }
+}
+
+private struct ChatCameraAttachment: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
+    @EnvironmentObject private var core: ApplicationCore
+    @ObservedObject var studio: CameraStudio
+    @State private var device = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label(studio.phase.rawValue, systemImage: "camera").font(.headline)
+                Spacer()
+                Button("Detach", systemImage: "xmark") { runtime.detachCamera() }.buttonStyle(.plain)
+            }
+            HStack(spacing: 10) {
+                ChatCameraFrame(preview: studio.livePreview, still: studio.still, live: studio.showingLive)
+                    .frame(width: 156, height: 100).clipShape(RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("Camera", selection: $device) {
+                        ForEach(studio.devices) { camera in Text(camera.name).tag(camera.id) }
+                    }.labelsHidden()
+                    HStack {
+                        if studio.phase == .live {
+                            Button("Capture") { studio.capture(); runtime.cameraAttached = true }.disabled(studio.busy)
+                            Button("Pause") { studio.pause() }
+                        } else {
+                            Button("Start") { studio.start(device) }.disabled(device.isEmpty || studio.phase == .starting)
+                            Button("Refresh") { Task { await refresh() } }
+                        }
+                    }
+                    Toggle("Use camera in next message", isOn: $runtime.cameraAttached)
+                        .disabled(studio.still == nil && studio.phase != .live)
+                    if core.configuration.usesGemini {
+                        Toggle("Allow sending captured frames to Gemini for this session", isOn: $runtime.cameraCloudConsent)
+                            .font(.caption)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let problem = studio.problem { Text(problem).font(.caption).foregroundStyle(.orange) }
+            if studio.busy { ProgressView().controlSize(.small) }
+        }.padding(13).jarvisGlass(cornerRadius: 20, tint: .cyan.opacity(0.20), glowIntensity: 0.58)
+        .task { await refresh() }
+        .onDisappear { if runtime.cameraOpen { runtime.detachCamera() } }
+    }
+    private func refresh() async {
+        await studio.refresh()
+        if !studio.devices.contains(where: { $0.id == device }) { device = studio.devices.first?.id ?? "" }
+    }
+}
+
+private struct ChatCameraFrame: View {
+    @ObservedObject var preview: CameraPreview
+    let still: Data?
+    let live: Bool
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+            if let data = live ? preview.frame : still, let image = NSImage(data: data) {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else { Image(systemName: "camera.aperture").font(.largeTitle).foregroundStyle(.secondary) }
+        }
     }
 }

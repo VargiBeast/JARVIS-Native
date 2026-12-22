@@ -69,10 +69,13 @@ public enum IntentClassifier {
             command.removeFirst(prefix.count)
         }
         if command.hasSuffix(" please") { command.removeLast(7) }
-        for prefix in ["open ", "launch ", "start ", "switch to "] where command.hasPrefix(prefix) {
+        for prefix in ["open ", "launch ", "start ", "switch to ", "bring up ", "pull up "] where command.hasPrefix(prefix) {
             let target = String(command.dropFirst(prefix.count))
-            let (app, bundle) = resolveApp(in: target)
-            let exact = knownApps.contains { $0.bundle == bundle && $0.aliases.contains(target) }
+            let (knownApp, knownBundle) = resolveApp(in: target)
+            let knownExact = knownApps.contains { $0.bundle == knownBundle && $0.aliases.contains(target) }
+            let discovered = knownExact || target.contains(" and ") || SafetyPolicy.requiresApproval(for: command) ? nil : InstalledApps.resolveInstalled(target)
+            let app = discovered?.name ?? knownApp, bundle = discovered?.bundleID ?? knownBundle
+            let exact = knownExact || discovered != nil
             return ClassifiedIntent(intent: .computerControl, confidence: exact ? 1 : 0.6,
                 goalSummary: command, suggestedAppName: app, suggestedBundleID: bundle,
                 isLowRisk: exact && !SafetyPolicy.requiresApproval(for: command),
@@ -102,5 +105,28 @@ public enum IntentClassifier {
             return (entry.name, entry.bundle)
         }
         return (nil, nil)
+    }
+}
+
+public enum CompoundDesktopRequest {
+    /// Only exact, non-consequential app activations qualify for an automatic
+    /// multi-step sequence. All clauses must validate before the first launch.
+    public static func commands(for raw: String) -> [String]? {
+        var text = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["can you ", "could you ", "would you ", "please "] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
+        guard ["open ", "launch ", "switch to "].contains(where: { text.hasPrefix($0) }),
+              !SafetyPolicy.requiresApproval(for: text) else { return nil }
+        let normalized = text.replacingOccurrences(of: " and then ", with: " | ").replacingOccurrences(of: ", then ", with: " | ")
+            .replacingOccurrences(of: " then ", with: " | ").replacingOccurrences(of: " and ", with: " | ")
+        let parts = normalized.components(separatedBy: " | ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard (2...4).contains(parts.count) else { return nil }
+        let commands = parts.map { clause in
+            ["open ", "launch ", "switch to "].contains(where: { clause.hasPrefix($0) }) ? clause : "open " + clause
+        }
+        guard commands.allSatisfy({ command in
+            let classified = IntentClassifier.classify(command)
+            return classified.intent == .computerControl && classified.isLowRisk && classified.suggestedBundleID != nil
+        }) else { return nil }
+        return commands
     }
 }

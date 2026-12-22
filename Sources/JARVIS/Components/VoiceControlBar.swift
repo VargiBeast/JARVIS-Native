@@ -17,7 +17,7 @@ struct VoiceStatusChip: View {
                 .lineLimit(1)
             if voice.status.phase != .error,
                let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
-                Text("· \(engine)")
+                Text(voice.status.usingFallback ? "· Fallback: \(engine)" : "· \(engine)")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
                     .lineLimit(1)
@@ -83,6 +83,8 @@ struct VoiceStatusChip: View {
 }
 
 struct PushToTalkButton: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
+    @State private var held = false
     @EnvironmentObject private var voice: VoiceCoordinator
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var appState: AppState
@@ -96,6 +98,8 @@ struct PushToTalkButton: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
+                        guard !held else { return }
+                        held = true
                         if voice.status.phase != .listening
                             && voice.status.phase != .requestingMicrophone
                             && voice.status.phase != .transcribing {
@@ -103,14 +107,10 @@ struct PushToTalkButton: View {
                         }
                     }
                     .onEnded { _ in
+                        guard held else { return }; held = false
                         Task { await finishTalk() }
                     }
             )
-            .onReceive(NotificationCenter.default.publisher(for: .jarvisVoiceTranscriptReady)) { note in
-                if let text = note.userInfo?["transcript"] as? String, !text.isEmpty {
-                    intelligence.sendMessage(text)
-                }
-            }
             .help(voice.status.lastError ?? "Hold to talk · releases on silence")
             .animation(.easeInOut(duration: 0.15), value: voice.status.phase)
     }
@@ -144,6 +144,6 @@ struct PushToTalkButton: View {
             return
         }
         guard let transcript = await voice.endListeningAndTranscribe() else { return }
-        intelligence.sendMessage(transcript)
+        runtime.submit(transcript)
     }
 }

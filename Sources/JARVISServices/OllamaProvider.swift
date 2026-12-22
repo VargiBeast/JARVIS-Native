@@ -169,7 +169,8 @@ public struct OllamaProvider: ModelProvider {
             stream: true,
             keepAlive: request.keepAlive,
             think: request.think,
-            options: request.options
+            options: request.options,
+            format: request.outputFormat?.rawValue
         )
         urlRequest.httpBody = try JSONEncoder().encode(body)
         return urlRequest
@@ -227,6 +228,7 @@ private struct OllamaChatRequest: Encodable {
     let keepAlive: String
     let think: Bool?
     let options: ModelGenerationOptions
+    var format: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case model
@@ -235,6 +237,7 @@ private struct OllamaChatRequest: Encodable {
         case keepAlive = "keep_alive"
         case think
         case options
+        case format
     }
 
     func encode(to encoder: Encoder) throws {
@@ -245,6 +248,7 @@ private struct OllamaChatRequest: Encodable {
         try container.encode(keepAlive, forKey: .keepAlive)
         try container.encodeIfPresent(think, forKey: .think)
         try container.encode(options, forKey: .options)
+        try container.encodeIfPresent(format, forKey: .format)
     }
 }
 

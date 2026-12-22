@@ -197,7 +197,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
 
     private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
         private let onFinish: @Sendable (Bool) -> Void
-        init(onFinish: @escaping @Sendable (Bool) -> Void) { self.onFinish = onFinish }
+        nonisolated init(onFinish: @escaping @Sendable (Bool) -> Void) { self.onFinish = onFinish }
         nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { onFinish(flag) }
         nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { onFinish(false) }
     }

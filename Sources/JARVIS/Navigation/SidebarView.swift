@@ -46,7 +46,7 @@ struct SidebarView: View {
             // Footer version emblem
             ZStack(alignment: .topTrailing) {
                 HStack(spacing: 11) {
-                    MiniOrbEmblem(size: 34)
+                    AmbientCore(level: 0, active: false).frame(width: 34, height: 34)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(JARVISIdentity.displayName) v\(JARVISIdentity.version)")

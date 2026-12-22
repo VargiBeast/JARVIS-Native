@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# The pure contracts are intentionally portable; Apple device crypto/UI are tested on macOS.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cat > "$work/main.swift" <<'SWIFT'
+import Foundation
+var passed = 0
+@MainActor func check(_ name: String, _ result: Bool) {
+    guard result else { fatalError("FAIL: " + name) }
+    passed += 1
+    print("PASS: " + name)
+}
+var clap = ClapDetector(sensitivity: 1)
+_ = clap.ingest(peak: 0.8, rms: 0.1, at: 0)
+check("first clap does not activate", !clap.ingest(peak: 0.015, rms: 0.004, at: 0.03))
+_ = clap.ingest(peak: 0.8, rms: 0.1, at: 0.35)
+check("double-clap activates", clap.ingest(peak: 0.015, rms: 0.004, at: 0.38))
+_ = clap.ingest(peak: 0.8, rms: 0.1, at: 0.6)
+check("cooldown prevents activation", !clap.ingest(peak: 0.015, rms: 0.004, at: 0.63))
+var noisy = ClapDetector(sensitivity: 1)
+var triggered = false
+for i in 0..<200 { triggered = noisy.ingest(peak: 0.8, rms: 0.4, at: Double(i) * 0.02) || triggered }
+check("sustained noise rejected", !triggered)
+check("multi-topic read-only request", AmbientIntent.topics(for: "How much battery does my phone have and tell me my recent emails?") == [.phoneBattery, .mail])
+check("calendar phrasing", AmbientIntent.topics(for: "What's on my calendar today?") == [.calendar])
+check("consequential requests not intercepted", AmbientIntent.topics(for: "Delete my recent emails").isEmpty)
+let now = Date()
+let battery = PhoneBatterySnapshot(deviceID: UUID(), deviceName: "Phone", percent: 87, charging: false, observedAt: now)
+let card = battery.presentation(at: now)
+check("battery and voice use same snapshot", card.valid && card.speech.contains("87 percent") && card.metrics.first?.value == "87%")
+check("stale battery expires", battery.presentation(at: now.addingTimeInterval(46)).unavailable)
+check("invalid values rejected", !HUDPresentation(topic: .system, speech: "Bad", metrics: [.init("CPU", "120%", fraction: 1.2)]).valid)
+let valid = HUDPresentation(topic: .system, speech: "CPU 12 percent", metrics: [.init("CPU", "12%", fraction: 0.12), .init("RAM", "70%", fraction: 0.7)])
+let proposal = try JSONDecoder().decode(HUDLayoutProposal.self, from: Data(#"{"layout":"focus","emphasizedMetric":"RAM"}"#.utf8))
+check("model layout preserves measured data and speech", valid.applying(proposal).metrics.first?.label == "RAM" && valid.applying(proposal).speech == valid.speech)
+let invalid = try JSONDecoder().decode(HUDLayoutProposal.self, from: Data(#"{"layout":"focus","emphasizedMetric":"unknown"}"#.utf8))
+check("unknown model metric rejected", valid.applying(invalid) == valid)
+let quiet = QuietHours(start: 22, end: 7)
+check("quiet hours across midnight", quiet.contains(hour: 23) && quiet.contains(hour: 5) && !quiet.contains(hour: 12))
+let apps = [InstalledAppRecord(name: "Google Chrome", bundleID: "com.google.Chrome"), .init(name: "Safari", bundleID: "com.apple.Safari")]
+check("installed metadata aliases", InstalledApps.resolve("canvas.apps.chrome", in: apps)?.bundleID == "com.google.Chrome")
+check("default browser resolution", InstalledApps.resolve("my browser", in: apps, defaultBrowser: "com.apple.Safari")?.name == "Safari")
+check("no inferred compound app action", InstalledApps.resolve("Chrome and send email", in: apps) == nil)
+let t0 = Date(timeIntervalSince1970: 100)
+let first = ConversationMessage(role: .user, content: "Hello", createdAt: t0)
+let second = ConversationMessage(role: .assistant, content: "Hello!", createdAt: t0.addingTimeInterval(2))
+let conversation = Conversation(messages: [first, second])
+let contextual = SessionToolTurn(conversationID: conversation.id, createdAt: t0.addingTimeInterval(1), request: "Show my inbox", response: "Private details", state: .complete, cards: [card])
+let unrelated = SessionToolTurn(conversationID: UUID(), request: "Different conversation")
+check("unified history orders chat and private tools", UnifiedTranscriptItem.merge(conversation: conversation, toolTurns: [unrelated, contextual]).map(\.id) == [first.id, contextual.id, second.id])
+check("tool data is never inserted into persisted chat", conversation.messages.count == 2 && !conversation.messages.contains { $0.content.contains("Private details") })
+check("no cross-conversation context", UnifiedTranscriptItem.merge(conversation: Conversation(), toolTurns: [contextual]).isEmpty)
+check("no active conversation means no context", UnifiedTranscriptItem.merge(conversation: nil, toolTurns: [contextual]).isEmpty)
+let facts = HUDSourceFact.collect([card, valid])
+let layoutA = Data(#"{"title":"Devices and system","root":{"kind":"row","children":[{"kind":"ring","ref":"s0.m0"},{"kind":"bars","refs":["s1.m0","s1.m1"]}]}}"#.utf8)
+let layoutB = Data(#"{"title":"Device detail","root":{"kind":"stack","children":[{"kind":"metric","ref":"s0.m0"},{"kind":"disclosure","title":"More","children":[{"kind":"table","refs":["s0.m1","s1.m0"]}]}]}}"#.utf8)
+let designA = HUDDesign.decode(layoutA, facts: facts, sourceBound: true)
+let designB = HUDDesign.decode(layoutB, facts: facts, sourceBound: true)
+check("different AI layouts use the same source facts", designA != nil && designB != nil && designA != designB && facts.first(where: { $0.id == "s0.m0" })?.value == "87%")
+check("unknown reference rejected", HUDDesign.decode(Data(#"{"title":"Battery","root":{"kind":"ring","ref":"s0.m99"}}"#.utf8), facts: facts, sourceBound: true) == nil)
+check("model cannot invent connected measurements", HUDDesign.decode(Data(#"{"title":"Battery","root":{"kind":"metric","text":"100%"}}"#.utf8), facts: facts, sourceBound: true) == nil)
+check("unknown action field rejected", HUDDesign.decode(Data(#"{"title":"Test","root":{"kind":"text","ref":"s0.m0","action":"run shell"}}"#.utf8), facts: facts, sourceBound: true) == nil)
+check("executable component rejected", HUDDesign.decode(Data(#"{"title":"Test","root":{"kind":"script","text":"run command"}}"#.utf8), facts: [], sourceBound: false) == nil)
+check("source-only charts cannot invent trends", HUDDesign.decode(Data(#"{"title":"Trend","root":{"kind":"line","refs":["s1.m0","s1.m1"]}}"#.utf8), facts: facts, sourceBound: true) == nil)
+let general = HUDDesign.decode(Data(#"{"title":"Rocket stages","summary":"A three-step process.","root":{"kind":"flow","children":[{"kind":"text","title":"Fuel","text":"Stored energy"},{"kind":"text","title":"Combustion","text":"Hot gas"},{"kind":"text","title":"Thrust","text":"Acceleration"}]}}"#.utf8), facts: [], sourceBound: false)
+check("general custom panel needs no existing tool topic", general != nil)
+check("general chart validates actual numeric geometry", HUDDesign.decode(Data(#"{"title":"Example chart","summary":"Illustrative values.","root":{"kind":"bars","points":[{"label":"A","value":2},{"label":"B","value":5}]}}"#.utf8), facts: [], sourceBound: false) != nil)
+check("invalid plot range rejected", HUDDesign.decode(Data(#"{"title":"Example","summary":"Example","root":{"kind":"bars","points":[{"label":"A","value":100000000000000000000}]}}"#.utf8), facts: [], sourceBound: false) == nil)
+let deep = (0..<12).reduce(HUDNode(.text, text: "test")) { node, _ in HUDNode(.stack, children: [node]) }
+check("deep recursive layouts rejected", !HUDDesign(title: "Deep", summary: "test", root: deep).valid(facts: [], sourceBound: false))
+let fallback = DynamicHUDDocument.fallback(request: "my system and phone", cards: [card, valid])
+check("fallback truthful and visibly not model-generated", fallback?.valid == true && fallback?.modelGenerated == false && fallback?.speech.contains("87 percent") == true)
+check("route arbitrary popup", HUDRequestIntent.explicitlyVisual("Make me a floating panel comparing programming languages"))
+check("route redesign of previous panel", HUDRequestIntent.revision("Make that a chart instead"))
+check("natural multi-source graphical request", Set(HUDRequestIntent.contextTopics("Create a dashboard with my iPhone battery, CPU and calendar")) == Set([.phoneBattery, .system, .calendar]))
+check("do not route consequential requests to data retrieval", HUDRequestIntent.contextTopics("Send my latest emails").isEmpty)
+check("don't assume access to external personal records", HUDRequestIntent.needsUnconnectedPersonalData("Make a chart of my bank transactions"))
+check("natural schedule read survives safety gate", HUDRequestIntent.contextTopics("What's on my schedule today?") == [.calendar])
+check("structured panel retained only in its session", UnifiedTranscriptItem.merge(conversation: Conversation(), toolTurns: [SessionToolTurn(conversationID: conversation.id, request: "Private panel", document: fallback)]).isEmpty)
+let ts = HUDPresentation(topic: .system, speech: "CPU samples", samples: [
+    .init(series: "CPU", observedAt: t0, fraction: 0.2), .init(series: "CPU", observedAt: t0.addingTimeInterval(1), fraction: 0.3),
+    .init(series: "RAM", observedAt: t0, fraction: 0.5)])
+let timed = HUDSourceFact.collect([ts])
+check("line plot binds actual ordered samples", HUDDesign.decode(Data(#"{"title":"CPU samples","root":{"kind":"line","refs":["s0.t0","s0.t1"]}}"#.utf8), facts: timed, sourceBound: true) != nil)
+check("line plot rejects mixed series", HUDDesign.decode(Data(#"{"title":"Invalid trend","root":{"kind":"line","refs":["s0.t0","s0.t2"]}}"#.utf8), facts: timed, sourceBound: true) == nil)
+let q = CalendarQuery.resolve("What is on my calendar tomorrow?", now: t0, calendar: Calendar(identifier: .gregorian))
+check("tomorrow uses a separate calendar window", q.start > t0 && q.end > q.start && !q.contains(t0))
+check("next appointment uses future range", CalendarQuery.resolve("next appointment", now: t0).nextOnly)
+check("valid compound app launch", CompoundDesktopRequest.commands(for: "open Safari then open Notes") == ["open safari","open notes"])
+check("compound request blocks destructive clauses", CompoundDesktopRequest.commands(for: "open Safari then delete notes") == nil)
+let slot = DeviceRegistration(name: "Waiting")
+let device = UUID()
+var enrolled = slot; enrolled.deviceID = device
+let secondSlot = DeviceRegistration(name: "Second device")
+check("unbound enrollment accepts first identity", DeviceRegistration.acceptedIndex(slot: slot.id, device: device, in: [slot]) == 0)
+check("enrolled key rejects different installation", DeviceRegistration.acceptedIndex(slot: enrolled.id, device: UUID(), in: [enrolled]) == nil)
+check("revoked token cannot submit in-flight report", DeviceRegistration.acceptedIndex(slot: enrolled.id, device: device, in: []) == nil)
+check("one installation cannot enroll with two keys", DeviceRegistration.acceptedIndex(slot: secondSlot.id, device: device, in: [enrolled, secondSlot]) == nil)
+print("\(passed) passed, 0 failed")
+SWIFT
+# Every platform-neutral core file is compiled, including the desktop safety policy.
+swiftc -swift-version 6 $(find Sources/JARVISCore -name '*.swift' ! -name DeviceCrypto.swift ! -name VoiceTypes.swift | sort) "$work/main.swift" -o "$work/test-ambient"
+"$work/test-ambient"

@@ -152,6 +152,8 @@ public struct ModelRequestMessage: Equatable, Sendable {
     }
 }
 
+public enum ModelOutputFormat: String, Sendable, Equatable { case json }
+
 public struct ModelRequest: Equatable, Sendable {
     public let configuration: ModelConfiguration
     public let messages: [ModelRequestMessage]
@@ -160,19 +162,22 @@ public struct ModelRequest: Equatable, Sendable {
     public let keepAlive: String
     /// When false, request disables thinking-mode expansion if the model supports it.
     public let think: Bool?
+    public let outputFormat: ModelOutputFormat?
 
     public init(
         configuration: ModelConfiguration,
         messages: [ModelRequestMessage],
         options: ModelGenerationOptions,
         keepAlive: String = "24h",
-        think: Bool? = false
+        think: Bool? = false,
+        outputFormat: ModelOutputFormat? = nil
     ) {
         self.configuration = configuration
         self.messages = messages
         self.options = options
         self.keepAlive = keepAlive
         self.think = think
+        self.outputFormat = outputFormat
     }
 }
 

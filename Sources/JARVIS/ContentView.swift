@@ -1,401 +1,383 @@
+import AppKit
 import SwiftUI
 import JARVISCore
 import JARVISServices
 
+/// The sole assistant surface: chronological messages, live tools, review and
+/// attachments. Settings and history are utility popovers/sheets, not workspaces.
 struct ContentView: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
-    @State private var lastSpoken: UUID?
+    @State private var history = false
+    @State private var memory = false
+    @State private var showActivity = false
+    @State private var editingConversation: Conversation?
+    @State private var titleDraft = ""
+    @State private var deletingConversation: Conversation?
+    @State private var noteText = ""
+    @State private var noteTitle = ""
+    @State private var savingNote = false
+    private var items: [UnifiedTranscriptItem] {
+        UnifiedTranscriptItem.merge(conversation: intelligence.activeConversation, toolTurns: runtime.toolTurns)
+    }
+    private var active: Bool {
+        runtime.contextualBusy || intelligence.isGenerating || runtime.switchingToTarget || voice.status.phase != .idle
+    }
 
     var body: some View {
-        ZStack {
-            Color(red: 0.012, green: 0.024, blue: 0.043).ignoresSafeArea()
-            RadialGradient(colors: [Color.cyan.opacity(0.16), Color.blue.opacity(0.10), .clear],
-                           center: .center, startRadius: 10, endRadius: 470).ignoresSafeArea()
-            VStack(spacing: 12) {
+        VStack(spacing: 0) {
+            header
+            Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
+            if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
+                welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                transcript
+            }
+            InputBar()
+                .frame(maxWidth: 860)
+                .padding(.horizontal, 28).padding(.bottom, 22).padding(.top, 11)
+        }
+        .frame(minWidth: 760, minHeight: 620)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack {
+                DesktopGlass()
+                Color(red: 0.018, green: 0.033, blue: 0.053).opacity(0.68)
+                RadialGradient(colors: [Color(red: 0.08, green: 0.37, blue: 0.55).opacity(0.22), .clear],
+                               center: .topLeading, startRadius: 0, endRadius: 590)
+                RadialGradient(colors: [.blue.opacity(0.11), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 500)
+            }.ignoresSafeArea()
+        }
+        .background(TransparentChatWindow())
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $runtime.showSettings) {
+            utilitySheet("Settings") { SettingsView() } close: { runtime.showSettings = false }
+        }
+        .sheet(isPresented: $memory) {
+            utilitySheet("Memory") { MemoryView() } close: { memory = false }
+        }
+        .sheet(isPresented: $showActivity) {
+            utilitySheet("Activity") { ActivityView() } close: { showActivity = false }
+        }
+        .sheet(item: $editingConversation) { conversation in
+            VStack(alignment: .leading, spacing: 13) {
+                Text("Rename conversation").font(.headline)
+                TextField("Title", text: $titleDraft)
                 HStack {
-                    Button { appState.selectedDestination = .home } label: {
-                        Label("Home", systemImage: "circle.dotted").labelStyle(.iconOnly)
-                    }.help("Assistant home")
+                    Button("Cancel") { editingConversation = nil }
                     Spacer()
-                    Text("J A R V I S")
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                        .tracking(4).foregroundStyle(.cyan)
+                    Button("Save") {
+                        Task { await intelligence.renameConversation(conversation.id, title: titleDraft); editingConversation = nil }
+                    }.buttonStyle(.borderedProminent).disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }.padding(20).frame(width: 400)
+        }
+        .sheet(isPresented: $savingNote) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Save a long-term note").font(.headline)
+                Text("Review before adding to memory.").font(.caption).foregroundStyle(.secondary)
+                TextField("Title", text: $noteTitle)
+                TextEditor(text: $noteText).frame(height: 150)
+                if let error = intelligence.memoryError { Text(error).foregroundStyle(.orange).font(.caption) }
+                HStack {
+                    Button("Cancel") { savingNote = false }
                     Spacer()
-                    Menu {
-                        ForEach(NavigationDestination.allCases) { destination in
-                            Button(destination.title, systemImage: destination.systemImage) {
-                                appState.selectedDestination = destination
-                            }
-                        }
-                        Divider()
-                        Button("Recent email") { intelligence.sendMessage("Show my recent emails") }
-                        Button("Calendar") { intelligence.sendMessage("Show my calendar") }
-                        Button("Call my phone") { intelligence.sendMessage("Call my phone") }
-                    } label: { Image(systemName: "slider.horizontal.3").help("Workspace and settings") }
-                    .menuStyle(.borderlessButton).fixedSize()
+                    Button("Save note") {
+                        Task { await intelligence.createMemory(title: noteTitle, content: noteText); if intelligence.memoryError == nil { savingNote = false } }
+                    }.buttonStyle(.borderedProminent).disabled(noteTitle.isEmpty || noteText.isEmpty)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 28).padding(.top, 24)
-
-                if appState.selectedDestination == .home {
-                    Spacer(minLength: 4)
-                    ReactiveCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel,
-                                 active: voice.status.phase == .listening || voice.status.phase == .speaking || intelligence.isGenerating,
-                                 thinking: intelligence.isGenerating && voice.status.phase != .speaking)
-                        .frame(maxWidth: 410, maxHeight: 410)
-                        .aspectRatio(1, contentMode: .fit)
-                        .accessibilityHidden(true)
-                    VoiceStatusChip()
-                    if let error = voice.status.lastError {
-                        Text(error).font(.caption).foregroundStyle(.orange)
-                            .lineLimit(2).textSelection(.enabled)
-                    }
-                    if let messages = intelligence.activeConversation?.messages {
-                        VStack(spacing: 6) {
-                            if let user = messages.last(where: { $0.role == .user }) {
-                                Text(user.content).font(.caption).foregroundStyle(.cyan.opacity(0.85)).lineLimit(2)
-                            }
-                            if let reply = messages.last(where: { $0.role == .assistant }), !reply.content.isEmpty {
-                                ScrollView {
-                                    Text(reply.content).font(.system(size: 15)).foregroundStyle(.white)
-                                        .textSelection(.enabled).frame(maxWidth: .infinity)
-                                }.frame(maxHeight: 110)
-                            }
-                        }.frame(maxWidth: 650)
-                    }
-                    Spacer(minLength: 4)
-                } else { destinationView.frame(maxWidth: .infinity, maxHeight: .infinity) }
-
-                if appState.selectedDestination != .camera {
-                    InputBar().frame(maxWidth: 900).padding(.horizontal, 22).padding(.bottom, 16)
+            }.padding(20).frame(width: 460)
+        }
+        .confirmationDialog("Delete this conversation?", isPresented: Binding(get: { deletingConversation != nil }, set: { if !$0 { deletingConversation = nil } })) {
+            Button("Delete conversation", role: .destructive) {
+                if let conversation = deletingConversation {
+                    runtime.removeSessionHistory(conversation.id)
+                    Task { await intelligence.deleteConversation(conversation.id) }
                 }
+                deletingConversation = nil
             }
         }
-        .frame(minWidth: 760, minHeight: 560)
-        .preferredColorScheme(.dark)
-        .onChange(of: intelligence.isGenerating) { _, generating in
-            guard !generating else { voice.stopSpeaking(); return }
-            voice.markProcessingComplete()
-            guard voice.configuration.autoSpeakEnabled,
-                  intelligence.autonomyProgress?.needsApproval != true,
-                  let message = intelligence.activeConversation?.messages.last,
-                  message.role == .assistant, message.status == .complete,
-                  message.id != lastSpoken, !message.content.isEmpty,
-                  voice.status.phase != .listening && voice.status.phase != .transcribing else { return }
-            lastSpoken = message.id
-            voice.speak(message.content)
+        .onChange(of: appState.selectedDestination) { _, selection in
+            if selection == .settings {
+                runtime.showSettings = true; appState.selectedDestination = .home
+            }
         }
     }
 
-    @ViewBuilder private var destinationView: some View {
-        switch appState.selectedDestination {
-        case .home: EmptyView()
-        case .conversations: ConversationsView()
-        case .computer: ComputerView()
-        case .camera: CameraView()
-        case .memory: MemoryView()
-        case .activity: ActivityView()
-        case .skills: SkillsView()
-        case .intelligence: IntelligenceView()
-        case .settings: SettingsView()
+    private var header: some View {
+        HStack(spacing: 13) {
+            Button { runtime.listen() } label: {
+                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active)
+                    .frame(width: 42, height: 42)
+            }.buttonStyle(.plain).help("Talk to JARVIS").accessibilityLabel("Talk to JARVIS")
+            VStack(alignment: .leading, spacing: 3) {
+                Text("J.A.R.V.I.S.").font(.system(size: 16, weight: .semibold)).tracking(1.7)
+                HStack(spacing: 5) {
+                    Circle().fill(intelligence.backendStatus.isConnected ? Color.green : Color.orange).frame(width: 5, height: 5)
+                    Text(active ? statusText : intelligence.activeConversation?.title == "New conversation" ? "Personal assistant" : intelligence.activeConversation?.title ?? "Personal assistant")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            ModelSwitcher()
+            Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
+                .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")
+                .popover(isPresented: $history, arrowEdge: .bottom) { historyPanel }
+            Button { runtime.switchConversation(nil) } label: { Image(systemName: "square.and.pencil").frame(width: 27, height: 29) }
+                .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
+            Menu {
+                Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
+                Button("Manage memory", systemImage: "brain") { memory = true }
+                Button("Activity log", systemImage: "list.bullet") { showActivity = true }
+                Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }
+            } label: { Image(systemName: "ellipsis.circle").font(.system(size: 18)).frame(width: 27, height: 29) }
+                .menuStyle(.borderlessButton).fixedSize().help("Assistant preferences")
+        }.padding(.horizontal, 24).padding(.top, 25).padding(.bottom, 13)
+    }
+
+    private var statusText: String {
+        if runtime.switchingToTarget { return "Switch to target window" }
+        if runtime.contextualBusy { return "Composing response" }
+        if intelligence.isGenerating { return "Working" }
+        return voice.status.phase.rawValue.capitalized
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 22) {
+            Spacer(minLength: 8)
+            Button { runtime.listen() } label: {
+                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active)
+                    .frame(width: 150, height: 150)
+            }.buttonStyle(.plain).help("Start listening")
+            VStack(spacing: 8) {
+                Text(active ? statusText : "Ready when you are.").font(.system(size: 34, weight: .light, design: .rounded))
+                Text("Speak or type. Your assistant, tools and context in one conversation.")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    suggestion("Brief me on recent emails", "envelope", "Show my recent emails")
+                    suggestion("What’s on my calendar?", "calendar", "What's on my calendar today?")
+                }
+                HStack(spacing: 10) {
+                    suggestion("How is my Mac doing?", "cpu", "How is my Mac performing?")
+                    suggestion("Check my devices", "iphone", "How much battery does my iPhone have?")
+                }
+            }.frame(maxWidth: 620)
+            Spacer(minLength: 8)
+        }.padding(.horizontal, 28).padding(.vertical, 12)
+    }
+    private func suggestion(_ label: String, _ icon: String, _ prompt: String) -> some View {
+        Button { runtime.submit(prompt) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundStyle(.cyan.opacity(0.85)).frame(width: 23)
+                Text(label).font(.callout).lineLimit(2)
+                Spacer(minLength: 2)
+                Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .jarvisGlass(cornerRadius: 17, tint: .cyan.opacity(0.2), interactive: true, glowIntensity: 0.48)
+        }.buttonStyle(.plain).accessibilityLabel(prompt)
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 23) {
+                    ForEach(items) { item in
+                        switch item {
+                        case .message(let message):
+                            if message.role == .user { userBubble(message.content) }
+                            else {
+                                assistantBlock {
+                                    responseText(message.errorMessage ?? message.content, status: message.status)
+                                        .contextMenu {
+                                            if message.status == .complete && !message.content.isEmpty {
+                                                Button("Save as memory note") { noteTitle = "Conversation note"; noteText = message.content; savingNote = true }
+                                            }
+                                        }
+                                    if let review = runtime.actionReviews[message.id] {
+                                        InlineActionReview(progress: review, messageID: message.id)
+                                    }
+                                }
+                            }
+                        case .tool(let turn):
+                            VStack(alignment: .leading, spacing: 19) {
+                                userBubble(turn.request)
+                                assistantBlock {
+                                    if turn.state == .running { HStack { ProgressView().controlSize(.small); Text(turn.response).foregroundStyle(.secondary) } }
+                                    else if !turn.response.isEmpty { Text(turn.response).textSelection(.enabled).foregroundStyle(turn.state == .failed ? Color.orange : Color.white.opacity(0.9)) }
+                                    if let document = turn.document {
+                                        DynamicHUDCard(document: document, float: { runtime.generatedWindows.present(document) },
+                                                       refresh: { runtime.refreshDocument(document) },
+                                                       details: { topic in runtime.openWorkspace(topic == .mail ? .mail : .calendar) })
+                                    } else {
+                                        ForEach(turn.cards) { card in
+                                            ChatContextCard(presentation: card, float: { runtime.hud.present(card) },
+                                                            details: [.mail, .calendar].contains(card.topic) ? {
+                                                runtime.openWorkspace(card.topic == .mail ? .mail : .calendar)
+                                            } : nil)
+                                        }
+                                    }
+                                    if let data = turn.image, let image = NSImage(data: data) {
+                                        Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 420)
+                                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    EmbeddedWorkspace(workspace: runtime.workspace)
+                    if items.isEmpty && active {
+                        assistantBlock { Text(statusText).foregroundStyle(.secondary) }
+                    }
+                    Color.clear.frame(height: 1).id("latest")
+                }
+                .frame(maxWidth: 820, alignment: .leading)
+                .padding(.horizontal, 30).padding(.vertical, 26)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .scrollIndicators(.visible)
+            .onChange(of: items.count) { _, _ in reader.scrollTo("latest", anchor: .bottom) }
+            .onChange(of: intelligence.activeConversationID) { _, _ in reader.scrollTo("latest", anchor: .bottom) }
+            .overlay(alignment: .bottomTrailing) {
+                Button { reader.scrollTo("latest", anchor: .bottom) } label: {
+                    Image(systemName: "arrow.down").frame(width: 32, height: 32)
+                        .background(.regularMaterial, in: Circle()).overlay(Circle().stroke(.white.opacity(0.18)))
+                }.buttonStyle(.plain).help("Jump to latest response").padding(10)
+            }
+        }
+    }
+    private func userBubble(_ text: String) -> some View {
+        HStack(alignment: .top) {
+            Spacer(minLength: 45)
+            Text(text).font(.system(size: 15)).textSelection(.enabled)
+                .padding(.horizontal, 17).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color(red: 0.13, green: 0.37, blue: 0.58).opacity(0.38)))
+                .jarvisGlass(cornerRadius: 20, tint: .blue.opacity(0.25), glowIntensity: 0.48)
+        }
+    }
+    private func assistantBlock<Body: View>(@ViewBuilder content: () -> Body) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "waveform")
+                .font(.system(size: 17, weight: .medium)).foregroundStyle(.cyan)
+                .frame(width: 32, height: 32)
+                .background(.white.opacity(0.07), in: Circle())
+                .overlay(Circle().stroke(.cyan.opacity(0.26)))
+            VStack(alignment: .leading, spacing: 12) { content() }
+                .font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 5)
+        }.padding(.trailing, 18)
+    }
+    @ViewBuilder private func responseText(_ text: String, status: MessageStatus) -> some View {
+        if text.isEmpty && status == .streaming {
+            HStack(spacing: 9) { ProgressView().controlSize(.small); Text("Thinking…").foregroundStyle(.secondary) }
+        } else { Text(text).textSelection(.enabled).foregroundStyle(status == .failed ? Color.orange : Color.white.opacity(0.92)) }
+        if status == .cancelled { Text("Stopped").font(.caption).foregroundStyle(.secondary) }
+    }
+
+    private var historyPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Conversations").font(.headline)
+                Spacer()
+                Button("New", systemImage: "plus") { history = false; runtime.switchConversation(nil) }
+            }
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(intelligence.conversations) { conversation in
+                        Button {
+                            history = false; runtime.switchConversation(conversation.id)
+                        } label: {
+                            HStack {
+                                Image(systemName: "bubble.left")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(conversation.messages.isEmpty ? runtime.toolTurns.first(where: { $0.conversationID == conversation.id })?.request ?? conversation.title : conversation.title)
+                                        .lineLimit(1)
+                                    Text(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if conversation.id == intelligence.activeConversationID { Image(systemName: "checkmark").foregroundStyle(.cyan) }
+                            }.padding(9).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                        }.buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Rename") { history = false; titleDraft = conversation.title; editingConversation = conversation }
+                                Button(conversation.isSaved ? "Unsave" : "Save conversation") {
+                                    Task { await intelligence.setConversationSaved(conversation.id, isSaved: !conversation.isSaved) }
+                                }
+                                Button("Delete", role: .destructive) { history = false; deletingConversation = conversation }
+                            }
+                    }
+                }
+            }.frame(maxHeight: 310)
+            Text("Connected context stays in this session; regular conversations use your existing memory settings.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }.padding(16).frame(width: 340)
+    }
+    private func utilitySheet<Body: View>(_ title: String, @ViewBuilder content: () -> Body, close: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            HStack { Text(title).font(.title2.weight(.semibold)); Spacer(); Button("Done", action: close).keyboardShortcut(.cancelAction) }
+                .padding(18)
+            Divider()
+            content()
+        }.frame(minWidth: 600, idealWidth: 780, minHeight: 480, idealHeight: 680)
+            .background(.regularMaterial)
+    }
+}
+
+private struct EmbeddedWorkspace: View {
+    @ObservedObject var workspace: NativeWorkspace
+    var body: some View {
+        if workspace.embeddedKind != nil {
+            workspace.embeddedContent()
+                .frame(height: workspace.embeddedExpanded ? 580 : 420)
+                .jarvisGlass(cornerRadius: 22, tint: .cyan.opacity(0.15), glowIntensity: 0.6)
         }
     }
 }
 
-private struct ReactiveCore: View {
+/// Allow the real desktop blur to show through the main NSWindow.
+private struct TransparentChatWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.titlebarAppearsTransparent = true
+        }
+    }
+}
+
+struct AmbientCore: View {
     let level: Float
     let active: Bool
-    let thinking: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || scenePhase != .active)) { timeline in
-            let time: Double = reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
-            Canvas { context, size in
-                draw(context: context, size: size, time: time)
-            }
-            .overlay { glowingCenter }
-        }
-    }
-
-    private var glowingCenter: some View {
-        let diameter: CGFloat = 100 + CGFloat(level) * 45
-        return Circle()
-            .fill(RadialGradient(colors: [Color.white, Color.cyan, Color.blue.opacity(0.55), Color.clear],
-                                 center: .center, startRadius: 2, endRadius: 49))
-            .frame(width: diameter, height: diameter)
-            .shadow(color: Color.cyan.opacity(active ? 0.9 : 0.5), radius: active ? 24 : 14)
-    }
-
-    private func draw(context: GraphicsContext, size: CGSize, time: Double) {
-        let d: Double = Double(min(size.width, size.height))
-        let cx = Double(size.width) / 2
-        let cy = Double(size.height) / 2
-        let amp: Double = Double(min(Float(1), max(Float(0), level))) * 0.75
-        let pulse: Double = active ? 0.06 + amp : 0.02
-        let cyan = Color(red: 0.24, green: 0.88, blue: 1.0)
-        for ring in 0..<4 {
-            let factor: Double = 0.18 + Double(ring) * 0.053
-            let r: Double = d * factor * (1 + pulse * 0.08)
-            let rect = CGRect(x: cx-r, y: cy-r, width: 2*r, height: 2*r)
-            let opacity: Double = 0.18 + Double(ring % 2) * 0.25
-            context.stroke(Path(ellipseIn: rect), with: .color(cyan.opacity(opacity)), lineWidth: 0.8)
-        }
-        let speed: Double = thinking ? 0.14 : 0.035
-        for i in 0..<96 {
-            let angle: Double = Double(i) * Double.pi / 48 + time * speed
-            let wave: Double = abs(sin(Double(i) * 0.73 + time * 5))
-            let inner: Double = d * 0.30
-            let extensionFactor: Double = 0.017 + wave * (0.028 + pulse * 0.045)
-            let outer: Double = inner + d * extensionFactor
-            let cosAngle = cos(angle), sinAngle = sin(angle)
-            var path = Path()
-            path.move(to: CGPoint(x: cx + cosAngle * inner, y: cy + sinAngle * inner))
-            path.addLine(to: CGPoint(x: cx + cosAngle * outer, y: cy + sinAngle * outer))
-            let opacity: Double = i % 8 == 0 ? 0.95 : 0.36 + pulse * 0.45
-            let thickness: CGFloat = i % 8 == 0 ? 1.8 : 0.8
-            context.stroke(path, with: .color(cyan.opacity(opacity)), lineWidth: thickness)
-        }
-        for i in 0..<145 {
-            let a: Double = Double(i) * 2.399963 + time * 0.022
-            let r: Double = d * (0.365 + Double((i * 37) % 100) * 0.001)
-            let x = cx + cos(a) * r
-            let y = cy + sin(a) * r
-            let dot: Double = i % 13 == 0 ? 2.2 : 1.1
-            let opacity: Double = 0.14 + Double(i % 7) * 0.055
-            context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: dot, height: dot)), with: .color(cyan.opacity(opacity)))
-        }
-    }
-}
-
-// MARK: - Cosmic Backdrop
-
-private struct CosmicBackdropView: View {
-    var body: some View {
-        ZStack {
-            // Base deep midnight navy -> near-black
-            LinearGradient(
-                colors: [
-                    Color(red: 0.008, green: 0.024, blue: 0.068),
-                    Color(red: 0.004, green: 0.014, blue: 0.042),
-                    Color(red: 0.006, green: 0.020, blue: 0.058)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            // Central electric-blue core flare behind Earth (rich midnight-blue depth across ultrawide)
-            RadialGradient(
-                colors: [
-                    Color(red: 0.05, green: 0.44, blue: 0.96).opacity(0.34),
-                    Color(red: 0.02, green: 0.22, blue: 0.64).opacity(0.22),
-                    Color(red: 0.01, green: 0.09, blue: 0.30).opacity(0.12),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.50, y: 0.46),
-                startRadius: 40,
-                endRadius: 820
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
-            // Pedestal reflection glow pool at bottom center
-            RadialGradient(
-                colors: [
-                    Color(red: 0.04, green: 0.52, blue: 1.0).opacity(0.28),
-                    Color(red: 0.02, green: 0.24, blue: 0.66).opacity(0.14),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.50, y: 0.78),
-                startRadius: 16,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
-            // Sweeping fine background orbital arcs + subtle cosmic dust particles
-            Canvas { context, size in
-                let center = CGPoint(x: size.width * 0.51, y: size.height * 0.46)
-
-                // Subtle wide background orbital ellipses
-                let arcs: [(rx: CGFloat, ry: CGFloat, angle: Double, alpha: Double)] = [
-                    (size.width * 0.34, size.height * 0.22, -0.32, 0.11),
-                    (size.width * 0.40, size.height * 0.16, 0.26, 0.09),
-                    (size.width * 0.27, size.height * 0.36, 0.42, 0.08),
-                    (size.width * 0.45, size.height * 0.26, -0.10, 0.06)
-                ]
-
-                for arc in arcs {
-                    var path = Path()
-                    path.addEllipse(in: CGRect(x: -arc.rx, y: -arc.ry, width: arc.rx * 2, height: arc.ry * 2))
-                    var transform = CGAffineTransform(translationX: center.x, y: center.y)
-                    transform = transform.rotated(by: arc.angle)
-                    context.stroke(
-                        path.applying(transform),
-                        with: .color(Color(red: 0.25, green: 0.75, blue: 1.0).opacity(arc.alpha)),
-                        lineWidth: 0.85
-                    )
-                }
-
-                // Deterministic subtle star / energy dust particles around center
-                var seed: UInt64 = 0x5A17_C0DE_9182_7364
-                func nextRand() -> Double {
-                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                    return Double((seed >> 33) & 0xFFFF) / 65535.0
-                }
-
-                for _ in 0..<115 {
-                    let px = nextRand() * size.width
-                    let py = nextRand() * size.height
-                    let dx = (px - center.x) / (size.width * 0.45)
-                    let dy = (py - center.y) / (size.height * 0.50)
-                    let dist = sqrt(dx * dx + dy * dy)
-                    let r = 0.6 + nextRand() * 1.4
-                    let alpha = max(0.06, min(0.55, (1.15 - dist * 0.75) * (0.2 + nextRand() * 0.45)))
-                    let dot = CGRect(x: px - r / 2, y: py - r / 2, width: r, height: r)
-                    let tint = nextRand() > 0.35
-                        ? Color(red: 0.45, green: 0.85, blue: 1.0)
-                        : Color.white
-                    context.fill(Path(ellipseIn: dot), with: .color(tint.opacity(alpha)))
-                }
-
-                // Faint bottom-left decorative audio bars fading under sidebar
-                let barCount = 26
-                let barWidth: CGFloat = 2.5
-                let barGap: CGFloat = 3.0
-                let baseY = size.height - 6
-                for i in 0..<barCount {
-                    let t = Double(i) / Double(barCount - 1)
-                    let wave = sin(t * .pi) * (0.35 + 0.65 * abs(sin(Double(i) * 0.7)))
-                    let h = max(3, CGFloat(wave * 24))
-                    let x = 18 + CGFloat(i) * (barWidth + barGap)
-                    let rect = CGRect(x: x, y: baseY - h, width: barWidth, height: h)
-                    let path = Path(roundedRect: rect, cornerRadius: 1.2)
-                    context.fill(
-                        path,
-                        with: .color(Color(red: 0.14, green: 0.62, blue: 1.0).opacity(0.18 + 0.28 * wave))
-                    )
-                }
-            }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
-            // Soft vignette for contrast at outer window corners
-            RadialGradient(
-                colors: [
-                    Color.clear,
-                    Color.black.opacity(0.38)
-                ],
-                center: .center,
-                startRadius: 340,
-                endRadius: 820
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-// MARK: - Top Status Bar
-
-private struct TopStatusBar: View {
-    var body: some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 10) {
-                MiniOrbEmblem(size: 36)
-                Text(JARVISIdentity.displayName)
-                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
-                    .tracking(1.6)
-                    .lineLimit(1)
-            }
-            .padding(.leading, 90)
-            Spacer(minLength: 4)
-            ModelSwitcher().layoutPriority(1)
-            Spacer(minLength: 4)
-            TimelineView(.periodic(from: .now, by: 15)) { context in
-                Label(context.date.formatted(date: .omitted, time: .shortened), systemImage: "clock")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            .padding(.trailing, 24)
-        }
-    }
-}
-
-// MARK: - Shared Mini Orb Emblem
-
-struct MiniOrbEmblem: View {
-    var size: CGFloat = 28
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.scenePhase) private var phase
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color.white.opacity(0.95),
-                            JARVISTheme.Colors.cyanBright.opacity(0.88),
-                            JARVISTheme.Colors.blue.opacity(0.65),
-                            Color(red: 0.02, green: 0.12, blue: 0.35).opacity(0.9)
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: size * 0.50
-                    )
-                )
-                .frame(width: size * 0.72, height: size * 0.72)
-                .blur(radius: 1.2)
-
-            TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduced || phase != .active)) { tick in
-                let angle = reduced ? 0 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12) * 30
+        GeometryReader { geo in
+            let d = min(geo.size.width, geo.size.height)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || !active || scenePhase != .active)) { tick in
+                let phase = reduced || !active ? 0 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8
+                let amp = CGFloat(min(1, max(0, level)))
                 ZStack {
-            // Inner segmented ring
-            Circle()
-                .trim(from: 0.05, to: 0.42)
-                .stroke(JARVISTheme.Colors.cyanBright.opacity(0.95), lineWidth: 1.2)
-                .frame(width: size * 0.84, height: size * 0.84)
-                .rotationEffect(.degrees(angle - 25))
-
-            Circle()
-                .trim(from: 0.55, to: 0.90)
-                .stroke(JARVISTheme.Colors.blueElectric.opacity(0.9), lineWidth: 1.2)
-                .frame(width: size * 0.84, height: size * 0.84)
-                .rotationEffect(.degrees(15 - angle * 2))
-                }
+                    Circle().fill(RadialGradient(colors: [.cyan.opacity(0.17 + Double(amp) * 0.24), .blue.opacity(0.06), .clear],
+                                                  center: .center, startRadius: 0, endRadius: d * 0.5))
+                    Circle().strokeBorder(.cyan.opacity(0.22), lineWidth: max(0.7, d * 0.007)).padding(d * 0.09)
+                    Circle().trim(from: 0.04, to: 0.68)
+                        .stroke(AngularGradient(colors: [.clear, .cyan, .white, .cyan.opacity(0.5)], center: .center),
+                                style: StrokeStyle(lineWidth: max(1, d * 0.012), lineCap: .round))
+                        .rotationEffect(.degrees(phase * 360)).padding(d * 0.12)
+                        .shadow(color: .cyan.opacity(0.75), radius: d * 0.04)
+                    Circle().fill(.ultraThinMaterial).overlay(Circle().strokeBorder(.white.opacity(0.23), lineWidth: 0.8))
+                        .padding(d * (0.25 - amp * 0.055))
+                    Image(systemName: "waveform")
+                        .font(.system(size: d * (0.2 + amp * 0.06), weight: .light))
+                        .foregroundStyle(.white)
+                        .shadow(color: .cyan.opacity(0.65), radius: 6)
+                }.frame(width: d, height: d)
             }
-
-            // Outer glowing ring
-            Circle()
-                .strokeBorder(
-                    AngularGradient(
-                        colors: [
-                            JARVISTheme.Colors.cyanBright.opacity(0.9),
-                            JARVISTheme.Colors.blue.opacity(0.35),
-                            JARVISTheme.Colors.cyan.opacity(0.85),
-                            JARVISTheme.Colors.blue.opacity(0.35),
-                            JARVISTheme.Colors.cyanBright.opacity(0.9)
-                        ],
-                        center: .center
-                    ),
-                    lineWidth: 1.15
-                )
-                .frame(width: size, height: size)
         }
-        .shadow(color: JARVISTheme.Colors.cyan.opacity(0.65), radius: size * 0.25)
     }
-}
-
-#Preview {
-    ContentView()
-        .environmentObject(AppState())
-        .environmentObject(ApplicationCore())
-        .environmentObject(VoiceCoordinator())
-        .frame(width: 1440, height: 900)
 }
