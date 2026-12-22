@@ -4,11 +4,11 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**Current development version: 0.8.1 (continuous voice Mac preview).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
+**Current development version: 1.0.0 (release candidate).** Automated Mac builds and simulator checks are available in [GitHub Actions](https://github.com/VargiBeast/JARVIS-Native/actions). Physical-device acceptance is tracked in [verification](docs/VERIFICATION.md). See [M7.4 release and installation](docs/M74.md) for battery background refresh, voice recovery, diagnostics and installers.
 
 ## Install the Mac app
 
-Download the versioned DMG or ZIP from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases) when the release workflow completes. See [0.8.1 notes](docs/RELEASE-0.8.1.md) for architecture, checksums, signing and requirements. The preview is ad-hoc signed, not Apple-notarized.
+Download the versioned DMG or ZIP from [GitHub Releases](https://github.com/VargiBeast/JARVIS-Native/releases) when the release workflow completes. See [1.0.0 notes](docs/RELEASE-1.0.0.md) for architecture, checksums, signing and requirements. The release candidate is ad-hoc signed, not Apple-notarized. Once 1.0.0 is installed, choose **Settings → Software Update** (or **Check for Updates…** in the menu) to find future versions, verify the official GitHub asset checksum, and open the matching DMG. You choose when to replace the app; local settings remain under the same bundle identifier. Automatic daily launch checks are optional.
 
 ## Get started
 

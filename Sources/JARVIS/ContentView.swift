@@ -10,6 +10,7 @@ struct ContentView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
+    @EnvironmentObject private var updater: UpdateController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @State private var showDeck = true
@@ -374,6 +375,11 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .help(showDeck ? "Open conversation" : "Open live command deck")
+            if let version = updater.availableVersion {
+                Button { runtime.showSettings = true } label: {
+                    Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(.cyan)
+                }.buttonStyle(.plain).help("A verified JARVIS update is available")
+            }
             ModelSwitcher()
             Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")
@@ -382,6 +388,7 @@ struct ContentView: View {
                 .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
             Menu {
                 Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
+                Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { runtime.showSettings = true; updater.check() }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
                 Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)
                 Button("Replay startup", systemImage: "play.circle") {

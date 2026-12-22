@@ -45,6 +45,13 @@ public struct NativePreferenceStore {
     public var prefersContinuousVoice: Bool { defaults.bool(forKey: "jarvis.voice.continuous") }
     public func saveContinuousVoice(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.voice.continuous") }
 
+    public var automaticUpdateChecks: Bool { defaults.bool(forKey: "jarvis.update.automatic") }
+    public func saveAutomaticUpdateChecks(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.automatic") }
+    public var includePreviewUpdates: Bool { defaults.object(forKey: "jarvis.update.previews") as? Bool ?? true }
+    public func saveIncludePreviewUpdates(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.previews") }
+    public var lastUpdateCheck: Date? { defaults.object(forKey: "jarvis.update.lastCheck") as? Date }
+    public func saveLastUpdateCheck(_ date: Date) { defaults.set(date, forKey: "jarvis.update.lastCheck") }
+
     public var cloudSpeechAllowed: Bool { defaults.bool(forKey: "jarvis.voice.cloudConsent") }
     public func saveCloudSpeech(_ allowed: Bool) { defaults.set(allowed, forKey: "jarvis.voice.cloudConsent") }
 

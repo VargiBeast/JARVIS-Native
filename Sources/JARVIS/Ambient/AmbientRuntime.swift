@@ -25,6 +25,7 @@ final class AmbientRuntime: ObservableObject {
     @Published private(set) var voiceSubmissionPending = false
     private var voiceSubmissionTask: Task<Void, Never>?
     private var shouldSpeakReplies: Bool { voice.configuration.autoSpeakEnabled || continuousVoiceActive }
+    let updater = UpdateController()
     let appState = AppState()
     let intelligence: ApplicationCore
     let voice: VoiceCoordinator
@@ -268,6 +269,7 @@ final class AmbientRuntime: ObservableObject {
         }
         if preferences.phoneSharing { battery.enable() }
         updateLoginStatus(); reconcileWake(); configureProactive()
+        updater.checkAutomaticallyIfNeeded()
         startupTask = Task { [weak self] in
             guard let self else { return }
             await intelligence.initializeMemory()
@@ -279,6 +281,7 @@ final class AmbientRuntime: ObservableObject {
     }
     func shutdown() {
         DiagnosticLog.shared.record(.applicationStopped)
+        updater.cancel()
         suspend(); timerTask?.cancel(); startupTask?.cancel(); subscriptions.removeAll()
         lifecycle.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; lifecycle.removeAll()
         started = false

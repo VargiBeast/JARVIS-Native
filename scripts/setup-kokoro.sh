@@ -7,7 +7,8 @@ brew install python@3.12 espeak-ng
 python="$(brew --prefix python@3.12)/bin/python3.12"
 venv="${JARVIS_KOKORO_VENV:-$HOME/.venv/jarvis-kokoro}"
 "$python" -m venv "$venv"
-"$venv/bin/python" -m pip install 'kokoro==0.9.4' 'soundfile>=0.12,<1' 'numpy>=1.26,<3' 'misaki[en]>=0.9,<1'
+# Kokoro/Misaki's dependency still imports torch.jit.script, removed in torch 2.16.
+"$venv/bin/python" -m pip install 'torch>=2.6,<2.16' 'kokoro==0.9.4' 'soundfile>=0.12,<1' 'numpy>=1.26,<3' 'misaki[en]>=0.9,<1'
 # Explicitly fetch/cache assets on setup; repeat synthesis offline as a smoke check.
 for offline in 0 1; do
 HF_HUB_OFFLINE="$offline" TRANSFORMERS_OFFLINE="$offline" "$venv/bin/python" - <<'PY'

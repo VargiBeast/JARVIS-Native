@@ -31,6 +31,10 @@ struct SettingsView: View {
                     Text("Preferences save automatically on this Mac. Apply provider changes and save API keys explicitly.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                sectionHeader("SOFTWARE UPDATE")
+                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+                    SoftwareUpdatePanel(updater: runtime.updater)
+                }
                 sectionHeader("INTERFACE")
                 GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
                     VStack(alignment: .leading, spacing: 12) {

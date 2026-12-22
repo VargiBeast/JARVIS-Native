@@ -14,6 +14,7 @@ struct JARVISApp: App {
                 .environmentObject(runtime.appState)
                 .environmentObject(runtime.intelligence)
                 .environmentObject(runtime.voice)
+                .environmentObject(runtime.updater)
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
@@ -51,6 +52,9 @@ private struct AmbientMenu: View {
         Button("Cancel / emergency stop", role: .destructive) { runtime.stopAll() }
         Divider()
         Button("Open J.A.R.V.I.S.") { openWindow(id: "main"); NSApp.activate() }
+        Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") {
+            runtime.showSettings = true; runtime.updater.check(); openWindow(id: "main"); NSApp.activate()
+        }
         Button("Ambient settings") { runtime.showSettings = true; openWindow(id: "main"); NSApp.activate() }
         Divider()
         Button("Quit J.A.R.V.I.S.") { NSApp.terminate(nil) }
