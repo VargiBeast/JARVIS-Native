@@ -35,7 +35,7 @@ struct ContentView: View {
             header
             Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
             if showDeck {
-                CommandDeck(battery: runtime.battery, showChat: { showDeck = false })
+                CommandDeck(battery: runtime.battery, showChat: { showDeck = false }, animationEnabled: !showStartup)
             } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -50,10 +50,18 @@ struct ContentView: View {
         .background {
             ZStack {
                 DesktopGlass()
-                Color(red: 0.018, green: 0.033, blue: 0.053).opacity(0.68)
-                RadialGradient(colors: [Color(red: 0.08, green: 0.37, blue: 0.55).opacity(0.22), .clear],
-                               center: .topLeading, startRadius: 0, endRadius: 590)
-                RadialGradient(colors: [.blue.opacity(0.11), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 500)
+                if showDeck {
+                    CommandPalette.background.opacity(0.96)
+                    RadialGradient(colors: [Color(red: 0.20, green: 0.19, blue: 0.19).opacity(0.40), .clear],
+                                   center: .topLeading, startRadius: 20, endRadius: 740)
+                    RadialGradient(colors: [Color(red: 0.13, green: 0.15, blue: 0.22).opacity(0.42), .clear],
+                                   center: .bottomTrailing, startRadius: 0, endRadius: 550)
+                } else {
+                    Color(red: 0.018, green: 0.033, blue: 0.053).opacity(0.68)
+                    RadialGradient(colors: [Color(red: 0.08, green: 0.37, blue: 0.55).opacity(0.22), .clear],
+                                   center: .topLeading, startRadius: 0, endRadius: 590)
+                    RadialGradient(colors: [.blue.opacity(0.11), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 500)
+                }
             }.ignoresSafeArea()
         }
         .background(TransparentChatWindow())
@@ -165,8 +173,15 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 13) {
             Button { runtime.listen() } label: {
-                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
-                    .frame(width: 42, height: 42)
+                if showDeck {
+                    Image(systemName: "waveform.circle")
+                        .font(.system(size: 27, weight: .light))
+                        .foregroundStyle(CommandPalette.gold)
+                        .frame(width: 42, height: 42)
+                } else {
+                    AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
+                        .frame(width: 42, height: 42)
+                }
             }.buttonStyle(.plain).help("Talk to JARVIS").accessibilityLabel("Talk to JARVIS")
             VStack(alignment: .leading, spacing: 3) {
                 Text("J.A.R.V.I.S.").font(.system(size: 16, weight: .semibold)).tracking(1.7)
@@ -183,7 +198,7 @@ struct ContentView: View {
                 Label(showDeck ? "Chat" : "Deck", systemImage: showDeck ? "bubble.left.and.bubble.right" : "circle.hexagongrid")
                     .font(.caption.weight(.medium))
                     .padding(.horizontal, 9).padding(.vertical, 6)
-                    .jarvisGlass(cornerRadius: 10, tint: .cyan.opacity(0.16), interactive: true, glowIntensity: 0.4)
+                    .jarvisGlass(cornerRadius: 10, tint: (showDeck ? CommandPalette.gold : Color.cyan).opacity(0.16), interactive: true, glowIntensity: 0.4)
             }
             .buttonStyle(.plain)
             .help(showDeck ? "Open conversation" : "Open live command deck")
