@@ -3,13 +3,17 @@ import SwiftUI
 import JARVISCore
 import JARVISServices
 
-/// The sole assistant surface: chronological messages, live tools, review and
-/// attachments. Settings and history are utility popovers/sheets, not workspaces.
+/// One assistant and composer, with a live command deck and chronological
+/// conversation. Settings, approvals and attachments retain their existing routes.
 struct ContentView: View {
     @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
+    @State private var showDeck = true
+    private var showStartup: Bool { cinematicStartup && !reduceMotion && !appState.hasPresentedLaunch }
     @State private var history = false
     @State private var memory = false
     @State private var showActivity = false
@@ -30,7 +34,9 @@ struct ContentView: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
-            if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
+            if showDeck {
+                CommandDeck(battery: runtime.battery, showChat: { showDeck = false })
+            } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 transcript
@@ -51,6 +57,45 @@ struct ContentView: View {
             }.ignoresSafeArea()
         }
         .background(TransparentChatWindow())
+        .allowsHitTesting(!showStartup)
+        .accessibilityHidden(showStartup)
+        .overlay {
+            if showStartup {
+                LaunchSequence(battery: runtime.battery, finish: finishStartup)
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .onAppear {
+            if !cinematicStartup || reduceMotion { appState.hasPresentedLaunch = true }
+            if intelligence.isGenerating || runtime.contextualBusy || runtime.workspace.embeddedKind != nil || intelligence.autonomyProgress?.needsApproval == true { revealConversation() }
+            else if voice.status.phase != .idle || runtime.showSettings { finishStartup() }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced { appState.hasPresentedLaunch = true }
+        }
+        .onChange(of: cinematicStartup) { _, enabled in
+            if !enabled { appState.hasPresentedLaunch = true }
+        }
+        .onChange(of: runtime.submissionRevision) { _, _ in revealConversation() }
+        .onChange(of: intelligence.isGenerating) { _, busy in
+            if busy { revealConversation() }
+        }
+        .onChange(of: runtime.contextualBusy) { _, busy in
+            if busy { revealConversation() }
+        }
+        .onChange(of: runtime.showSettings) { _, shown in
+            if shown { finishStartup() }
+        }
+        .onChange(of: intelligence.autonomyProgress?.needsApproval) { _, needsApproval in
+            if needsApproval == true { revealConversation() }
+        }
+        .onReceive(runtime.workspace.$embeddedKind) { kind in
+            if kind != nil { revealConversation() }
+        }
+        .onChange(of: voice.status.phase) { _, phase in
+            if phase != .idle { finishStartup() }
+        }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $runtime.showSettings) {
             utilitySheet("Settings") { SettingsView() } close: { runtime.showSettings = false }
@@ -106,6 +151,17 @@ struct ContentView: View {
         }
     }
 
+    private func finishStartup() {
+        guard !appState.hasPresentedLaunch else { return }
+        if reduceMotion { appState.hasPresentedLaunch = true }
+        else { withAnimation(.easeOut(duration: 0.35)) { appState.hasPresentedLaunch = true } }
+    }
+
+    private func revealConversation() {
+        showDeck = false
+        finishStartup()
+    }
+
     private var header: some View {
         HStack(spacing: 13) {
             Button { runtime.listen() } label: {
@@ -121,14 +177,29 @@ struct ContentView: View {
                 }
             }
             Spacer(minLength: 8)
+            Button {
+                showDeck.toggle()
+            } label: {
+                Label(showDeck ? "Chat" : "Deck", systemImage: showDeck ? "bubble.left.and.bubble.right" : "circle.hexagongrid")
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .jarvisGlass(cornerRadius: 10, tint: .cyan.opacity(0.16), interactive: true, glowIntensity: 0.4)
+            }
+            .buttonStyle(.plain)
+            .help(showDeck ? "Open conversation" : "Open live command deck")
+            .disabled(intelligence.autonomyProgress?.needsApproval == true)
             ModelSwitcher()
             Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")
                 .popover(isPresented: $history, arrowEdge: .bottom) { historyPanel }
-            Button { runtime.switchConversation(nil) } label: { Image(systemName: "square.and.pencil").frame(width: 27, height: 29) }
+            Button { runtime.switchConversation(nil); showDeck = true } label: { Image(systemName: "square.and.pencil").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
             Menu {
                 Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
+                Toggle("Cinematic startup", isOn: $cinematicStartup)
+                Button("Replay startup", systemImage: "play.circle") {
+                    showDeck = true; appState.hasPresentedLaunch = false
+                }.disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
                 Button("Manage memory", systemImage: "brain") { memory = true }
                 Button("Activity log", systemImage: "list.bullet") { showActivity = true }
                 Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }
@@ -282,13 +353,13 @@ struct ContentView: View {
             HStack {
                 Text("Conversations").font(.headline)
                 Spacer()
-                Button("New", systemImage: "plus") { history = false; runtime.switchConversation(nil) }
+                Button("New", systemImage: "plus") { history = false; runtime.switchConversation(nil); showDeck = true }
             }
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(intelligence.conversations) { conversation in
                         Button {
-                            history = false; runtime.switchConversation(conversation.id)
+                            history = false; runtime.switchConversation(conversation.id); showDeck = false
                         } label: {
                             HStack {
                                 Image(systemName: "bubble.left")

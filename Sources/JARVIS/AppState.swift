@@ -8,6 +8,8 @@ typealias AssistantState = JARVISCore.AssistantState
 final class AppState: ObservableObject {
     @Published var selectedDestination: NavigationDestination = .home
     @Published var isLiveViewExpanded = false
+    // Session-scoped: reopening the main window must not replay the intro.
+    @Published var hasPresentedLaunch = false
     @Published private(set) var systemMetrics: SystemMetrics?
     @Published private(set) var systemMetricsError: String?
 
