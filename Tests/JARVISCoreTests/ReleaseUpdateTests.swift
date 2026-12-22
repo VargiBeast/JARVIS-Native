@@ -38,10 +38,12 @@ private func releaseFixture(_ tag: String, preview: Bool = false, draft: Bool = 
         releaseFixture("v1.0.0")
     ])
     let installed = try #require(ReleaseVersion("1.0.0"))
-    let stable = try #require(ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: false))
+    let stableCandidate = try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: false)
+    let stable = try #require(stableCandidate)
     #expect(stable.version.description == "1.8.0")
     #expect(!stable.isPreview)
-    let preview = try #require(ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: true))
+    let previewCandidate = try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: true)
+    let preview = try #require(previewCandidate)
     #expect(preview.version.description == "1.10.0")
     #expect(preview.isPreview)
     #expect(preview.sha256 == digestFixture)
@@ -60,7 +62,8 @@ private func releaseFixture(_ tag: String, preview: Bool = false, draft: Bool = 
         releaseFixture("v0.9.0")
     ])
     let installed = try #require(ReleaseVersion("1.0.0"))
-    #expect(try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: true) == nil)
+    let result = try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: true)
+    #expect(result == nil)
 }
 
 @Test func updateInstallerVerificationRefusesTamperedBytesAndSize() throws {
