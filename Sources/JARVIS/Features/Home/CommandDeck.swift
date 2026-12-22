@@ -12,6 +12,7 @@ struct CommandDeck: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var battery: BatteryLink
     let showChat: () -> Void
+    var animationEnabled = true
     @State private var samples: [SystemMetrics] = []
 
     private var phase: VoicePhase {
@@ -21,23 +22,24 @@ struct CommandDeck: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let side = min(222, max(172, geometry.size.width * 0.22))
+            let side = min(208, max(166, geometry.size.width * 0.205))
+            let coreSize = min(410, max(180, geometry.size.height - 140))
             ScrollView {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(spacing: 9) {
                         telemetry
                         devicePanel
                     }.frame(width: side)
-                    centerStage
+                    centerStage(coreSize: coreSize)
                         .frame(maxWidth: .infinity)
-                    VStack(spacing: 12) {
+                    VStack(spacing: 9) {
                         clockPanel
                         services
                         activity
                     }.frame(width: side)
                 }
                 .padding(.horizontal, 22)
-                .padding(.vertical, 18)
+                .padding(.vertical, 12)
                 .frame(minHeight: max(0, geometry.size.height))
             }
             .scrollIndicators(.automatic)
@@ -55,44 +57,51 @@ struct CommandDeck: View {
         }
     }
 
-    private var centerStage: some View {
-        VStack(spacing: 12) {
-            Text("COMMAND CORE")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .tracking(2).foregroundStyle(.secondary)
+    private func centerStage(coreSize: CGFloat) -> some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 7) {
+                Circle().fill(phase == .error ? Color.orange : CommandPalette.gold).frame(width: 4, height: 4)
+                Text(phase == .idle ? "STANDBY" : phase.rawValue.uppercased())
+                    .font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.5)
+            }
+            .foregroundStyle(CommandPalette.gold)
             Button {
                 runtime.listen()
             } label: {
-                CommandCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel,
-                            phase: phase)
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(maxWidth: 310)
-                    .contentShape(Rectangle())
+                ZStack {
+                    if animationEnabled {
+                        CommandCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel,
+                                    phase: phase)
+                    } else {
+                        Color.clear // Don't render a second core behind the intro.
+                    }
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: coreSize)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Talk to JARVIS")
             .accessibilityValue(phase.rawValue)
             .help("Start listening")
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 Text("J.A.R.V.I.S.")
-                    .font(.system(size: 30, weight: .light, design: .monospaced))
-                    .tracking(4).lineLimit(1).minimumScaleFactor(0.65)
-                Text(phase == .idle ? "Ready for your command" :
+                    .font(.system(size: 27, weight: .medium, design: .monospaced))
+                    .tracking(4.2).lineLimit(1).minimumScaleFactor(0.65)
+                    .foregroundStyle(CommandPalette.ivory)
+                Text(phase == .idle ? "Speak or type a command" :
                      phase == .requestingMicrophone ? "Requesting microphone" : phase.rawValue.capitalized)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(phase == .error ? .orange : CoreField.ice)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(CommandPalette.muted)
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 shortcut("Mail", "envelope", "Show my recent emails")
                 shortcut("Calendar", "calendar", "What's on my calendar today?")
                 shortcut("Mac health", "cpu", "How is my Mac performing?")
                 shortcut("Devices", "iphone", "How much battery does my iPhone have?")
-            }.frame(maxWidth: 380)
-            Button("Open conversation", systemImage: "bubble.left.and.bubble.right", action: showChat)
-                .buttonStyle(.plain).font(.caption).foregroundStyle(CoreField.ice)
-                .padding(.top, 2)
+            }.frame(maxWidth: 350).padding(.top, 4)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 3)
     }
 
     private func shortcut(_ title: String, _ icon: String, _ prompt: String) -> some View {
@@ -101,14 +110,15 @@ struct CommandDeck: View {
             runtime.submit(prompt)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: icon).foregroundStyle(CoreField.ice)
+                Image(systemName: icon).foregroundStyle(CommandPalette.gold)
                 Text(title).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
             .font(.caption.weight(.medium))
-            .padding(.horizontal, 9).padding(.vertical, 10)
+            .padding(.horizontal, 9).padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .jarvisGlass(cornerRadius: 12, tint: .cyan.opacity(0.18), interactive: true, glowIntensity: 0.45)
+            .background(CommandPalette.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(CommandPalette.divider, lineWidth: 0.7))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(prompt)
@@ -133,7 +143,7 @@ struct CommandDeck: View {
                     Text(appState.systemMetricsError != nil ? "Sampling unavailable" :
                          m == nil ? "Waiting for first sample" :
                          fresh ? "Sampled \(m?.sampledAt.formatted(date: .omitted, time: .standard) ?? "—")" : "Last sample • stale")
-                        .font(.caption2).foregroundStyle(fresh ? CoreField.ice : .orange)
+                        .font(.caption2).foregroundStyle(fresh ? CommandPalette.gold : .orange)
                 }
             }
         }
@@ -148,8 +158,8 @@ struct CommandDeck: View {
                     .font(.system(size: 13, weight: .medium, design: .monospaced))
                     .foregroundStyle(fresh ? .white : .secondary)
             }
-            MetricTrace(samples: history, tint: fresh ? CoreField.ice : .gray)
-                .frame(height: 23)
+            MetricTrace(samples: history, tint: fresh ? CommandPalette.green : .gray)
+                .frame(height: 18)
                 .accessibilityHidden(true)
         }.accessibilityElement(children: .combine)
     }
@@ -168,13 +178,13 @@ struct CommandDeck: View {
                                 .font(.system(size: 25, weight: .light, design: .monospaced))
                             Spacer()
                             Image(systemName: last.charging ? "bolt.circle.fill" : "battery.50percent")
-                                .foregroundStyle(fresh ? CoreField.ice : .orange)
+                                .foregroundStyle(fresh ? CommandPalette.gold : .orange)
                         }
                         Text(fresh ? (last.charging ? "Charging" : "Not charging") :
                                     (last.charging ? "Last known: charging" : "Last known: not charging"))
                             .font(.caption2).foregroundStyle(.secondary)
                         Text(fresh ? "Current • authenticated" : "Last known • stale")
-                            .font(.caption2).foregroundStyle(fresh ? CoreField.ice : .orange)
+                            .font(.caption2).foregroundStyle(fresh ? CommandPalette.gold : .orange)
                         Text(last.observedAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
@@ -203,9 +213,9 @@ struct CommandDeck: View {
     private var services: some View {
         panel("SERVICES", "waveform.path") {
             statusRow("Model", intelligence.configuration.displayName, tint: .white)
-            statusRow("Local AI", intelligence.backendStatus.detail, tint: intelligence.backendStatus.isConnected ? CoreField.ice : .orange)
+            statusRow("Local AI", intelligence.backendStatus.detail, tint: intelligence.backendStatus.isConnected ? CommandPalette.gold : .orange)
             statusRow("Voice", voice.status.activeEngine ?? voice.status.phase.rawValue.capitalized,
-                      tint: voice.status.phase == .error ? .orange : CoreField.ice)
+                      tint: voice.status.phase == .error ? .orange : CommandPalette.gold)
             statusRow("Wake", runtime.wakeStatus, tint: .secondary)
             statusRow("Memory", intelligence.memoryError != nil ? "Unavailable" : "\(intelligence.memories.count) loaded notes",
                       tint: intelligence.memoryError != nil ? .orange : .secondary)
@@ -219,7 +229,7 @@ struct CommandDeck: View {
             }
             ForEach(intelligence.activity.prefix(3)) { event in
                 HStack(alignment: .top, spacing: 6) {
-                    Circle().fill(CoreField.gold).frame(width: 4, height: 4).padding(.top, 5)
+                    Circle().fill(CommandPalette.gold).frame(width: 4, height: 4).padding(.top, 5)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(event.title).font(.caption).lineLimit(2)
                         Text(event.occurredAt, style: .relative)
@@ -239,19 +249,20 @@ struct CommandDeck: View {
     }
 
     private func panel<Content: View>(_ title: String, _ icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: icon).foregroundStyle(CoreField.ice)
-                Text(title).font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(0.9)
+                Image(systemName: icon).foregroundStyle(CommandPalette.gold)
+                Text(title).font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(0.9).foregroundStyle(CommandPalette.gold)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
-            Rectangle().fill(.white.opacity(0.10)).frame(height: 1)
+            Rectangle().fill(CommandPalette.divider).frame(height: 1)
             content()
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .jarvisGlass(cornerRadius: 15, tint: .cyan.opacity(0.12), glowIntensity: 0.35)
+        .background(CommandPalette.elevated.opacity(0.30), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(CommandPalette.divider, lineWidth: 0.7))
     }
 }
 
