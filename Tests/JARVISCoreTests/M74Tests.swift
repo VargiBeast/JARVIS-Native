@@ -69,3 +69,12 @@ import Testing
     let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
     #expect(try decoder.decode([DiagnosticEvent].self, from: exported).count == 3)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["JARVIS_VERIFY_KOKORO"] == "1"))
+func actualOfflineKokoroServiceGeneratesPCM() async throws {
+    let service = KokoroService()
+    let (data, type) = try await service.synthesize(text: "JARVIS local speech is ready.", configuration: VoiceConfiguration())
+    #expect(type == "audio/wav")
+    #expect(VoiceAudio.validWAV(data))
+    #expect(data.count > 4800)
+}

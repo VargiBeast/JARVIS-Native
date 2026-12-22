@@ -17,7 +17,7 @@ struct JARVISPhoneApp: App {
                 }
                 .onAppear { if scene == .active { link.enterForeground() } }
         }
-        .backgroundTask(.appRefresh(PhoneLink.refreshIdentifier)) {
+        .backgroundTask(.appRefresh(PhoneLink.refreshIdentifier)) { [link] in
             await link.backgroundRefresh()
         }
     }
@@ -37,7 +37,7 @@ final class PhoneLink: ObservableObject {
         didSet {
             UserDefaults.standard.set(backgroundSharing, forKey: "jarvis.phone.background")
             if backgroundSharing { scheduleRefresh() }
-            else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier); transitionTask?.cancel() }
+            else { refreshRequestedThisLaunch = false; BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier); transitionTask?.cancel() }
         }
     }
     @Published private(set) var backgroundStatus = "iOS decides when background refresh is allowed."
@@ -53,6 +53,7 @@ final class PhoneLink: ObservableObject {
     private var lastAttempt = Date.distantPast
     private var nextDiscovery = Date.distantPast
     private var foreground = false
+    private var refreshRequestedThisLaunch = false
     private var backgroundWork = false
     private var shortTask = UIBackgroundTaskIdentifier.invalid
     private let deviceID: UUID = {
@@ -76,6 +77,7 @@ final class PhoneLink: ObservableObject {
         transitionTask?.cancel(); stopDiscovery()
         heartbeat?.cancel(); heartbeat = nil
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier)
+        refreshRequestedThisLaunch = false
         DevicePairing.deleteSecret(account: "phone")
         UserDefaults.standard.removeObject(forKey: "jarvis.phone.host")
         UserDefaults.standard.removeObject(forKey: "jarvis.phone.lastConfirmed")
@@ -126,7 +128,7 @@ final class PhoneLink: ObservableObject {
         if shortTask != .invalid { UIApplication.shared.endBackgroundTask(shortTask); shortTask = .invalid }
     }
     private func scheduleRefresh() {
-        guard paired, backgroundSharing else { return }
+        guard paired, backgroundSharing, !refreshRequestedThisLaunch else { return }
         guard UIApplication.shared.backgroundRefreshStatus == .available else {
             backgroundStatus = "Background App Refresh is disabled or restricted. Updates still work while active."
             return
@@ -136,10 +138,12 @@ final class PhoneLink: ObservableObject {
         do {
             // Submitting the same identifier replaces its pending request.
             try BGTaskScheduler.shared.submit(request)
+            refreshRequestedThisLaunch = true
             backgroundStatus = "Background refresh requested; iOS chooses the actual time."
         } catch { backgroundStatus = "Could not schedule background refresh. Active updates still work." }
     }
     func backgroundRefresh() async {
+        refreshRequestedThisLaunch = false
         scheduleRefresh()
         guard paired, backgroundSharing, !foreground else { return }
         await syncOnce()

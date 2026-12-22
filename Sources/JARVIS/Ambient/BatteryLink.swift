@@ -78,6 +78,7 @@ final class BatteryLink: ObservableObject {
         guard !registrations.isEmpty else { return }
         do {
             let parameters = NWParameters.tcp
+            parameters.acceptLocalOnly = true
             // Mac Studio may use Ethernet on the same LAN. Authentication is
             // independent of the network interface; Bonjour is local discovery.
             let next = try NWListener(using: parameters)

@@ -29,12 +29,13 @@ jobs:
           retention-days: 14
   kokoro:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: bash scripts/setup-kokoro.sh
+      - run: JARVIS_VERIFY_KOKORO=1 swift test --jobs 2 --filter actualOfflineKokoroServiceGeneratesPCM
   ios:
     runs-on: macos-15
     timeout-minutes: 25

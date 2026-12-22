@@ -1,5 +1,9 @@
 # Verification record
 
+## M7.4 — 22 December 2026
+
+The [M7.4 guide](M74.md) describes the new tests and acceptance procedure. Local Linux checks: four Python benchmark tests passed; SQLite migration, reopen, timing columns, FTS, rollback, cascade and integrity passed; plist/YAML parsing, shell syntax and Git whitespace checks passed. Apple SDK builds, Swift suites, local Kokoro generation and installer creation must be confirmed from [current main Actions runs](https://github.com/VargiBeast/JARVIS-Native/actions). No physical Mac or iPhone was available in the implementation environment.
+
 ## M7.3 baseline — 22 December 2026
 
 Tested GitHub main commit [`b678fbe`](https://github.com/VargiBeast/JARVIS-Native/commit/b678fbeb518e712098659aad3a4a3d43b1aebc06). [Apple SDK verification run 51042875525](https://github.com/VargiBeast/JARVIS-Native/actions/runs/51042875525) completed successfully. The macOS runner used Apple Swift 6.1.2.

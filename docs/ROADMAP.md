@@ -1,6 +1,6 @@
 # Delivery status and roadmap
 
-Main contains M7.3. Automated Apple SDK builds and tests passed on the M7.3 baseline; see [verification](VERIFICATION.md) for the exact tested commit. Runtime acceptance and production signing remain separate.
+Main contains M7.4; see [the reliability and install guide](M74.md). Automated Apple SDK builds and tests passed on the M7.3 baseline; see [verification](VERIFICATION.md) for the exact tested commit. Runtime acceptance and production signing remain separate.
 
 | Area | Implemented | Next work / acceptance |
 |---|---|---|

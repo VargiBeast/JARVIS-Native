@@ -58,9 +58,11 @@ public final class VoiceCoordinator: ObservableObject {
         let start = ContinuousClock.now
         do {
             await playbackStop?.value
-            guard session == captureID, !Task.isCancelled else { return }
+            guard session == captureID else { return }
+            try Task.checkCancellation()
             try await DiagnosticContext.$session.withValue(session) { try await microphone.startRecording() }
-            guard session == captureID, !Task.isCancelled else { return }
+            guard session == captureID else { return }
+            try Task.checkCancellation()
             status.microphonePermissionGranted = true
             status.metrics.microphoneStartMs = elapsedMs(since: start)
             microphoneHealth = await microphone.health()
@@ -70,7 +72,11 @@ public final class VoiceCoordinator: ObservableObject {
             startVADMonitor(session)
         } catch {
             guard session == captureID else { return }
-            if error is CancellationError { status.phase = .idle; return }
+            if error is CancellationError || Task.isCancelled {
+                await microphone.cancel()
+                if session == captureID { status.phase = .idle; status.inputLevel = 0; microphoneHealth = nil }
+                return
+            }
             status.phase = .error; status.lastError = error.localizedDescription
             if (error as? VoiceError) == .microphonePermissionDenied { status.microphonePermissionGranted = false }
             DiagnosticLog.shared.record(.microphoneError, .error, session: session, value: (error as NSError).code)
@@ -151,6 +157,7 @@ public final class VoiceCoordinator: ObservableObject {
                     self.status.phase = .error; self.status.inputLevel = 0
                     self.status.lastError = "The microphone stopped delivering audio. Check Sound → Input, then start listening again."
                     DiagnosticLog.shared.record(.microphoneBufferMissing, .error, session: session)
+                    DiagnosticLog.shared.record(.orbError, .warning, session: session)
                     return
                 }
                 if speech == 0 && level < threshold { noise = noise * 0.9 + level * 0.1 }
@@ -171,6 +178,7 @@ public final class VoiceCoordinator: ObservableObject {
                     self.status.phase = .error; self.status.inputLevel = 0
                     self.status.lastError = "No speech heard. Check the microphone input level and try again."
                     DiagnosticLog.shared.record(.recognitionNoSpeech, .warning, session: session)
+                    DiagnosticLog.shared.record(.orbError, .warning, session: session)
                     return
                 }
             }
@@ -205,6 +213,7 @@ public final class VoiceCoordinator: ObservableObject {
                     self.status.phase = .error; self.status.lastTranscript = nil
                     self.status.lastError = (error as? VoiceError) == .emptyTranscript ? "No speech recognized. Check the microphone and selected language, then try again." : error.localizedDescription
                     DiagnosticLog.shared.record((error as? VoiceError) == .emptyTranscript ? .recognitionNoSpeech : .recognitionError, .warning, value: (error as NSError).code)
+                    DiagnosticLog.shared.record(.orbError, .warning)
                     return nil
                 }
             }

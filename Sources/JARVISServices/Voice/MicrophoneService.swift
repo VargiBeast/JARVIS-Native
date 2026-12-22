@@ -184,7 +184,7 @@ public actor MicrophoneService: MicrophoneCapturing {
         }
         let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
         let gain = min(0.89 / max(peak, 0.0001), 1)
-        var offset = 0
+        let input = PCMConversionInput(samples: samples, gain: gain, format: sourceFormat)
         var output: [Int16] = []
         let maxIterations = Int(Double(samples.count) / sampleRate * 16_000 / 4096) + 64
         for _ in 0..<maxIterations {
@@ -192,13 +192,7 @@ public actor MicrophoneService: MicrophoneCapturing {
             guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4096) else { break }
             var problem: NSError?
             let result = converter.convert(to: out, error: &problem) { requested, status in
-                guard offset < samples.count else { status.pointee = .endOfStream; return nil }
-                let count = min(Int(requested), samples.count - offset)
-                guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: AVAudioFrameCount(count)),
-                      let channel = buffer.floatChannelData?[0] else { status.pointee = .endOfStream; return nil }
-                buffer.frameLength = AVAudioFrameCount(count)
-                for i in 0..<count { channel[i] = samples[offset + i] * gain }
-                offset += count; status.pointee = .haveData; return buffer
+                input.next(requested: requested, status: status)
             }
             if let problem { throw VoiceError.recordingFailed("PCM conversion failed: \(problem.localizedDescription)") }
             if out.frameLength > 0, let channel = out.int16ChannelData?[0] {
@@ -210,5 +204,29 @@ public actor MicrophoneService: MicrophoneCapturing {
         let wav = VoiceAudio.wav16(samples: output)
         guard VoiceAudio.validWAV(wav), output.count >= 1280 else { throw VoiceError.recordingFailed("Converted audio is empty or invalid.") }
         return wav
+    }
+}
+
+
+// AVAudioConverter owns the synchronous callback. Keep mutable feed state in
+// an isolated, lock-protected reference rather than a captured local variable.
+private final class PCMConversionInput: @unchecked Sendable {
+    private let samples: [Float]
+    private let gain: Float
+    private let format: AVAudioFormat
+    private let lock = NSLock()
+    private var offset = 0
+    init(samples: [Float], gain: Float, format: AVAudioFormat) {
+        self.samples = samples; self.gain = gain; self.format = format
+    }
+    func next(requested: AVAudioPacketCount, status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        lock.lock(); defer { lock.unlock() }
+        guard offset < samples.count else { status.pointee = .endOfStream; return nil }
+        let count = min(Int(requested), samples.count - offset)
+        guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let channel = buffer.floatChannelData?[0] else { status.pointee = .endOfStream; return nil }
+        buffer.frameLength = AVAudioFrameCount(count)
+        for i in 0..<count { channel[i] = samples[offset + i] * gain }
+        offset += count; status.pointee = .haveData; return buffer
     }
 }
