@@ -11,7 +11,7 @@ Choose the DMG for your Mac's architecture, open it, then drag JARVIS.app into A
 
 This is an ad-hoc-signed developer preview, not an Apple-notarized release. macOS may block it or request permissions again after an update. Review the source and verify the checksum before installing. Do not disable Gatekeeper system-wide. The versioned installer retains the bundle identifier and local preferences.
 
-Requires macOS 14+. The release runner builds for its native architecture; check the asset filename. Ollama/models and any optional speech services still require their documented setup. No API keys are packaged with the app.
+Requires macOS 14+. The preview release cross-compiles for Apple Silicon (arm64) using an Intel macOS runner and verifies the Mach-O architecture before packaging. XCTest/Swift Testing executes natively on the Intel runner; actual arm64 runtime and GPU behavior require an Apple Silicon Mac. Intel Mac owners can build locally. Ollama/models and any optional speech services still require their documented setup. No API keys are packaged with the app.
 
 ## Verify / package locally
 

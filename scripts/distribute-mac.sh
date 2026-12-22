@@ -2,17 +2,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS required" >&2; exit 1; }
-output="$(bash scripts/package-mac.sh)"
-printf '%s\n' "$output"
-app="$(printf '%s\n' "$output" | sed -n 's/^Local development bundle at //p' | tail -1)"
+log="$(mktemp)"
+staging="$(mktemp -d)"
+trap 'rm -f "$log"; rm -rf "$staging"' EXIT
+# Keep compiler output visible even if the package step fails.
+bash scripts/package-mac.sh | tee "$log"
+app="$(sed -n 's/^Local development bundle at //p' "$log" | tail -1)"
 [[ -x "$app/Contents/MacOS/JARVIS" ]]
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
-arch="$(uname -m)"
+arch="$(lipo -archs "$app/Contents/MacOS/JARVIS")"
+case "$arch" in arm64|x86_64) ;; *) echo "Unexpected executable architecture: $arch" >&2; exit 1 ;; esac
+[[ "$arch" == "${JARVIS_TARGET_ARCH:-$(uname -m)}" ]]
 dist="$PWD/dist"
 mkdir -p "$dist"
 prefix="$dist/JARVIS-$version-$arch"
-staging="$(mktemp -d)"
-trap 'rm -rf "$staging"' EXIT
 ditto "$app" "$staging/JARVIS.app"
 ln -s /Applications "$staging/Applications"
 if [[ -n "${JARVIS_NOTARY_PROFILE:-}" ]]; then

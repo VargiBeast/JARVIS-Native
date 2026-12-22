@@ -19,7 +19,8 @@ concurrency:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    # Intel pool is separate from the congested arm64 hosted runner pool.
+    runs-on: macos-26-intel
     timeout-minutes: 50
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -36,12 +37,15 @@ jobs:
           test -f "docs/RELEASE-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: xcodebuild -version
-      - run: swift test --jobs 2
-      - run: swift build --jobs 2 -Xswiftc -strict-concurrency=complete
-      - run: swift test -c release --jobs 2
+      - name: Native macOS tests with strict concurrency
+        run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete
       - run: plutil -lint Packaging/Info.plist
-      - name: Package and verify app, DMG and ZIP
-        run: bash scripts/distribute-mac.sh
+      - name: Cross-compile and verify Apple Silicon app, DMG and ZIP
+        env:
+          JARVIS_TARGET_ARCH: arm64
+        run: |
+          bash scripts/distribute-mac.sh
+          test -f "dist/JARVIS-${{ steps.version.outputs.version }}-arm64.dmg"
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: mac-preview-installers

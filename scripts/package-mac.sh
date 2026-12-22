@@ -2,8 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS required" >&2; exit 1; }
-swift build -c release --product JARVIS --jobs "${JARVIS_BUILD_JOBS:-2}"
-bin="$(swift build -c release --show-bin-path)"
+target="${JARVIS_TARGET_ARCH:-$(uname -m)}"
+case "$target" in arm64|x86_64) ;; *) echo "Unsupported target architecture: $target" >&2; exit 1 ;; esac
+# Cross-compile in a separate scratch directory to keep native tools/tests isolated.
+build_args=(-c release)
+if [[ "$target" != "$(uname -m)" ]]; then
+  build_args+=(--triple "$target-apple-macosx" --scratch-path "$PWD/.build/cross-$target")
+fi
+swift build "${build_args[@]}" --product JARVIS --jobs "${JARVIS_BUILD_JOBS:-2}"
+bin="$(swift build "${build_args[@]}" --show-bin-path)"
+[[ "$(lipo -archs "$bin/JARVIS")" == "$target" ]] || { echo "Unexpected executable architecture" >&2; exit 1; }
 out="$(mktemp -d "$PWD/.build/preview.XXXXXXXX")"
 app="$out/JARVIS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
