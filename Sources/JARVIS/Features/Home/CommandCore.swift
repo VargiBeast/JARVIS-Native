@@ -149,7 +149,11 @@ struct CoreField: View {
                 Color(red: 0.79, green: 0.93, blue: 0.63) : CommandPalette.gold
             let ivory = CommandPalette.ivory
             let ringAlpha = isBoot ? smooth(0.02, 0.32, elapsed) * (1-smooth(2.82, 3.55, elapsed)) : 0
-            let assembly = isBoot ? smooth(3.71, 4.63, elapsed) : 1
+            let preFormation = smooth(1.91, 2.70, elapsed)
+            let dispersal = smooth(2.82, 3.18, elapsed)
+            let finalFormation = smooth(3.73, 4.63, elapsed)
+            let assembly = isBoot ? max(preFormation*(1-dispersal), finalFormation) : 1
+            let formation = isBoot ? (elapsed < 3.5 ? preFormation*(1+0.10*dispersal) : finalFormation) : 1
             let flash = isBoot ? smooth(2.50, 2.91, elapsed) * (1-smooth(2.91, 3.54, elapsed)) : 0
             let radius = d * (0.350 + 0.075*amp)
             let dial = d * (0.344 + 0.076*smooth(0, 0.45, elapsed))
@@ -216,7 +220,7 @@ struct CoreField: View {
                 let breath = 1 + 0.019*sin(t*2.0) + amp*0.13
                 // Uniform pose across the boot and deck, with a short
                 // overshoot during ignition instead of a restarted orbit.
-                let extent = radius * assembly * breath * (1 + 0.12*flash)
+                let extent = radius * formation * breath * (1 + 0.06*flash)
                 var points: [CGPoint] = []
                 var depths: [Double] = []
                 points.reserveCapacity(CoreMesh.nodes.count)

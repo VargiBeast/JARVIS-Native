@@ -98,6 +98,7 @@ public final class ApplicationCore: ObservableObject {
     public init(
         provider: any ModelProvider = OllamaProvider(),
         configuration: ModelConfiguration = ModelConfiguration(),
+        savedLocalConfiguration: ModelConfiguration? = nil,
         memoryEngine: any MemoryEngine = SQLiteMemoryStore(),
         capturer: (any ScreenCapturing)? = nil,
         worldModel: InMemoryWorldModel? = nil
@@ -107,7 +108,13 @@ public final class ApplicationCore: ObservableObject {
         activeConversationID = initialConversation.id
         self.provider = provider
         self.configuration = configuration
-        self.localConfiguration = configuration.isLocalEndpoint ? configuration : ModelConfiguration()
+        if configuration.isLocalEndpoint {
+            self.localConfiguration = configuration
+        } else if let savedLocalConfiguration, savedLocalConfiguration.isLocalEndpoint {
+            self.localConfiguration = savedLocalConfiguration
+        } else {
+            self.localConfiguration = ModelConfiguration()
+        }
         self.memoryEngine = memoryEngine
         let sharedWorld = worldModel ?? InMemoryWorldModel()
         self.worldModel = sharedWorld

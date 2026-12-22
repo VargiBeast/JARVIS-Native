@@ -217,6 +217,56 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         self.speechRMSThreshold = speechRMSThreshold
     }
 
+    // Decode each field independently to preserve older saved configurations.
+    private enum CodingKeys: String, CodingKey {
+        case autoSpeakEnabled
+        case primaryTTS
+        case fallbackTTS
+        case primarySTT
+        case fishVoiceID
+        case fishModel
+        case fishBaseURL
+        case speechRate
+        case kokoroVoice
+        case kokoroPythonPath
+        case mlxWhisperCommand
+        case whisperCLIPath
+        case whisperModelPath
+        case whisperLanguage
+        case latencyMode
+        case silenceTimeoutMs
+        case minimumSpeechMs
+        case maxRecordingMs
+        case speechRMSThreshold
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        autoSpeakEnabled = (try? c.decode(Bool.self, forKey: .autoSpeakEnabled)) ?? autoSpeakEnabled
+        primaryTTS = (try? c.decode(TTSEngineKind.self, forKey: .primaryTTS)) ?? primaryTTS
+        fallbackTTS = (try? c.decode(TTSEngineKind.self, forKey: .fallbackTTS)) ?? fallbackTTS
+        primarySTT = (try? c.decode(STTEngineKind.self, forKey: .primarySTT)) ?? primarySTT
+        fishVoiceID = (try? c.decode(String.self, forKey: .fishVoiceID)) ?? fishVoiceID
+        fishModel = (try? c.decode(String.self, forKey: .fishModel)) ?? fishModel
+        fishBaseURL = (try? c.decode(String.self, forKey: .fishBaseURL)) ?? fishBaseURL
+        speechRate = (try? c.decode(Double.self, forKey: .speechRate)) ?? speechRate
+        kokoroVoice = (try? c.decode(String.self, forKey: .kokoroVoice)) ?? kokoroVoice
+        kokoroPythonPath = (try? c.decode(String.self, forKey: .kokoroPythonPath)) ?? kokoroPythonPath
+        mlxWhisperCommand = (try? c.decode(String.self, forKey: .mlxWhisperCommand)) ?? mlxWhisperCommand
+        whisperCLIPath = (try? c.decode(String.self, forKey: .whisperCLIPath)) ?? whisperCLIPath
+        whisperModelPath = (try? c.decode(String.self, forKey: .whisperModelPath)) ?? whisperModelPath
+        whisperLanguage = (try? c.decode(String.self, forKey: .whisperLanguage)) ?? whisperLanguage
+        latencyMode = (try? c.decode(String.self, forKey: .latencyMode)) ?? latencyMode
+        silenceTimeoutMs = (try? c.decode(Int.self, forKey: .silenceTimeoutMs)) ?? silenceTimeoutMs
+        minimumSpeechMs = (try? c.decode(Int.self, forKey: .minimumSpeechMs)) ?? minimumSpeechMs
+        maxRecordingMs = (try? c.decode(Int.self, forKey: .maxRecordingMs)) ?? maxRecordingMs
+        speechRMSThreshold = (try? c.decode(Float.self, forKey: .speechRMSThreshold)) ?? speechRMSThreshold
+        if fishVoiceID.isEmpty { fishVoiceID = JARVISVoiceIDs.fishPrimary }
+        if !speechRate.isFinite { speechRate = 1.0 }
+        if !speechRMSThreshold.isFinite { speechRMSThreshold = 0.018 }
+    }
+
     public static func fromEnvironment() -> VoiceConfiguration {
         var config = VoiceConfiguration()
         let env = ProcessInfo.processInfo.environment
