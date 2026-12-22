@@ -46,7 +46,7 @@ public final class VoiceCoordinator: ObservableObject {
         DiagnosticLog.shared.record(.microphonePermission, value: status.microphonePermissionGranted == true ? 1 : 0)
     }
 
-    public func beginListening() async {
+    public func beginListening(continuous: Bool = false) async {
         guard !cancellingCapture, captureTask == nil,
               ![.listening, .transcribing, .requestingMicrophone].contains(status.phase) else { return }
         beforeListening?()
@@ -69,7 +69,7 @@ public final class VoiceCoordinator: ObservableObject {
             guard session == captureID else { return }
             status.phase = .listening
             DiagnosticLog.shared.record(.orbListening, session: session)
-            startVADMonitor(session)
+            startVADMonitor(session, continuous: continuous)
         } catch {
             guard session == captureID else { return }
             if error is CancellationError || Task.isCancelled {
@@ -133,7 +133,7 @@ public final class VoiceCoordinator: ObservableObject {
     }
     public func markProcessingComplete() { if status.phase == .processing { status.phase = .idle } }
 
-    private func startVADMonitor(_ session: UUID) {
+    private func startVADMonitor(_ session: UUID, continuous: Bool) {
         vadTask?.cancel()
         let threshold = min(0.10, max(0.005, configuration.speechRMSThreshold))
         let silenceLimit = min(3000, max(700, configuration.silenceTimeoutMs))
@@ -164,15 +164,26 @@ public final class VoiceCoordinator: ObservableObject {
                 let adaptive = min(threshold, max(0.005, noise * 2.8))
                 if level >= adaptive { speech += 50; silence = 0 }
                 else if speech > 0 { silence += 50 }
+                // Continuous sessions rotate bounded, silent buffers without
+                // sending silence to speech recognition or displaying a false error.
+                if ContinuousVoicePolicy.shouldRecycleSilence(continuous: continuous, elapsedMs: elapsed,
+                    maximumMs: maximum, speechMs: speech, minimumSpeechMs: minimum) {
+                    self.vadTask = nil
+                    await self.microphone.cancel()
+                    guard self.captureID == session else { return }
+                    self.status.inputLevel = 0; self.microphoneHealth = nil
+                    self.status.phase = .idle
+                    return
+                }
                 if speech >= minimum && silence >= silenceLimit || elapsed >= maximum {
                     self.vadTask = nil
-                    let text = await self.finishCaptureAndTranscribe()
+                    let text = await self.finishCaptureAndTranscribe(continuous: continuous)
                     if self.broadcastTranscripts, self.captureID == session, let text {
                         NotificationCenter.default.post(name: .jarvisVoiceTranscriptReady, object: nil, userInfo: ["transcript": text])
                     }
                     return
                 }
-                if elapsed >= 8000 && speech == 0 {
+                if !continuous && elapsed >= 8000 && speech == 0 {
                     self.vadTask = nil; await self.microphone.cancel()
                     guard self.captureID == session else { return }
                     self.status.phase = .error; self.status.inputLevel = 0
@@ -185,7 +196,7 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
-    private func finishCaptureAndTranscribe() async -> String? {
+    private func finishCaptureAndTranscribe(continuous: Bool = false) async -> String? {
         guard status.phase == .listening, captureTask == nil else { return nil }
         let session = captureID; status.phase = .transcribing; status.inputLevel = 0
         DiagnosticLog.shared.record(.orbThinking, session: session)
@@ -210,6 +221,11 @@ public final class VoiceCoordinator: ObservableObject {
                     return trimmed
                 } catch {
                     guard self.captureID == session, !Task.isCancelled else { return nil }
+                    if continuous, (error as? VoiceError) == .emptyTranscript {
+                        self.status.lastTranscript = nil; self.status.lastError = nil; self.microphoneHealth = nil
+                        self.status.phase = .idle
+                        return nil
+                    }
                     self.status.phase = .error; self.status.lastTranscript = nil
                     self.status.lastError = (error as? VoiceError) == .emptyTranscript ? "No speech recognized. Check the microphone and selected language, then try again." : error.localizedDescription
                     DiagnosticLog.shared.record((error as? VoiceError) == .emptyTranscript ? .recognitionNoSpeech : .recognitionError, .warning, value: (error as NSError).code)

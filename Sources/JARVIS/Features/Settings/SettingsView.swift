@@ -130,6 +130,9 @@ struct SettingsView: View {
                 GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.35), glowIntensity: 0.85) {
                     VStack(alignment: .leading, spacing: 14) {
                         Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
+                        Toggle("Prefer continuous conversation", isOn: $runtime.prefersContinuousVoice)
+                        Text("Start via the orb or Continuous talk in the composer. JARVIS speaks and listens again after each reply. End the session at any time; the microphone never resumes automatically after lock, sleep or relaunch.")
+                            .font(.caption).foregroundStyle(.secondary)
 
                         Toggle("Allow Fish Audio (remember consent)", isOn: $voice.allowCloudSpeech)
                         Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, local Kokoro is tried before system speech.")

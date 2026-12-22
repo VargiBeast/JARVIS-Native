@@ -85,6 +85,7 @@ struct VoiceStatusChip: View {
 struct PushToTalkButton: View {
     @EnvironmentObject private var runtime: AmbientRuntime
     @State private var held = false
+    @State private var continuousGesture = false
     @EnvironmentObject private var voice: VoiceCoordinator
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var appState: AppState
@@ -100,6 +101,8 @@ struct PushToTalkButton: View {
                     .onChanged { _ in
                         guard !held else { return }
                         held = true
+                        continuousGesture = runtime.prefersContinuousVoice || runtime.continuousVoiceActive
+                        if continuousGesture { runtime.toggleContinuousVoice(); return }
                         if voice.status.phase != .listening
                             && voice.status.phase != .requestingMicrophone
                             && voice.status.phase != .transcribing {
@@ -108,6 +111,7 @@ struct PushToTalkButton: View {
                     }
                     .onEnded { _ in
                         guard held else { return }; held = false
+                        if continuousGesture { continuousGesture = false; return }
                         Task { await finishTalk() }
                     }
             )
@@ -144,6 +148,6 @@ struct PushToTalkButton: View {
             return
         }
         guard let transcript = await voice.endListeningAndTranscribe() else { return }
-        runtime.submit(transcript)
+        runtime.receiveVoiceTranscript(transcript)
     }
 }

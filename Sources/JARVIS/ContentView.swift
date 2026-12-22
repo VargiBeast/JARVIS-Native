@@ -218,8 +218,10 @@ struct ContentView: View {
     }
 
     private var deckBusy: Bool {
-        runtime.contextualBusy || intelligence.isGenerating || runtime.switchingToTarget || runtime.approving ||
-        voice.status.phase != .idle && voice.status.phase != .error
+        let phase = voice.status.phase
+        let voiceBusy = phase != .idle && phase != .error &&
+            !(runtime.continuousVoiceActive && [.listening, .requestingMicrophone].contains(phase))
+        return runtime.contextualBusy || intelligence.isGenerating || runtime.switchingToTarget || runtime.approving || voiceBusy
     }
 
     private var deckKind: DeckPopupKind? {
@@ -342,7 +344,7 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: 13) {
-            Button { runtime.listen() } label: {
+            Button { runtime.pressVoiceButton() } label: {
                 if showDeck {
                     Image(systemName: "waveform.circle")
                         .font(.system(size: 27, weight: .light))
@@ -352,7 +354,7 @@ struct ContentView: View {
                     AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
                         .frame(width: 42, height: 42)
                 }
-            }.buttonStyle(.plain).help("Talk to JARVIS").accessibilityLabel("Talk to JARVIS")
+            }.buttonStyle(.plain).help(runtime.continuousVoiceActive ? "End continuous conversation" : "Talk to JARVIS").accessibilityLabel(runtime.continuousVoiceActive ? "End continuous conversation" : "Talk to JARVIS")
             VStack(alignment: .leading, spacing: 3) {
                 Text("J.A.R.V.I.S.").font(.system(size: 16, weight: .semibold)).tracking(1.7)
                 HStack(spacing: 5) {
@@ -381,6 +383,7 @@ struct ContentView: View {
             Menu {
                 Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
+                Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)
                 Button("Replay startup", systemImage: "play.circle") {
                     showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false
                 }.disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
@@ -402,10 +405,10 @@ struct ContentView: View {
     private var welcome: some View {
         VStack(spacing: 22) {
             Spacer(minLength: 8)
-            Button { runtime.listen() } label: {
+            Button { runtime.pressVoiceButton() } label: {
                 AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
                     .frame(width: 150, height: 150)
-            }.buttonStyle(.plain).help("Start listening")
+            }.buttonStyle(.plain).help(runtime.continuousVoiceActive ? "End continuous conversation" : "Start listening")
             VStack(spacing: 8) {
                 Text(active ? statusText : "Ready when you are.").font(.system(size: 34, weight: .light, design: .rounded))
                 Text("Speak or type. Your assistant, tools and context in one conversation.")

@@ -93,11 +93,7 @@ struct CommandDeck<Popup: View>: View {
             }
             .foregroundStyle(CommandPalette.gold)
             Button {
-                if voice.status.phase == .listening {
-                    Task {
-                        if let transcript = await voice.endListeningAndTranscribe() { runtime.submit(transcript) }
-                    }
-                } else { runtime.listen() }
+                runtime.pressVoiceButton()
             } label: {
                 ZStack {
                     if animationEnabled {
@@ -112,16 +108,17 @@ struct CommandDeck<Popup: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(voice.status.phase == .listening ? "Finish listening" : "Talk to JARVIS")
+            .accessibilityLabel(runtime.continuousVoiceActive ? "End continuous conversation" : voice.status.phase == .listening ? "Finish listening" : "Talk to JARVIS")
             .accessibilityValue(phase.rawValue)
-            .disabled(voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone)
-            .help(voice.status.phase == .listening ? "Finish listening" : "Start listening")
+            .disabled(!runtime.continuousVoiceActive && (voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone))
+            .help(runtime.continuousVoiceActive ? "End continuous conversation" : voice.status.phase == .listening ? "Finish listening" : "Start listening")
             VStack(spacing: 5) {
                 Text("J.A.R.V.I.S.")
                     .font(.system(size: 27, weight: .medium, design: .monospaced))
                     .tracking(4.2).lineLimit(1).minimumScaleFactor(0.65)
                     .foregroundStyle(CommandPalette.ivory)
-                Text(phase == .idle ? "Speak or type a command" :
+                Text(runtime.continuousVoiceActive ? "CONTINUOUS VOICE  ·  " + (phase == .idle ? "READY" : phase.rawValue.uppercased()) :
+                     phase == .idle ? "Speak or type a command" :
                      phase == .requestingMicrophone ? "Requesting microphone" : phase.rawValue.capitalized)
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(CommandPalette.muted)

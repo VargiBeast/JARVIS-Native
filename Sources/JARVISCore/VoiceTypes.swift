@@ -121,6 +121,17 @@ public enum VoicePhase: String, Codable, Sendable, Equatable {
     case idle, requestingMicrophone, listening, transcribing, processing, speaking, error
 }
 
+/// Shared rules for turn-taking, independent of the UI or microphone device.
+public enum ContinuousVoicePolicy {
+    public static func canRearm(active: Bool, suspended: Bool, phase: VoicePhase, busy: Bool) -> Bool {
+        active && !suspended && phase == .idle && !busy
+    }
+
+    public static func shouldRecycleSilence(continuous: Bool, elapsedMs: Int, maximumMs: Int, speechMs: Int, minimumSpeechMs: Int) -> Bool {
+        continuous && elapsedMs >= maximumMs && speechMs < minimumSpeechMs
+    }
+}
+
 public enum TTSEngineKind: String, Codable, Sendable, Equatable, CaseIterable, Identifiable {
     case fishAudio, kokoro, system
     public var id: String { rawValue }

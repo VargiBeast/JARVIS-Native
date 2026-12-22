@@ -41,6 +41,10 @@ public struct NativePreferenceStore {
     public var fastModel: String { defaults.string(forKey: "jarvis.ai.fastModel") ?? "" }
     public func saveFastModel(_ value: String) { defaults.set(value, forKey: "jarvis.ai.fastModel") }
 
+    /// The preference survives restart, but an active microphone session never does.
+    public var prefersContinuousVoice: Bool { defaults.bool(forKey: "jarvis.voice.continuous") }
+    public func saveContinuousVoice(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.voice.continuous") }
+
     public var cloudSpeechAllowed: Bool { defaults.bool(forKey: "jarvis.voice.cloudConsent") }
     public func saveCloudSpeech(_ allowed: Bool) { defaults.set(allowed, forKey: "jarvis.voice.cloudConsent") }
 

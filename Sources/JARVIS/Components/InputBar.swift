@@ -13,7 +13,7 @@ struct InputBar: View {
         intelligence.isGenerating || runtime.contextualBusy || runtime.approving || runtime.switchingToTarget
     }
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !runtime.approving && !runtime.switchingToTarget
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !runtime.approving && !runtime.switchingToTarget && !runtime.voiceSubmissionPending
     }
 
     var body: some View {
@@ -28,7 +28,7 @@ struct InputBar: View {
                     LiveViewPanel().frame(maxHeight: 225)
                 }.padding(12).jarvisGlass(cornerRadius: 19, tint: .cyan.opacity(0.18), glowIntensity: 0.6)
             }
-            if busy || voice.status.phase != .idle || intelligence.emergencyStopped || intelligence.autonomyProgress?.needsApproval == true {
+            if busy || runtime.continuousVoiceActive || voice.status.phase != .idle || intelligence.emergencyStopped || intelligence.autonomyProgress?.needsApproval == true {
                 HStack(spacing: 9) {
                     VoiceStatusChip()
                     if runtime.switchingToTarget || runtime.approving {
@@ -89,18 +89,24 @@ struct InputBar: View {
                     }.menuStyle(.borderlessButton).fixedSize().help("Computer action permissions")
                     Spacer()
                     Button {
-                        if voice.status.phase == .listening {
-                            Task {
-                                if let transcript = await voice.endListeningAndTranscribe() { runtime.submit(transcript) }
-                            }
-                        } else { runtime.listen() }
+                        runtime.toggleContinuousVoice()
                     } label: {
-                        Image(systemName: voice.status.phase == .listening ? "waveform" : "mic")
-                            .font(.system(size: 18)).foregroundStyle(.cyan)
+                        Label(runtime.continuousVoiceActive ? "End continuous" : "Continuous talk",
+                              systemImage: runtime.continuousVoiceActive ? "stop.circle.fill" : "waveform.circle")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(runtime.continuousVoiceActive ? Color.orange : Color.cyan)
+                            .padding(.horizontal, 9).padding(.vertical, 7)
+                            .background((runtime.continuousVoiceActive ? Color.orange : Color.cyan).opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(runtime.continuousVoiceActive ? "End hands-free listening" : "Start hands-free conversation; JARVIS listens again after each reply")
+                    Button { runtime.pressVoiceButton() } label: {
+                        Image(systemName: runtime.continuousVoiceActive ? "stop.fill" : voice.status.phase == .listening ? "waveform" : "mic")
+                            .font(.system(size: 18)).foregroundStyle(runtime.continuousVoiceActive ? Color.orange : Color.cyan)
                             .frame(width: 35, height: 36)
                     }.buttonStyle(.plain)
-                        .disabled(voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone)
-                        .help(voice.status.phase == .listening ? "Finish listening" : "Start voice conversation")
+                        .disabled(!runtime.continuousVoiceActive && (voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone))
+                        .help(runtime.continuousVoiceActive ? "End continuous conversation" : voice.status.phase == .listening ? "Finish listening" : "Start voice conversation")
                     Button(action: send) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 17, weight: .semibold))

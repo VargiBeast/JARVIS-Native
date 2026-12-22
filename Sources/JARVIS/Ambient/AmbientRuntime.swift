@@ -13,6 +13,18 @@ import JARVISServices
 final class AmbientRuntime: ObservableObject {
     private let preferenceStore = NativePreferenceStore()
     @Published private(set) var preferenceSaveError: String?
+    @Published var prefersContinuousVoice = NativePreferenceStore().prefersContinuousVoice {
+        didSet {
+            preferenceStore.saveContinuousVoice(prefersContinuousVoice)
+            if !prefersContinuousVoice && continuousVoiceActive { stopContinuousVoice() }
+        }
+    }
+    /// An explicitly activated conversation. Never persisted or resumed on unlock.
+    @Published private(set) var continuousVoiceActive = false
+    private var acceptsVoiceTranscript = false
+    @Published private(set) var voiceSubmissionPending = false
+    private var voiceSubmissionTask: Task<Void, Never>?
+    private var shouldSpeakReplies: Bool { voice.configuration.autoSpeakEnabled || continuousVoiceActive }
     let appState = AppState()
     let intelligence: ApplicationCore
     let voice: VoiceCoordinator
@@ -84,6 +96,8 @@ final class AmbientRuntime: ObservableObject {
         if let id { intelligence.selectConversation(id) } else { intelligence.createConversation() }
     }
     private func cancelSessionWork() {
+        continuousVoiceActive = false; acceptsVoiceTranscript = false
+        resumeTask?.cancel(); voiceSubmissionTask?.cancel(); voiceSubmissionTask = nil; voiceSubmissionPending = false
         cancelContext(); approvalTask?.cancel(); approving = false
         computerRequest?.cancel(); switchingToTarget = false
         detachCamera(); screenOpen = false; workspace.closeEmbedded(); hud.dismissAll(); generatedWindows.dismissAll()
@@ -163,6 +177,7 @@ final class AmbientRuntime: ObservableObject {
         voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
             guard let self else { return }
+            self.acceptsVoiceTranscript = true
             self.computerRequest?.cancel(); self.approvalTask?.cancel(); self.approving = false; self.switchingToTarget = false
             self.cancelContext(); self.intelligence.stopGeneration()
             self.wake.stop(); self.wakeStatus = "Wake microphone paused during speech"
@@ -193,6 +208,9 @@ final class AmbientRuntime: ObservableObject {
             if self.actionReviews.count >= 60 && self.actionReviews[id] == nil { self.actionReviews.removeAll() }
             self.actionReviews[id] = progress
         }.store(in: &subscriptions)
+        intelligence.$autonomyProgress.map { $0?.needsApproval == true }.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.reconcileWake() }
+        }.store(in: &subscriptions)
         camera.$busy.removeDuplicates().dropFirst().sink { [weak self] busy in
             guard !busy else { return }
             Task { @MainActor in
@@ -200,7 +218,7 @@ final class AmbientRuntime: ObservableObject {
                 self.cameraTurnID = nil
                 if let reply = self.camera.turns.last, reply.id != self.lastCameraReply {
                     self.updateTurn(id, response: reply.answer, state: .complete, image: reply.generated ? self.camera.drawing : nil)
-                    if self.voice.configuration.autoSpeakEnabled { self.voice.speak(reply.answer, permitCloudForUtterance: self.preferences.cloudContextSpeech) }
+                    if self.shouldSpeakReplies { self.voice.speak(reply.answer, permitCloudForUtterance: self.preferences.cloudContextSpeech) }
                 } else {
                     self.updateTurn(id, response: self.camera.problem ?? "Camera request cancelled.", state: .failed)
                 }
@@ -240,7 +258,7 @@ final class AmbientRuntime: ObservableObject {
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: .jarvisVoiceTranscriptReady)
             .compactMap { $0.userInfo?["transcript"] as? String }
-            .sink { [weak self] text in Task { @MainActor in self?.submit(text) } }.store(in: &subscriptions)
+            .sink { [weak self] text in Task { @MainActor in self?.receiveVoiceTranscript(text) } }.store(in: &subscriptions)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             lifecycle.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.suspend() } })
@@ -289,8 +307,53 @@ final class AmbientRuntime: ObservableObject {
             reconcileWake()
         }
     }
+    private var capturingVoice: Bool {
+        [.requestingMicrophone, .listening, .transcribing].contains(voice.status.phase)
+    }
+
+    private var continuousVoiceBusy: Bool {
+        voiceSubmissionPending || intelligence.isGenerating || contextualBusy || camera.busy ||
+        approving || switchingToTarget || intelligence.autonomyProgress?.needsApproval == true
+    }
+
     private func reconcileWake() {
-        resumeTask?.cancel()
+        resumeTask?.cancel(); resumeTask = nil
+        if continuousVoiceActive {
+            wake.stop()
+            // A hardware/recognition/playback error requires an explicit restart.
+            if voice.status.phase == .error {
+                continuousVoiceActive = false; acceptsVoiceTranscript = false
+                wakeStatus = "Continuous voice paused — tap to retry"
+                return
+            }
+            if continuousVoiceBusy && capturingVoice && !voiceSubmissionPending {
+                acceptsVoiceTranscript = false
+                Task { [weak self] in
+                    guard let self, self.continuousVoiceActive, self.continuousVoiceBusy, self.capturingVoice else { return }
+                    await self.voice.cancelListening()
+                }
+            }
+            guard ContinuousVoicePolicy.canRearm(active: started && continuousVoiceActive,
+                suspended: suspended, phase: voice.status.phase, busy: continuousVoiceBusy) else {
+                wakeStatus = continuousVoiceBusy ? "Continuous voice paused · working or awaiting review" : "Continuous voice active · " + voice.status.phase.rawValue.capitalized
+                return
+            }
+            wakeStatus = "Continuous voice · ready"
+            resumeTask = Task { [weak self] in
+                // Let audio playback fully settle before opening the input.
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                guard let self, ContinuousVoicePolicy.canRearm(active: self.started && self.continuousVoiceActive,
+                    suspended: self.suspended, phase: self.voice.status.phase, busy: self.continuousVoiceBusy) else { return }
+                // Phase changes must not cancel an in-progress microphone startup.
+                self.resumeTask = nil
+                self.showVoicePanel = !NSApp.isActive
+                await self.voice.beginListening(continuous: true)
+                // A cancelled recognizer may still be unwinding. Try again only
+                // while the same explicit session remains idle and eligible.
+                if self.continuousVoiceActive && self.voice.status.phase == .idle { self.reconcileWake() }
+            }
+            return
+        }
         guard started, !suspended, preferences.wakeEnabled else {
             wake.stop(); wakeStatus = suspended ? "Suspended" : "Double-clap disabled"; return
         }
@@ -311,16 +374,94 @@ final class AmbientRuntime: ObservableObject {
             } catch { self.wakeStatus = error.localizedDescription }
         }
     }
+    func toggleContinuousVoice() {
+        if continuousVoiceActive { stopContinuousVoice() }
+        else { startContinuousVoice() }
+    }
+
+    private func startContinuousVoice() {
+        guard started, !suspended, !continuousVoiceActive else { return }
+        prefersContinuousVoice = true
+        continuousVoiceActive = true
+        wake.stop(); resumeTask?.cancel()
+        // Switching from a single-turn capture discards that recording before
+        // opening the continuous session. No transcript can escape this switch.
+        if capturingVoice {
+            acceptsVoiceTranscript = false
+            Task { [weak self] in
+                guard let self, self.continuousVoiceActive else { return }
+                await self.voice.cancelListening()
+                self.reconcileWake()
+            }
+        } else if voice.status.phase == .error && !continuousVoiceBusy {
+            Task { [weak self] in
+                guard let self, self.continuousVoiceActive, !self.suspended, !self.continuousVoiceBusy else { return }
+                self.showVoicePanel = !NSApp.isActive
+                await self.voice.beginListening(continuous: true)
+            }
+        } else { reconcileWake() }
+    }
+
+    private func stopContinuousVoice() {
+        continuousVoiceActive = false; acceptsVoiceTranscript = false
+        resumeTask?.cancel(); resumeTask = nil
+        voiceSubmissionTask?.cancel(); voiceSubmissionTask = nil; voiceSubmissionPending = false
+        voice.stopSpeaking()
+        Task { [weak self] in
+            guard let self else { return }
+            await self.voice.cancelListening()
+            self.reconcileWake()
+        }
+    }
+
+    /// Shared by the orb, header and composer. A second press in continuous
+    /// mode ends the session, not just the current utterance.
+    func pressVoiceButton() {
+        if continuousVoiceActive { stopContinuousVoice(); return }
+        if voice.status.phase == .listening {
+            Task { [weak self] in
+                guard let self, let transcript = await self.voice.endListeningAndTranscribe() else { return }
+                self.receiveVoiceTranscript(transcript)
+            }
+        } else { listen() }
+    }
+
     func listen() {
-        guard ![.listening, .requestingMicrophone, .transcribing].contains(voice.status.phase) else { return }
+        if prefersContinuousVoice || continuousVoiceActive { startContinuousVoice(); return }
+        guard !suspended, ![.listening, .requestingMicrophone, .transcribing].contains(voice.status.phase) else { return }
         wake.stop(); cancelContext(); intelligence.stopGeneration(); showVoicePanel = !NSApp.isActive
         Task { await voice.beginListening() }
     }
+    func receiveVoiceTranscript(_ text: String) {
+        guard acceptsVoiceTranscript, voice.status.phase == .processing, voice.status.lastTranscript == text else { return }
+        acceptsVoiceTranscript = false
+        submit(text)
+    }
+
     func submit(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if ["stop", "cancel", "emergency stop"].contains(text.lowercased()) { stopAll(); return }
-        guard !approving, !switchingToTarget, !camera.busy else { return }
+        let voiceCommand = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if ["stop talking", "end conversation", "stop listening", "stop continuous voice"].contains(voiceCommand),
+           continuousVoiceActive { stopContinuousVoice(); return }
+        if ["stop", "cancel", "emergency stop"].contains(voiceCommand) { stopAll(); return }
+        guard !approving, !switchingToTarget, !camera.busy else {
+            voice.markProcessingComplete(); reconcileWake(); return
+        }
+        // Typing while the continuous mic is open must release the input before
+        // the model responds; cancel recognition instead of dispatching two turns.
+        if capturingVoice {
+            guard !voiceSubmissionPending else { return }
+            acceptsVoiceTranscript = false; voiceSubmissionPending = true; resumeTask?.cancel()
+            voiceSubmissionTask = Task { [weak self] in
+                guard let self else { return }
+                await self.voice.cancelListening()
+                guard !Task.isCancelled, !self.suspended else { return }
+                self.voiceSubmissionPending = false; self.voiceSubmissionTask = nil
+                self.submit(text); self.reconcileWake()
+            }
+            return
+        }
         if deckTransientPanelVisible && !contextualBusy && !intelligence.isGenerating && intelligence.autonomyProgress?.needsApproval != true {
             let lower = text.lowercased()
             if ["close it", "close that", "close card", "dismiss panel", "close panel"].contains(lower) {
@@ -385,7 +526,7 @@ final class AmbientRuntime: ObservableObject {
             cancelContext(); contextualResponse = ""; voice.stopSpeaking(); reconcileWake(); return
         }
         voice.markProcessingComplete()
-        guard !contextualBusy, !camera.busy, voice.configuration.autoSpeakEnabled, intelligence.autonomyProgress?.needsApproval != true,
+        guard !contextualBusy, !camera.busy, shouldSpeakReplies, intelligence.autonomyProgress?.needsApproval != true,
               let message = intelligence.activeConversation?.messages.last, message.role == .assistant, message.status == .complete,
               message.id != lastSpoken, !message.content.isEmpty, [.idle, .error, .processing].contains(voice.status.phase) else { reconcileWake(); return }
         lastSpoken = message.id
@@ -413,7 +554,7 @@ final class AmbientRuntime: ObservableObject {
                 guard let self, !Task.isCancelled, self.requestRevision == token else { return }
                 self.updateTurn(id, response: "Here is the generated image.", state: .complete, image: result)
                 self.contextTurnID = nil; self.contextTask = nil; self.contextualBusy = false
-                if self.voice.configuration.autoSpeakEnabled { self.voice.speak("The image is ready.") }
+                if self.shouldSpeakReplies { self.voice.speak("The image is ready.") }
                 self.reconcileWake()
             } catch {
                 guard let self, !Task.isCancelled, self.requestRevision == token else { return }
@@ -444,17 +585,17 @@ final class AmbientRuntime: ObservableObject {
                         self.updateTurn(turn, response: card.speech, state: .complete, document: doc)
                         if !self.mainWindowVisible || self.floatCards { self.generatedWindows.present(doc) }
                     }
-                    if self.voice.configuration.autoSpeakEnabled && !self.intelligence.isGenerating && !self.contextualBusy && self.voice.status.phase == .idle &&
+                    if self.shouldSpeakReplies && !self.intelligence.isGenerating && !self.contextualBusy && self.voice.status.phase == .idle &&
                         !QuietHours(start: self.preferences.quietStart, end: self.preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) {
                         self.voice.speak(card.speech, permitCloudForUtterance: false)
                     }
                 }
             }
-            present([.timer], speak: voice.configuration.autoSpeakEnabled, request: text); return true
+            present([.timer], speak: shouldSpeakReplies, request: text); return true
         }
         for prefix in ["find file ", "find a file named ", "find files named ", "search my documents for "] where lower.hasPrefix(prefix) {
             let term = text.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !term.isEmpty && term.count <= 100 { searchTerm = term; present([.files], speak: voice.configuration.autoSpeakEnabled, request: text); return true }
+            if !term.isEmpty && term.count <= 100 { searchTerm = term; present([.files], speak: shouldSpeakReplies, request: text); return true }
         }
         if WorkspaceIntent.parse(text, hasPanel: false) == .callOwner {
             cancelContext(); intelligence.stopGeneration(); voice.markProcessingComplete()
@@ -468,7 +609,7 @@ final class AmbientRuntime: ObservableObject {
                 guard !Task.isCancelled, self.requestRevision == token else { return }
                 self.updateTurn(turn, response: result.message, state: result.success ? .complete : .failed)
                 self.contextTurnID = nil; self.contextTask = nil; self.contextualBusy = false
-                if self.voice.configuration.autoSpeakEnabled { self.voice.speak(result.message, permitCloudForUtterance: false) }
+                if self.shouldSpeakReplies { self.voice.speak(result.message, permitCloudForUtterance: false) }
                 self.reconcileWake()
             }
             return true
@@ -495,31 +636,31 @@ final class AmbientRuntime: ObservableObject {
             }
             if HUDRequestIntent.revision(text) {
                 if doc.sourceBound {
-                    designPanel(request: text, cards: latest.cards, previous: doc, speak: voice.configuration.autoSpeakEnabled,
+                    designPanel(request: text, cards: latest.cards, previous: doc, speak: shouldSpeakReplies,
                                 forceFloat: HUDRequestIntent.requestsFloating(text), replacing: doc.id)
-                } else { designPanel(request: text, cards: [], previous: doc, speak: voice.configuration.autoSpeakEnabled,
+                } else { designPanel(request: text, cards: [], previous: doc, speak: shouldSpeakReplies,
                                      forceFloat: HUDRequestIntent.requestsFloating(text), replacing: doc.id) }
                 return true
             }
             if ["summarize that", "tell me more", "anything important", "what did that email say"].contains(lower),
                doc.sourceTopics.contains(.mail) {
-                designPanel(request: text, cards: latest.cards, previous: doc, speak: voice.configuration.autoSpeakEnabled)
+                designPanel(request: text, cards: latest.cards, previous: doc, speak: shouldSpeakReplies)
                 return true
             }
         }
         let topics = HUDRequestIntent.contextTopics(text)
-        if !topics.isEmpty { present(topics, speak: voice.configuration.autoSpeakEnabled, request: text); return true }
+        if !topics.isEmpty { present(topics, speak: shouldSpeakReplies, request: text); return true }
         if HUDRequestIntent.explicitlyVisual(text) {
             if HUDRequestIntent.needsUnconnectedPersonalData(text) {
                 updateTurn(beginTurn(text), response: "I don't have an authorized data source for that information. I can design a panel from data you provide, but I won't invent your personal information.", state: .failed)
                 voice.markProcessingComplete(); return true
             }
-            designPanel(request: text, cards: [], speak: voice.configuration.autoSpeakEnabled, forceFloat: HUDRequestIntent.requestsFloating(text))
+            designPanel(request: text, cards: [], speak: shouldSpeakReplies, forceFloat: HUDRequestIntent.requestsFloating(text))
             return true
         }
         if let lastTopic {
             if ["refresh this", "refresh that", "refresh card", "update it"].contains(lower) {
-                present([lastTopic], speak: voice.configuration.autoSpeakEnabled, request: text); return true
+                present([lastTopic], speak: shouldSpeakReplies, request: text); return true
             }
             if ["make it bigger", "expand that", "expand it", "make that panel bigger"].contains(lower) {
                 if let card = toolTurns.last(where: { $0.conversationID == intelligence.activeConversationID && $0.cards.contains(where: { $0.topic == lastTopic }) })?.cards.first(where: { $0.topic == lastTopic }) {
@@ -540,7 +681,7 @@ final class AmbientRuntime: ObservableObject {
                 openWorkspace(lastTopic == .mail ? .mail : .calendar); updateTurn(beginTurn(text), response: "Opened details in this chat.", state: .complete, workspace: workspace.embeddedKind); voice.markProcessingComplete(); return true
             }
             if ["anything important", "summarize that", "tell me more"].contains(lower), lastTopic == .mail {
-                present([.mail], speak: voice.configuration.autoSpeakEnabled, request: text); return true
+                present([.mail], speak: shouldSpeakReplies, request: text); return true
             }
         }
         cancelContext(); contextualResponse = ""
