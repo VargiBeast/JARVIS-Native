@@ -22,7 +22,7 @@ public protocol MicrophoneCapturing: AnyObject, Sendable {
 public extension MicrophoneCapturing { func health() async -> MicrophoneHealth? { nil } }
 
 /// Each capture owns its own buffer store; a late callback can never write into a new session.
-private final class PCMBufferStore: @unchecked Sendable {
+final class PCMBufferStore: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
     private var active = true
@@ -31,7 +31,12 @@ private final class PCMBufferStore: @unchecked Sendable {
     private let maxFrames: Int
     init(rate: Double) { maxFrames = Int(min(rate, 192_000) * 65) }
 
-    func append(_ buffer: AVAudioPCMBuffer) {
+    // This closure runs on AVFAudio's queue, outside MicrophoneService isolation.
+    func makeCallback() -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
+        { @Sendable [self] buffer, _ in append(buffer) }
+    }
+
+    private func append(_ buffer: AVAudioPCMBuffer) {
         let frames = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
         guard frames > 0, channels > 0 else { return }
         let stride = buffer.format.isInterleaved ? channels : 1
@@ -147,7 +152,7 @@ public actor MicrophoneService: MicrophoneCapturing {
         }
         deviceName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "System default input"
         let buffers = PCMBufferStore(rate: actual.sampleRate)
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in buffers.append(buffer) }
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: buffers.makeCallback())
         engine = audio; store = buffers; format = actual
         do { audio.prepare(); try audio.start() }
         catch { cleanup(); throw VoiceError.recordingFailed("Audio engine did not start: \(error.localizedDescription)") }

@@ -4,7 +4,7 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 1.0.2** · [Release notes](docs/RELEASE-1.0.2.md) · [Verification](docs/VERIFICATION.md)
+**JARVIS Native 1.0.3** · [Release notes](docs/RELEASE-1.0.3.md) · [Verification](docs/VERIFICATION.md)
 
 ## Install the Mac app
 

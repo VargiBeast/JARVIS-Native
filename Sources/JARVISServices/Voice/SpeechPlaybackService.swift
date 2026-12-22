@@ -88,7 +88,7 @@ public actor SpeechPlaybackService: SpeechPlaying {
             data = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { cont in
                     guard render.attach(cont) else { cont.resume(throwing: CancellationError()); return }
-                    synthesizer.write(utterance) { buffer in render.receive(buffer) }
+                    synthesizer.write(utterance) { @Sendable buffer in render.receive(buffer) }
                 }
             } onCancel: { render.fail(CancellationError()) }
         } catch {
