@@ -61,6 +61,7 @@ final class AmbientRuntime: ObservableObject {
 
     let camera = CameraStudio()
     @Published private(set) var toolTurns: [SessionToolTurn] = []
+    @Published private(set) var submissionRevision: UInt64 = 0
     @Published var cameraOpen = false
     @Published var cameraAttached = false
     @Published var cameraCloudConsent = false
@@ -331,6 +332,7 @@ final class AmbientRuntime: ObservableObject {
         guard !text.isEmpty else { return }
         if ["stop", "cancel", "emergency stop"].contains(text.lowercased()) { stopAll(); return }
         guard !approving, !switchingToTarget, !camera.busy else { return }
+        submissionRevision &+= 1
         cancelContext(); contextualResponse = ""; voice.stopSpeaking()
         if ["share screen", "open live view", "start screen sharing"].contains(text.lowercased()) {
             screenOpen = true

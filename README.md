@@ -27,6 +27,10 @@ bash scripts/run-m7.sh
 
 The launcher builds and opens a fresh development bundle. It prints the commit, version and bundle path. See [build and acceptance](BUILD.md) for backups, permissions and testing before release.
 
+## Cinematic command deck
+
+JARVIS opens with a short, skippable native ignition sequence and a live command deck. Its procedural particle core responds to actual microphone and playback levels; Mac traces come from measured CPU, memory and disk samples. The deck displays authenticated phone reports with their freshness and the configured model, voice and activity status. Use **Chat / Deck** in the header to switch views, and **Replay startup** or **Cinematic startup** in the top-right menu. Reduce Motion skips the intro and pauses particle animation. No service connection or permission is added by the deck.
+
 ## One assistant, one conversation
 
 | Ask JARVIS | What it does |
