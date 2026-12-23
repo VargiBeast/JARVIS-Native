@@ -145,7 +145,15 @@ jobs:
           fi
           echo >> release-notes.md
           cat "docs/RELEASE-$VERSION.md" >> release-notes.md
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          # Create the tag first. GitHub refuses `gh release create --target SHA`
+          # with GITHUB_TOKEN when that SHA changed workflow files and is no
+          # longer a branch tip. An existing tag is a ref, so the release can
+          # still be published for the commit that was built.
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "JARVIS Native $VERSION (Apple Silicon)" \
             --notes-file release-notes.md "${flags[@]}" \
             dist/*.zip dist/*.dmg dist/*.sha256

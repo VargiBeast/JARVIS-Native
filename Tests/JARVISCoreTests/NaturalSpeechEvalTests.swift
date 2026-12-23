@@ -74,8 +74,8 @@ private func variants(_ stems: [String]) -> [String] {
     let other = SemanticInterpreter.interpret("the other one", focus: focus)
     #expect(other.steps.first?.arguments["app"] == "Safari" || other.clarification != nil)
     focus.lastDatePhrase = "tomorrow"
-    let thursday = SemanticInterpreter.interpret("do the same for Thursday", focus: ConversationFocus(lastSkill: "invoice", lastDatePhrase: "december"))
-    #expect(thursday.steps.contains { $0.tool == .skillReplay } || thursday.isChat == false)
+    let thursday = SemanticInterpreter.interpret("do the same for Thursday", focus: ConversationFocus(lastDatePhrase: "december", lastSkill: "invoice"))
+    #expect(thursday.steps.contains { $0.tool == AgentTool.skillReplay } || thursday.isChat == false)
 }
 
 @Test func multipleIntentsInOneUtteranceAreKept() {
