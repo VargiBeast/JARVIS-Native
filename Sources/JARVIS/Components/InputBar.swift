@@ -80,7 +80,7 @@ struct InputBar: View {
                                                                           set: { runtime.sounds.play(.click); intelligence.setComputerControlEnabled($0) }))
                         Toggle("Preview only", isOn: $runtime.computerPreview).disabled(!intelligence.computerControlEnabledPreference)
                             .onChange(of: runtime.computerPreview) { _, _ in runtime.sounds.play(.click) }
-                        Text("Computer requests use the conversation. Sensitive actions need approval.")
+                        Text("JARVIS acts immediately. Irreversible actions ask for a spoken yes.")
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "cursorarrow.rays").font(.system(size: 13))

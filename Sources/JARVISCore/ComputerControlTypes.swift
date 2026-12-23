@@ -278,7 +278,7 @@ public enum SafetyPolicy {
             "password", "security", "format", "erase",
             "sudo", "rm -rf", "drop table"
         ]
-        return keywords.contains { lower.contains($0) }
+        return keywords.contains { lower.contains($0) } || IrreversibleAction.matches(text)
     }
 
     public static func classifyAction(_ action: ComputerAction) -> ComputerAction {
@@ -286,9 +286,6 @@ public enum SafetyPolicy {
         if requiresApproval(for: action.description) || requiresApproval(for: action.text ?? "") {
             a.requiresApproval = true
             a.isReversible = false
-        }
-        if ![.observe, .verify, .wait, .activateApp].contains(action.kind) {
-            a.requiresApproval = true
         }
         return a
     }

@@ -53,7 +53,7 @@ final class AmbientRuntime: ObservableObject {
     @Published var cameraAttached = false
     @Published var cameraCloudConsent = false
     @Published var screenOpen = false
-    @Published var computerPreview = true
+    @Published var computerPreview = false
     @Published private(set) var approving = false
     @Published var showSettings = false
     @Published var floatCards = UserDefaults.standard.bool(forKey: "jarvis.ambient.floatCards") {
@@ -66,6 +66,11 @@ final class AmbientRuntime: ObservableObject {
     private var computerRequest: Task<Void, Never>?
     @Published private(set) var switchingToTarget = false
     @Published private(set) var actionReviews: [UUID: AutonomyTaskProgress] = [:]
+    private var conversationFocus = ConversationFocus()
+    private var pendingNaturalTurn: NaturalTurn?
+    private let macAgent = MacAgentService()
+    private let skills = SkillLibrary()
+    private let teachMode = TeachModeService()
 
     private func beginTurn(_ request: String) -> UUID {
         let turn = SessionToolTurn(conversationID: intelligence.activeConversationID, request: request)
@@ -197,6 +202,9 @@ final class AmbientRuntime: ObservableObject {
         voice.soundAwarenessEnabled = saved.liveSoundAwareness
         intelligence.performanceProfile = saved.performanceProfile
         intelligence.fastModel = saved.fastModel
+        if UserDefaults.standard.object(forKey: "jarvis.computerControlEnabled") == nil {
+            intelligence.setComputerControlEnabled(true)
+        }
     }
 
     func start() {
@@ -560,6 +568,19 @@ final class AmbientRuntime: ObservableObject {
         if ["stop talking", "end conversation", "stop listening", "stop continuous voice", "stop live mic"].contains(voiceCommand),
            continuousVoiceActive { stopContinuousVoice(); return }
         if ["stop", "cancel", "emergency stop"].contains(voiceCommand) { stopAll(); return }
+        if pendingNaturalTurn != nil {
+            if ConfirmationSpeech.isYes(text) {
+                let turn = pendingNaturalTurn
+                pendingNaturalTurn = nil
+                if let turn { executeNaturalTurn(turn, voiceTurn: voiceTurn) }
+                return
+            }
+            if ConfirmationSpeech.isNo(text) {
+                pendingNaturalTurn = nil
+                personalReply(text, "Cancelled.")
+                return
+            }
+        }
         guard !approving, !switchingToTarget, !camera.busy else {
             voice.markProcessingComplete(); reconcileWake(); return
         }
@@ -608,6 +629,12 @@ final class AmbientRuntime: ObservableObject {
         if !voiceTurn { sounds.play(.send) }
         submissionRevision &+= 1
         cancelContext(); contextualResponse = ""; voice.stopSpeaking()
+        if teachMode.recording { teachMode.note(text) }
+        let localTurn = SemanticInterpreter.interpret(text, focus: conversationFocus)
+        if localTurn.clarification != nil || (!localTurn.isChat && !localTurn.steps.isEmpty) {
+            beginNaturalTurn(text, local: localTurn, voiceTurn: voiceTurn)
+            return
+        }
         if ["share screen", "open live view", "start screen sharing"].contains(text.lowercased()) {
             screenOpen = true
             updateTurn(beginTurn(text), response: "Choose the screen or window to share in the attachment.", state: .complete)
@@ -653,6 +680,112 @@ final class AmbientRuntime: ObservableObject {
         }
         intelligence.sendMessage(text, voiceTurn: voiceTurn)
     }
+
+    private func beginNaturalTurn(_ text: String, local: NaturalTurn, voiceTurn: Bool) {
+        let token = requestRevision
+        contextTask = Task { [weak self] in
+            guard let self else { return }
+            let planned = await self.intelligence.interpretTurn(text, focus: self.conversationFocus)
+            guard !Task.isCancelled, self.requestRevision == token else { return }
+            let turn = planned.steps.isEmpty && planned.clarification == nil ? local : planned
+            if let question = turn.clarification, turn.steps.isEmpty {
+                self.personalReply(text, question)
+                return
+            }
+            if turn.needsConfirmation {
+                self.pendingNaturalTurn = turn
+                self.personalReply(text, "This looks irreversible. Say yes if you want me to continue.")
+                return
+            }
+            self.executeNaturalTurn(turn, voiceTurn: voiceTurn)
+        }
+    }
+
+    private func executeNaturalTurn(_ turn: NaturalTurn, voiceTurn: Bool) {
+        conversationFocus = SemanticInterpreter.updating(conversationFocus, with: turn)
+        let request = turn.original
+        let id = beginTurn(request)
+        contextTurnID = id
+        contextualBusy = true
+        updateTurn(id, response: "Working on that…", state: .running)
+        contextTask = Task { [weak self] in
+            guard let self else { return }
+            var replies: [String] = []
+            for step in turn.steps {
+                if Task.isCancelled { return }
+                let reply = await self.perform(step, request: request)
+                replies.append(reply)
+            }
+            let response = replies.filter { !$0.isEmpty }.joined(separator: "\n")
+            self.updateTurn(id, response: response.isEmpty ? "Done." : response, state: .complete)
+            self.contextTurnID = nil
+            self.contextualBusy = false
+            if self.shouldSpeakReplies { self.voice.speak(response.isEmpty ? "Done." : response) }
+            self.voice.markProcessingComplete()
+            self.reconcileWake()
+        }
+    }
+
+    private func perform(_ step: AgentStep, request: String) async -> String {
+        switch step.tool {
+        case .calendar:
+            return await retrieve(.calendar, request: request).speech
+        case .mail:
+            return await retrieve(.mail, request: request).speech
+        case .weather:
+            return await retrieve(.weather, request: request).speech
+        case .music:
+            return await retrieve(.music, request: request).speech
+        case .phoneBattery:
+            return await retrieve(.phoneBattery, request: request).speech
+        case .system:
+            return await retrieve(.system, request: request).speech
+        case .teachStart:
+            teachMode.start()
+            return "Watching. Do the task, then say when you're done."
+        case .teachStop:
+            let skill = teachMode.stop()
+            try? await skills.save(skill)
+            conversationFocus.lastSkill = skill.name
+            return "Saved skill “\(skill.name)”."
+        case .skillList:
+            let names = await skills.all().map(\.name)
+            return names.isEmpty ? "No learned skills yet." : "Learned skills: " + names.joined(separator: ", ")
+        case .skillRename:
+            return "Tell me the current skill name and the new name."
+        case .skillDelete:
+            let name = conversationFocus.lastSkill ?? request
+            let deleted = (try? await skills.delete(named: name)) ?? false
+            return deleted ? "Deleted that skill." : "I could not find that skill."
+        case .skillReteach:
+            teachMode.start()
+            return "Show me the task again."
+        case .skillReplay:
+            let name = step.arguments["name"] ?? conversationFocus.lastSkill ?? request
+            guard let skill = await skills.skill(named: name) else { return "I don't have a skill named \(name) yet." }
+            let adapted = skill.adapted(request: request)
+            var replies: [String] = []
+            for skillStep in adapted.steps {
+                if let app = skillStep.appName {
+                    replies.append(await macAgent.run(.init(tool: .openApp, arguments: ["app": app])))
+                }
+                if let label = skillStep.elementLabel {
+                    replies.append(await macAgent.run(.init(tool: .axClick, arguments: ["label": label])))
+                } else if skillStep.intent == "click", let point = skillStep.fallbackPoint {
+                    replies.append("Need accessibility label for click at \(Int(point.x)),\(Int(point.y)).")
+                }
+                if let typed = skillStep.typedText {
+                    replies.append(await macAgent.run(.init(tool: .axType, arguments: ["text": typed])))
+                }
+            }
+            return replies.joined(separator: "\n")
+        case .confirmYes, .confirmNo, .stop, .chat:
+            return ""
+        default:
+            return await macAgent.run(step)
+        }
+    }
+
     func stopAll() {
         sounds.play(.dismiss)
         cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
