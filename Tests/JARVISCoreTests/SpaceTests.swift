@@ -17,13 +17,29 @@ import Testing
     var motion = SpaceMotion()
     motion.orbit(x: 9, y: -9)
     #expect(motion.goal.yaw == 1.35 && motion.goal.pitch == -0.8)
-    let place = SpaceOrbit.position(index: 1, count: 3, time: 4)
+    let place = SpaceOrbit.moon(index: 1, count: 3, time: 4, around: SpaceCore.missions.place)
     motion.goal.target = place; motion.goal.distance = 2.4
     for _ in 0..<240 { motion.step(1.0 / 60) }
     let seen = try #require(motion.camera.project(place))
     #expect(abs(seen.x) < 0.01 && abs(seen.y) < 0.01 && seen.scale > 2.3)
     motion.reset(); motion.step(0, instantly: true)
     #expect(motion.camera == SpaceCamera())
+}
+
+@Test func everyCoreFitsTheWindowAndKeepsItsDistance() throws {
+    // Small, normal and full screen windows.
+    for (width, height) in [(760.0, 430.0), (1100, 510), (1920, 900)] {
+        let unit = min(380, max(140, height - 150)) * 0.25, middle = height * 0.45
+        let spread = SpaceCore.spread(width: width, above: middle, below: height - middle, unit: unit)
+        var seen: [(x: Double, y: Double)] = []
+        for core in SpaceCore.allCases {
+            let point = try #require(SpaceCamera().project(core.position(across: spread.across, down: spread.down, time: 0)))
+            let x = width / 2 + point.x * unit, y = middle + point.y * unit
+            #expect(x > 40 && x < width - 40 && y > 20 && y < height - 20, "\(core) at \(x), \(y) in \(width)x\(height)")
+            for other in seen { #expect(hypot(x - other.x, y - other.y) > 70) }
+            seen.append((x, y))
+        }
+    }
 }
 
 @Test func missionsThatNeedYouAreAlwaysShown() {
@@ -73,5 +89,5 @@ private func hand(_ x: Double, _ y: Double, gap: Double, fingers: Int = 0) -> Ha
 @Test func theSpaceShaderCompiles() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { return }
     let library = try device.makeLibrary(source: SpaceShader.source, options: nil)
-    for name in ["spaceCore", "spaceRing", "spaceStar", "spaceMission", "spaceLight"] { #expect(library.makeFunction(name: name) != nil) }
+    for name in ["spaceCore", "spaceRing", "spaceStar", "spaceArea", "spaceLight"] { #expect(library.makeFunction(name: name) != nil) }
 }

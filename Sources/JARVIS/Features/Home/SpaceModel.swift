@@ -5,7 +5,7 @@ import JARVISServices
 /// Shared state of the 3D space. The renderer moves it forward; labels read the same positions.
 @MainActor
 final class SpaceModel: ObservableObject {
-    @Published private(set) var focused: UUID?
+    @Published private(set) var focused: SpaceCore?
     @Published private(set) var missions: [Mission] = []
     @Published private(set) var viewMoved = false
     @Published private(set) var handsOn = false
@@ -41,13 +41,16 @@ final class SpaceModel: ObservableObject {
     func update(_ all: [Mission]) {
         let next = SpaceOrbit.visible(all)
         if next != missions { missions = next }
-        if let focused, !next.contains(where: { $0.id == focused }) { leave() }
+    }
+    func position(_ place: SpaceCore) -> SpaceVector {
+        let spread = SpaceCore.spread(width: size.width, above: core.midY, below: size.height - core.midY, unit: unit)
+        return place.position(across: spread.across, down: spread.down, time: orbitTime)
     }
     func position(_ id: UUID) -> SpaceVector? {
-        missions.firstIndex { $0.id == id }.map { SpaceOrbit.position(index: $0, count: missions.count, time: orbitTime) }
+        missions.firstIndex { $0.id == id }.map { SpaceOrbit.moon(index: $0, count: missions.count, time: orbitTime, around: position(.missions)) }
     }
-    func screen(_ id: UUID) -> (point: CGPoint, scale: Double)? {
-        guard let position = position(id), let seen = motion.camera.project(position) else { return nil }
+    func screen(_ position: SpaceVector) -> (point: CGPoint, scale: Double)? {
+        guard let seen = motion.camera.project(position) else { return nil }
         return (CGPoint(x: center.x + seen.x * unit, y: center.y + seen.y * unit), seen.scale)
     }
 
@@ -55,9 +58,9 @@ final class SpaceModel: ObservableObject {
         let seconds = min(0.1, max(0, now - (lastStep ?? now)))
         lastStep = now
         if !hovering && !still { orbitTime += seconds }
-        if let focused, let place = position(focused) { motion.goal.target = place }
+        if let focused { motion.goal.target = position(focused) }
         motion.step(seconds, instantly: still)
-        let goal = focused == nil ? CGPoint(x: core.midX, y: core.midY) : CGPoint(x: size.width * 0.34, y: size.height * 0.5)
+        let goal = focused == nil ? CGPoint(x: core.midX, y: core.midY) : CGPoint(x: (size.width - SpaceModel.panel(size.width)) / 2, y: size.height * 0.5)
         // While nothing is focused the core must sit exactly in its place, also when the window is resized.
         let away = abs(goal.x - center.x) + abs(goal.y - center.y)
         let share = still || center == .zero || focused == nil && away < 1 ? 1 : 1 - exp(-seconds * 7)
@@ -67,10 +70,13 @@ final class SpaceModel: ObservableObject {
         work += ((busy ? 1 : 0) - work) * (1 - exp(-seconds * 3))
     }
 
-    func fly(to id: UUID) {
-        guard missions.contains(where: { $0.id == id }) else { return }
-        focused = id; hovering = false
-        motion.goal.yaw = 0.25; motion.goal.pitch = -0.1; motion.goal.distance = 2.4
+    /// How much of the window the open core's content takes.
+    static func panel(_ width: Double) -> Double { min(820, max(470, width * 0.68)) }
+
+    func fly(to place: SpaceCore) {
+        focused = place; hovering = false
+        // Leaves the middle of the space in view behind the core.
+        motion.goal.yaw = place.place.x < 0 ? -0.3 : 0.3; motion.goal.pitch = -0.08; motion.goal.distance = 2.3
         viewMoved = false
     }
     func leave() { focused = nil; motion.reset(); viewMoved = false }
@@ -110,18 +116,18 @@ final class SpaceModel: ObservableObject {
             case .zoom(let factor): zoom(factor)
             case .tap(let place):
                 let point = CGPoint(x: stretch(place.x) * size.width, y: stretch(place.y) * size.height)
-                if focused == nil, let id = nearest(point) { fly(to: id) }
+                if focused == nil, let place = nearest(point) { fly(to: place) }
             case .palm: if focused != nil { leave() } else { onPalm?() }
             }
         }
     }
     private func stretch(_ value: Double) -> Double { min(1, max(0, (value - 0.2) / 0.6)) }
-    private func nearest(_ point: CGPoint) -> UUID? {
-        var best: (id: UUID, distance: Double)?
-        for mission in missions {
-            guard let place = screen(mission.id)?.point else { continue }
+    private func nearest(_ point: CGPoint) -> SpaceCore? {
+        var best: (id: SpaceCore, distance: Double)?
+        for area in SpaceCore.allCases {
+            guard let place = screen(position(area))?.point else { continue }
             let distance = hypot(place.x - point.x, place.y - point.y)
-            if distance < min(110, best?.distance ?? 110) { best = (mission.id, distance) }
+            if distance < min(110, best?.distance ?? 110) { best = (area, distance) }
         }
         return best?.id
     }

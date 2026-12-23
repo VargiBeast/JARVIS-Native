@@ -3,6 +3,8 @@ import JARVISCore
 import JARVISServices
 
 struct SettingsView: View {
+    /// Set inside a core, where only the settings that belong there are shown.
+    var area: SpaceCore?
     @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
@@ -23,50 +25,33 @@ struct SettingsView: View {
     @State private var confirmRemoval = false
     @State private var diagnostics = false
 
-    @AppStorage("jarvis.settings.category") private var category = SettingsCategory.interface
+    @AppStorage("jarvis.settings.group") private var chosen = SettingsGroup.general
     @State private var query = ""
     @State private var advancedVoice = false
+    @State private var open: Set<SettingsCategory> = []
 
-    private var results: [SettingsCategory] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = term.split(whereSeparator: \.isWhitespace).map(String.init)
-        return SettingsCategory.allCases.filter { item in
+    private var group: SettingsGroup { area.map(SettingsGroup.init) ?? chosen }
+    private var searching: Bool { area == nil && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// A search looks through every group at once.
+    private var parts: [SettingsCategory] {
+        guard searching else { return group.parts }
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return SettingsGroup.allCases.flatMap(\.parts).filter { item in
             let index = item.title + " " + item.detail + " " + item.keywords
             return words.allSatisfy { index.localizedCaseInsensitiveContains($0) }
         }
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            if geometry.size.width >= 640 {
+        Group {
+            if area != nil { detailPane }
+            else {
                 HStack(spacing: 0) {
                     sidebar
                     Divider()
                     detailPane
-                }
-            } else {
-                VStack(spacing: 0) {
-                    HStack {
-                        searchField
-                        if results.isEmpty {
-                            Text("No matching categories").foregroundStyle(.secondary)
-                        } else {
-                            Picker("Category", selection: $category) {
-                                ForEach(results) { item in Text(item.title).tag(item) }
-                            }
-                            .labelsHidden()
-                            .onChange(of: category) { _, _ in runtime.sounds.play(.navigate) }
-                        }
-                    }
-                    .padding(12)
-                    Divider()
-                    detailPane
-                }
+                }.frame(idealWidth: 920, idealHeight: 620)
             }
-        }
-        .frame(idealWidth: 920, idealHeight: 620)
-        .onChange(of: query) { _, _ in
-            if !results.contains(category), let first = results.first { category = first }
         }
         .sheet(isPresented: $diagnostics) { DiagnosticLogView() }
         .onAppear {
@@ -78,6 +63,7 @@ struct SettingsView: View {
                 voice.configuration.fishVoiceID = JARVISVoiceIDs.fishPrimary
             }
             voice.refreshCredentialStatus()
+            open = Set(group.parts.prefix(1))
             Task { await intelligence.refreshLocalModels() }
         }
     }
@@ -97,29 +83,25 @@ struct SettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
             searchField
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(results) { item in
-                        Button {
-                            runtime.sounds.play(.navigate)
-                            category = item
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: item.icon)
-                                    .font(.system(size: 14, weight: .medium))
-                                    .frame(width: 20)
-                                    .foregroundStyle(category == item ? CommandPalette.gold : Color.secondary)
-                                Text(item.title).font(.system(size: 13, weight: category == item ? .semibold : .regular))
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 9).padding(.horizontal, 10)
-                            .background(category == item ? CommandPalette.gold.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(SettingsGroup.allCases) { item in
+                    let picked = !searching && chosen == item
+                    Button {
+                        runtime.sounds.play(.navigate)
+                        query = ""; chosen = item; open = Set(item.parts.prefix(1))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon).font(.system(size: 14, weight: .medium)).frame(width: 22)
+                                .foregroundStyle(picked ? CommandPalette.gold : Color.secondary)
+                            Text(item.title).font(.system(size: 14, weight: picked ? .semibold : .regular))
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(category == item ? .isSelected : [])
+                        .padding(.vertical, 9).padding(.horizontal, 10)
+                        .background(picked ? CommandPalette.gold.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
                     }
-                    if results.isEmpty { Text("No matching categories").font(.caption).foregroundStyle(.secondary).padding(8) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(picked ? .isSelected : [])
                 }
             }
             Spacer(minLength: 0)
@@ -132,26 +114,52 @@ struct SettingsView: View {
 
     private var detailPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Label(category.title, systemImage: category.icon).font(.title2.weight(.semibold))
-                Text(category.detail).font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                if area == nil {
+                    Text(searching ? "Results" : group.title).font(.title2.weight(.semibold)).padding(.bottom, 4)
+                }
                 if let issue = runtime.preferenceSaveError {
                     Label(issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                 }
-                pageContent
-                Label("Changes save automatically unless an Apply or Save button is shown.", systemImage: "checkmark.circle")
-                    .font(.caption).foregroundStyle(.secondary)
+                if parts.isEmpty { Text("No setting matches “\(query)”.").foregroundStyle(.secondary) }
+                ForEach(parts) { part in
+                    // A single part needs no lid.
+                    if parts.count > 1 { lid(part) }
+                    if parts.count == 1 || searching || open.contains(part) { page(part).padding(.bottom, 8) }
+                }
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: 700, alignment: .leading)
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .id(category)
+        .id(searching ? "search" : group.rawValue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var pageContent: some View {
-        switch category {
+    private func lid(_ part: SettingsCategory) -> some View {
+        let shown = searching || open.contains(part)
+        return Button {
+            if open.contains(part) { open.remove(part) } else { open.insert(part) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: part.icon).foregroundStyle(CommandPalette.gold).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(part.title).font(.headline)
+                    Text(part.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if !searching { Image(systemName: "chevron.right").rotationEffect(.degrees(shown ? 90 : 0)).foregroundStyle(.secondary) }
+            }
+            .padding(12)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(shown ? "Open" : "Closed")
+    }
+
+    @ViewBuilder private func page(_ part: SettingsCategory) -> some View {
+        switch part {
         case .interface: interfacePage
         case .sound: soundPage
         case .voice: voicePage
@@ -511,6 +519,26 @@ struct SettingsView: View {
     }
 }
 
+/// Seven places, with the same names as the cores in the space.
+private enum SettingsGroup: String, CaseIterable, Identifiable {
+    case general, today, memory, devices, missions, mind, voice
+    var id: String { rawValue }
+    init(_ area: SpaceCore) { self = SettingsGroup(rawValue: area.rawValue) ?? .general }
+    var title: String { rawValue.capitalized }
+    var icon: String { SpaceCore(rawValue: rawValue)?.icon ?? "gearshape" }
+    var parts: [SettingsCategory] {
+        switch self {
+        case .general: [.interface, .ambient, .updates, .diagnostics]
+        case .today: [.briefing, .privacy]
+        case .memory: [.observer]
+        case .devices: [.devices, .phone]
+        case .missions: [.control]
+        case .mind: [.provider, .council, .performance]
+        case .voice: [.voice, .hearing, .sound]
+        }
+    }
+}
+
 private enum SettingsCategory: String, CaseIterable, Identifiable {
     case interface, observer, hearing, control, council, voice, sound, provider, performance, briefing, privacy, devices, phone, ambient, updates, diagnostics
     var id: String { rawValue }
@@ -519,12 +547,12 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .interface: "Appearance"
         case .sound: "Sound"
         case .voice: "Voice & Mic"
-        case .provider: "AI Provider"
-        case .performance: "Performance"
+        case .provider: "AI Model"
+        case .performance: "Speed"
         case .phone: "Calls & Messages"
-        case .ambient: "Desktop & Wake"
-        case .devices: "Devices"
-        case .privacy: "Privacy & Data"
+        case .ambient: "Startup & Wake"
+        case .devices: "iPhone & Watch"
+        case .privacy: "Mail, Calendar & Sources"
         case .briefing: "Briefing & Alerts"
         case .updates: "Software Update"
         case .observer: "Observer & Memory"
@@ -563,9 +591,9 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .performance: "Model speed, memory and response quality."
         case .phone: "Set up your SIP account, trusted contacts, calls and messages."
         case .ambient: "Desktop panels, double-clap wake and launch at login."
-        case .devices: "Pair an iPhone and see its latest battery report."
-        case .privacy: "Control which connected data and services JARVIS can access."
-        case .briefing: "Configure the daily briefing, reminders and quiet hours."
+        case .devices: "Pair your iPhone, reach JARVIS away from home and approve steps."
+        case .privacy: "Which of your data JARVIS may read."
+        case .briefing: "The daily briefing, notices and quiet hours."
         case .updates: "Check and install new releases in place."
         case .observer: "What JARVIS may see, save and learn from."
         case .hearing: "What JARVIS may hear, and who gets the sound."

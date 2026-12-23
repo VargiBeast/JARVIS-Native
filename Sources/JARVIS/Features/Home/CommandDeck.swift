@@ -43,7 +43,7 @@ struct CommandDeck<Popup: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let side = min(208, max(166, geometry.size.width * 0.205))
-            let coreSize = min(410, max(140, geometry.size.height - 140))
+            let coreSize = usesSpace ? min(380, max(140, geometry.size.height - 150)) : min(410, max(140, geometry.size.height - 140))
             let placement = popupKind.map { DeckPopupPlacement.fit(kind: $0, availableWidth: Double(geometry.size.width)) }
             let panelHeight = max(260, geometry.size.height - 28)
             ScrollView {
@@ -61,7 +61,7 @@ struct CommandDeck<Popup: View>: View {
                         if let placement, placement.side == .leading {
                             popup().frame(width: CGFloat(placement.width), height: panelHeight)
                                 .transition(panelTransition)
-                        } else if placement == nil || placement?.keepOppositeColumn == true {
+                        } else if !usesSpace && (placement == nil || placement?.keepOppositeColumn == true) {
                             VStack(spacing: 9) {
                                 telemetry
                                 devicePanel
@@ -72,7 +72,7 @@ struct CommandDeck<Popup: View>: View {
                         if let placement, placement.side == .trailing {
                             popup().frame(width: CGFloat(placement.width), height: panelHeight)
                                 .transition(panelTransition)
-                        } else if placement == nil || placement?.keepOppositeColumn == true {
+                        } else if !usesSpace && (placement == nil || placement?.keepOppositeColumn == true) {
                             VStack(spacing: 9) {
                                 clockPanel
                                 services
@@ -93,18 +93,22 @@ struct CommandDeck<Popup: View>: View {
             if usesSpace && animationEnabled {
                 GeometryReader { geometry in
                     SpaceStage(model: runtime.space, core: anchor.map { geometry[$0] }, level: level, busy: phase == .processing,
-                               failed: phase == .error, showsMissions: showsMissions, unavailable: { spaceFailed = true })
+                               failed: phase == .error, showsAreas: showsAreas, unavailable: { spaceFailed = true })
                 }
             }
         }
-        .overlay { if usesSpace && !awaitingLaunch { SpaceOverlay(model: runtime.space, center: runtime.missions, showsMissions: showsMissions) } }
+        .overlay {
+            if !awaitingLaunch {
+                SpaceOverlay(model: runtime.space, center: runtime.missions, battery: battery, drawn: usesSpace, showsAreas: showsAreas)
+            }
+        }
         .onReceive(runtime.space.$focused) { id in
             if reduced { focused = id != nil } else { withAnimation(.easeOut(duration: 0.3)) { focused = id != nil } }
         }
         .onReceive(runtime.space.$viewMoved) { viewMoved = $0 }
         // Anything new to read or approve brings the deck back.
         .onChange(of: popupKind) { _, kind in if kind != nil { runtime.space.leave() } }
-        .onChange(of: usesSpace) { _, on in if !on { runtime.space.leave(); runtime.space.stopHands() } }
+        .onChange(of: usesSpace) { _, on in if !on { runtime.space.stopHands() } }
         .onDisappear { runtime.space.leave(); runtime.space.stopHands() }
         .animation(reduced ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: popupKind)
         .task(id: scenePhase) {
@@ -120,7 +124,7 @@ struct CommandDeck<Popup: View>: View {
         }
     }
 
-    private var showsMissions: Bool { popupKind == nil && !awaitingLaunch }
+    private var showsAreas: Bool { popupKind == nil && !awaitingLaunch }
 
     private var panelTransition: AnyTransition { reduced ? .identity : .opacity.combined(with: .scale(scale: 0.98)) }
 
@@ -175,35 +179,26 @@ struct CommandDeck<Popup: View>: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(CommandPalette.muted)
             }
-            if !compact {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                shortcut("Mail", "envelope", "Show my recent emails")
-                shortcut("Calendar", "calendar", "What's on my calendar today?")
-                shortcut("Mac health", "cpu", "How is my Mac performing?")
-                shortcut("Devices", "iphone", "How much battery does my iPhone have?")
-            }.frame(maxWidth: 350).padding(.top, 4)
+            // In the space the cores themselves are the way in.
+            if !compact && !usesSpace {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                    ForEach(SpaceCore.allCases) { area in
+                        Button { runtime.sounds.play(.navigate); runtime.space.fly(to: area) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: area.icon).foregroundStyle(CommandPalette.gold)
+                                Text(area.title).lineLimit(1).minimumScaleFactor(0.8)
+                                Spacer(minLength: 0)
+                            }
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 9).padding(.vertical, 7)
+                            .background(CommandPalette.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }.frame(maxWidth: 380).padding(.top, 4)
             }
         }
         .padding(.vertical, 3)
-    }
-
-    private func shortcut(_ title: String, _ icon: String, _ prompt: String) -> some View {
-        Button {
-            runtime.submit(prompt)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon).foregroundStyle(CommandPalette.gold)
-                Text(title).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-            }
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 9).padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CommandPalette.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(CommandPalette.divider, lineWidth: 0.7))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(prompt)
     }
 
     private var telemetry: some View {

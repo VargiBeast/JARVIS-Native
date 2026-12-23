@@ -1,15 +1,16 @@
 import MetalKit
 import SwiftUI
 import JARVISCore
+import JARVISServices
 
-/// The living space behind the deck: core, rings, stars and one small world per mission.
+/// The living space behind the deck: core, rings, stars and one world for each part of JARVIS.
 struct SpaceStage: View {
     @ObservedObject var model: SpaceModel
     let core: CGRect?
     let level: Double
     let busy: Bool
     let failed: Bool
-    let showsMissions: Bool
+    let showsAreas: Bool
     let unavailable: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
@@ -18,7 +19,7 @@ struct SpaceStage: View {
         GeometryReader { geometry in
             if let core {
                 SpaceSurface(model: model, core: core, size: geometry.size, level: level, busy: busy, failed: failed,
-                             showsMissions: showsMissions, still: reduced, paused: scenePhase != .active, unavailable: unavailable)
+                             showsAreas: showsAreas, still: reduced, paused: scenePhase != .active, unavailable: unavailable)
             }
         }
         .allowsHitTesting(false)
@@ -37,7 +38,7 @@ private struct SpaceSurface: NSViewRepresentable {
     let level: Double
     let busy: Bool
     let failed: Bool
-    let showsMissions: Bool
+    let showsAreas: Bool
     let still: Bool
     let paused: Bool
     let unavailable: () -> Void
@@ -65,7 +66,7 @@ private struct SpaceSurface: NSViewRepresentable {
 
     private func apply(_ view: MTKView, _ renderer: Renderer) {
         model.core = core; model.size = size; model.targetLevel = level; model.busy = busy
-        renderer.failed = failed; renderer.still = still; renderer.showsMissions = showsMissions
+        renderer.failed = failed; renderer.still = still; renderer.showsAreas = showsAreas
         // Without motion the picture is drawn only when something changes.
         view.enableSetNeedsDisplay = still
         view.isPaused = still || paused || !renderer.ready
@@ -83,7 +84,7 @@ private struct SpaceSurface: NSViewRepresentable {
         private var pipelines: [MTLRenderPipelineState] = []
         var failed = false
         var still = false
-        var showsMissions = true
+        var showsAreas = true
         private var warmth = 0.0
         var ready: Bool { pipelines.count == 4 && queue != nil }
 
@@ -94,7 +95,7 @@ private struct SpaceSurface: NSViewRepresentable {
                   let library = try? device.makeLibrary(source: SpaceShader.source, options: nil),
                   let light = library.makeFunction(name: "spaceLight") else { return false }
             var built: [MTLRenderPipelineState] = []
-            for name in ["spaceStar", "spaceCore", "spaceRing", "spaceMission"] {
+            for name in ["spaceStar", "spaceCore", "spaceRing", "spaceArea"] {
                 let descriptor = MTLRenderPipelineDescriptor()
                 descriptor.vertexFunction = library.makeFunction(name: name)
                 descriptor.fragmentFunction = light
@@ -135,18 +136,26 @@ private struct SpaceSurface: NSViewRepresentable {
                 encoder.setRenderPipelineState(pipeline)
                 encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: count)
             }
-            var orbs: [SIMD4<Float>] = []
-            if showsMissions {
+            if showsAreas {
+                encoder.setRenderPipelineState(pipelines[3])
+                func draw(_ rows: [SIMD4<Float>], points: Int) {
+                    guard !rows.isEmpty else { return }
+                    var rows = rows
+                    encoder.setVertexBytes(&rows, length: MemoryLayout<SIMD4<Float>>.stride * rows.count, index: 1)
+                    encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: points, instanceCount: rows.count / 3)
+                }
+                var areas: [SIMD4<Float>] = [], moons: [SIMD4<Float>] = []
+                for area in SpaceCore.allCases {
+                    areas.append(row(model.position(area), 1)); areas.append(row(area.light, 0))
+                    areas.append(values(SpaceCore.radius, 1240, 259, area.lean))
+                }
                 for mission in model.missions {
                     guard let place = model.position(mission.id) else { continue }
                     let look = MissionLook(mission.status)
-                    orbs.append(row(place, look.arc)); orbs.append(row(look.light, look.active))
+                    moons.append(row(place, look.arc)); moons.append(row(look.light, look.active)); moons.append(values(0.10, 160, 79, 0.3))
                 }
-            }
-            if !orbs.isEmpty {
-                encoder.setRenderPipelineState(pipelines[3])
-                encoder.setVertexBytes(&orbs, length: MemoryLayout<SIMD4<Float>>.stride * orbs.count, index: 1)
-                encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: SpaceShader.missionPoints, instanceCount: orbs.count / 2)
+                draw(areas, points: SpaceShader.areaPoints)
+                draw(moons, points: SpaceShader.moonPoints)
             }
             encoder.endEncoding()
             command.present(drawable)
@@ -177,70 +186,87 @@ struct MissionLook {
     }
 }
 
-/// Names that follow the missions, the panel for the one you flew into, and the hand cursor.
+/// Names that follow the cores, the content of the one you flew to, and the hand cursor.
 struct SpaceOverlay: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
+    @EnvironmentObject private var intelligence: ApplicationCore
+    @EnvironmentObject private var voice: VoiceCoordinator
     @ObservedObject var model: SpaceModel
     @ObservedObject var center: MissionCenter
-    let showsMissions: Bool
+    @ObservedObject var battery: BatteryLink
+    /// Without the 3D space there is nothing to label, but the cores still open.
+    let drawn: Bool
+    let showsAreas: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        ZStack {
-            if model.focused != nil {
-                Color.clear.contentShape(Rectangle())
-                    .gesture(SpaceLook.drag(model))
-                    .accessibilityHidden(true)
+        GeometryReader { geometry in
+            ZStack {
+                if model.focused != nil && drawn {
+                    Color.clear.contentShape(Rectangle())
+                        .gesture(SpaceLook.drag(model))
+                        .accessibilityHidden(true)
+                }
+                if drawn && showsAreas && model.focused == nil { labels }
+                if let area = model.focused {
+                    HStack {
+                        Spacer(minLength: 0)
+                        CoreScreen(area: area)
+                            .frame(width: drawn ? SpaceModel.panel(geometry.size.width) : min(980, geometry.size.width - 32))
+                            .padding(.vertical, 10).padding(.trailing, 16)
+                        if !drawn { Spacer(minLength: 0) }
+                    }
+                    .id(area)
+                    .transition(.opacity)
+                }
+                if model.handsOn { hands }
             }
-            if showsMissions && model.focused == nil && !model.missions.isEmpty { labels }
-            if let id = model.focused, let mission = center.mission(id) { panel(mission) }
-            if model.handsOn { hands }
         }
         .onReceive(center.$missions) { model.update($0) }
         .animation(reduced ? nil : .easeOut(duration: 0.25), value: model.focused)
     }
 
+    private func status(_ area: SpaceCore) -> (text: String, urgent: Bool) {
+        switch area {
+        case .today: return ("Mail and calendar", false)
+        case .memory: return (!runtime.preferences.observerEnabled ? "Observer is off" : runtime.preferences.rewindEnabled ? "Rewind is on" : "Observer is on", false)
+        case .devices: return (battery.current.map { "iPhone \($0.percent)%" } ?? "This Mac", false)
+        case .missions:
+            let waiting = center.missions.filter { $0.status == .needsApproval || $0.status == .asking }.count
+            if waiting > 0 { return (waiting == 1 ? "1 needs you" : "\(waiting) need you", true) }
+            let working = center.missions.filter(\.isActive).count
+            return (working == 0 ? "Nothing running" : "\(working) running", false)
+        case .mind: return (intelligence.configuration.displayName, !intelligence.backendStatus.isConnected)
+        case .voice: return (runtime.continuousVoiceActive ? "Live mic is on" : voice.status.phase == .error ? "Needs a look" : "Ready", voice.status.phase == .error)
+        }
+    }
+
     private var labels: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduced)) { _ in
             ZStack {
-                ForEach(model.missions) { mission in
-                    if let seen = model.screen(mission.id) {
-                        let look = MissionLook(mission.status)
-                        Button { model.fly(to: mission.id) } label: {
-                            VStack(spacing: 2) {
-                                Color.clear.frame(width: 64 * seen.scale, height: 64 * seen.scale)
-                                Text(mission.goal).font(.system(size: 11, weight: .medium)).lineLimit(1).frame(maxWidth: 150)
-                                    .foregroundStyle(CommandPalette.ivory)
-                                Text(look.label).font(.system(size: 10)).foregroundStyle(look.color)
+                ForEach(SpaceCore.allCases) { area in
+                    if let seen = model.screen(model.position(area)) {
+                        let state = status(area), ball = SpaceCore.radius * 2.5 * model.unit * seen.scale
+                        Button { runtime.sounds.play(.navigate); model.fly(to: area) } label: {
+                            VStack(spacing: 1) {
+                                Color.clear.frame(width: max(64, ball), height: ball)
+                                Text(area.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(CommandPalette.ivory)
+                                Text(state.text).font(.system(size: 11)).foregroundStyle(state.urgent ? Color.orange : CommandPalette.muted).lineLimit(1)
                             }
+                            .frame(maxWidth: 160)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .onHover { model.hovering = $0 }
-                        .opacity(min(1, 0.45 + 0.55 * seen.scale))
-                        .position(x: seen.point.x, y: seen.point.y + 16)
+                        .position(x: seen.point.x, y: seen.point.y + 17)
                         .zIndex(seen.scale)
-                        .help("Fly to this mission")
-                        .accessibilityLabel("Mission: \(mission.goal). \(look.label)")
+                        .help("Go to \(area.title)")
+                        .accessibilityLabel("\(area.title). \(state.text)")
                     }
                 }
             }
         }
         .onDisappear { model.hovering = false }
-    }
-
-    private func panel(_ mission: Mission) -> some View {
-        HStack {
-            Spacer()
-            VStack(alignment: .leading, spacing: 12) {
-                Button { model.leave() } label: { Label("Back", systemImage: "chevron.left") }
-                    .buttonStyle(.plain).foregroundStyle(CommandPalette.gold)
-                    .keyboardShortcut(.cancelAction)
-                ScrollView { MissionRow(mission: mission, center: center) }
-            }
-            .frame(width: 380)
-            .padding(.vertical, 18).padding(.trailing, 24)
-        }
-        .transition(.opacity)
     }
 
     private var hands: some View {

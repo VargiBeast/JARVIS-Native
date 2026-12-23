@@ -13,7 +13,6 @@ struct AmbientSettings: View {
             case .availability:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Ambient availability", systemImage: "waveform.circle").font(.headline)
                     Toggle("Listen for a local double-clap", isOn: Binding(get: { runtime.preferences.wakeEnabled }, set: { runtime.enableClap($0) }))
                     Toggle("Also float contextual cards on desktop", isOn: $runtime.floatCards)
                     Text(runtime.wakeStatus).font(.caption).foregroundStyle(.secondary)
@@ -37,7 +36,6 @@ struct AmbientSettings: View {
             case .devices:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Connected devices", systemImage: "iphone").font(.headline)
                     Toggle("Accept encrypted iPhone battery reports on local network", isOn: $runtime.preferences.phoneSharing)
                     Toggle("JARVIS Everywhere: missions and questions from the paired iPhone", isOn: $runtime.preferences.everywhereEnabled)
                     Toggle("Let the enrolled iPhone and Apple Watch approve steps", isOn: $runtime.preferences.remoteApprovals)
@@ -51,7 +49,6 @@ struct AmbientSettings: View {
             case .privacy:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Context & privacy", systemImage: "lock.shield").font(.headline)
                     Toggle("Read Apple Mail when requested", isOn: $runtime.preferences.appleMail)
                     Toggle("Summarize mail with the local Ollama model", isOn: $runtime.preferences.localEmailSummary)
                     Toggle("AI-generated panels for connected data (local Ollama)", isOn: $runtime.generatedHUDEnabled)
@@ -74,7 +71,6 @@ struct AmbientSettings: View {
             case .briefing:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Morning briefing", systemImage: "sunrise").font(.headline)
                     Toggle("Show once per day on startup outside quiet hours", isOn: $runtime.preferences.morningBriefing)
                     Toggle("Speak startup briefing", isOn: $runtime.preferences.spokenBriefing)
                     Toggle("Include Calendar", isOn: $runtime.preferences.briefingCalendar)
@@ -110,7 +106,6 @@ struct AmbientSettings: View {
             case .observer:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Observer & memory", systemImage: "eye").font(.headline)
                     Toggle("Observer: let a local AI follow what is on screen", isOn: $runtime.preferences.observerEnabled)
                     Picker("Observer model", selection: $runtime.preferences.observerModel) {
                         Text("None, app and window names only").tag("")
@@ -135,7 +130,6 @@ struct AmbientSettings: View {
             case .hearing:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Listening", systemImage: "ear").font(.headline)
                     Toggle("Room listener: notice sounds while JARVIS is open", isOn: $runtime.preferences.earsEnabled)
                     Toggle("Hear sound from other apps on this Mac", isOn: $runtime.preferences.macSoundEnabled)
                     Picker("Local listening model", selection: $runtime.preferences.hearingModel) {
@@ -153,7 +147,6 @@ struct AmbientSettings: View {
             case .control:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Control & approvals", systemImage: "hand.raised").font(.headline)
                     Toggle("Ghost Mode: show every action and ask before it happens", isOn: $runtime.preferences.ghostMode)
                     Toggle("Let Gemini use screen notes and personal results", isOn: $runtime.preferences.cloudPersonalContext)
                     Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.caption).foregroundStyle(.secondary)
@@ -162,7 +155,6 @@ struct AmbientSettings: View {
             case .council:
                 GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Council & tools", systemImage: "person.3").font(.headline)
                     Text("Say “ask the council” and these models debate, then give you one answer. Pick two to four.").foregroundStyle(.secondary)
                     ForEach(runtime.intelligence.localModels, id: \.self) { name in Toggle(name, isOn: member(name)) }
                     Toggle("Gemini (your question goes to Google)", isOn: member(AmbientRuntime.geminiMember))

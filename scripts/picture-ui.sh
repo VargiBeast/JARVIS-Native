@@ -13,7 +13,8 @@ picture() {
   screencapture -x "$out/$name.png"
   kill "$id" 2>/dev/null; wait "$id" 2>/dev/null
 }
-for section in space chat missions rewind; do picture "$section" -jarvis.guide.v3 YES -jarvis.start.section "$section"; done
+for section in space chat; do picture "$section" -jarvis.guide.v3 YES -jarvis.start.section "$section"; done
+for core in today memory devices missions mind voice; do picture "core-$core" -jarvis.guide.v3 YES -jarvis.start.core "$core"; done
 picture guide -jarvis.guide.v3 NO
-for page in observer hearing control council performance devices; do picture "settings-$page" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.category "$page"; done
+for group in general voice; do picture "settings-$group" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.group "$group"; done
 echo '{"code":"function run(i) { return i.toUpperCase(); }","input":"forge works"}' | "$app/Contents/MacOS/JARVIS" --forge-worker | tee "$out/forge.txt"

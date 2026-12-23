@@ -16,7 +16,6 @@ struct ContentView: View {
     @AppStorage("jarvis.space3d") private var space3D = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @State private var section = HomeSection.start
-    /// The deck and the conversation keep their old switch. Missions and Rewind are sections of their own.
     private var showDeck: Bool {
         get { section == .space }
         nonmutating set { section = newValue ? .space : .chat }
@@ -32,7 +31,6 @@ struct ContentView: View {
     @State private var deckPinned = false
     private var showStartup: Bool { cinematicStartup && !reduceMotion && !appState.hasPresentedLaunch }
     @State private var history = false
-    @State private var memory = false
     @State private var showActivity = false
     @State private var editingConversation: Conversation?
     @State private var titleDraft = ""
@@ -55,10 +53,6 @@ struct ContentView: View {
                 CommandDeck(battery: runtime.battery, popupKind: showStartup ? nil : deckKind,
                             animationEnabled: !showStartup || coreReady,
                             awaitingLaunch: showStartup, popup: { deckPanel })
-            } else if section == .missions {
-                MissionsView().frame(maxWidth: 860).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if section == .rewind {
-                RewindView().frame(maxWidth: 860).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -134,8 +128,6 @@ struct ContentView: View {
         }
         .onChange(of: runtime.submissionRevision) { _, _ in
             finishStartup()
-            // An answer must be visible where the user ends up.
-            if section == .missions || section == .rewind { section = .space }
         }
         .onChange(of: latestDeckEvent?.id) { _, _ in
             guard let newest = latestDeckEvent, newest.createdAt >= deckSince else { return }
@@ -172,8 +164,10 @@ struct ContentView: View {
             if needsApproval == true { finishStartup() }
         }
         .onReceive(runtime.workspace.$embeddedKind) { kind in
-            deckWorkspace = kind
-            if kind != nil { finishStartup(); deckPinned = false; deckHover = false }
+            // Inside Today the mail and calendar are already on screen.
+            let inToday = runtime.space.focused == .today
+            deckWorkspace = inToday ? nil : kind
+            if kind != nil && !inToday { finishStartup(); deckPinned = false; deckHover = false }
         }
         .onChange(of: voice.status.phase) { _, phase in
             if phase != .idle { finishStartup() }
@@ -186,20 +180,18 @@ struct ContentView: View {
         .sheet(isPresented: $runtime.showSettings) {
             utilitySheet("Settings", width: 920) { SettingsView() } close: { runtime.showSettings = false }
         }
-        .sheet(isPresented: $memory) {
-            utilitySheet("Memory") { MemoryView() } close: { memory = false }
-        }
         .sheet(isPresented: $showActivity) {
             utilitySheet("Activity") { ActivityView() } close: { showActivity = false }
         }
-        .onChange(of: runtime.showMissions) { _, shown in if shown { runtime.showMissions = false; finishStartup(); section = .missions } }
-        .onChange(of: runtime.showRewind) { _, shown in if shown { runtime.showRewind = false; finishStartup(); section = .rewind } }
+        .onChange(of: runtime.showMissions) { _, shown in if shown { runtime.showMissions = false; finishStartup(); go(.missions) } }
+        .onChange(of: runtime.showRewind) { _, shown in if shown { runtime.showRewind = false; finishStartup(); go(.memory) } }
         .sheet(isPresented: $showGuide, onDismiss: { guideSeen = true }) {
             utilitySheet("New in version 3") { FeatureGuide() } close: { showGuide = false }
         }
         .onChange(of: appState.hasPresentedLaunch, initial: true) { _, done in
             if done && !guideSeen { showGuide = true }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.settings") { runtime.showSettings = true }
+            if done, let area = UserDefaults.standard.string(forKey: "jarvis.start.core").flatMap(SpaceCore.init) { go(area) }
         }
         .overlay {
             if palette { CommandPaletteView(items: paletteItems, ask: { runtime.submit($0) }, close: { palette = false }) }
@@ -495,8 +487,12 @@ struct ContentView: View {
                     Button("Hand gestures (uses camera)", systemImage: "hand.raised") { showDeck = true; runtime.toggleHands() }
                         .disabled(!space3D)
                 }
+                Section("Go to") {
+                    ForEach(SpaceCore.allCases) { area in
+                        Button(area.title, systemImage: area.icon) { runtime.sounds.play(.navigate); go(area) }
+                    }
+                }
                 Section("Look back") {
-                    Button("Memory", systemImage: "brain") { runtime.sounds.play(.navigate); memory = true }
                     Button("Activity", systemImage: "list.bullet") { runtime.sounds.play(.navigate); showActivity = true }
                     Button("Awareness", systemImage: "bell") { runtime.sounds.play(.navigate); runtime.showAwareness = true }
                 }
@@ -510,6 +506,8 @@ struct ContentView: View {
         }.padding(.horizontal, 24).padding(.top, 25).padding(.bottom, 13)
     }
 
+    private func go(_ area: SpaceCore) { section = .space; runtime.space.fly(to: area) }
+
     private func replayIntro() {
         showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false
     }
@@ -517,7 +515,7 @@ struct ContentView: View {
     private func sections(names: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(HomeSection.allCases) { item in
-                Button { runtime.sounds.play(.navigate); section = item } label: {
+                Button { runtime.sounds.play(.navigate); if item == .space { runtime.space.leave() }; section = item } label: {
                     HStack(spacing: 6) {
                         Image(systemName: item.icon)
                         if names { Text(item.title).fixedSize() }
@@ -544,10 +542,14 @@ struct ContentView: View {
             return PaletteItem(title: (on ? "Turn off " : "Turn on ") + title, icon: icon, keywords: words) { runtime.preferences[keyPath: path].toggle() }
         }
         return [
-            PaletteItem(title: "Space", icon: HomeSection.space.icon, keywords: "home deck core", keys: "⌘1") { section = .space },
+            PaletteItem(title: "Space", icon: HomeSection.space.icon, keywords: "home deck core", keys: "⌘1") { runtime.space.leave(); section = .space },
             PaletteItem(title: "Chat", icon: HomeSection.chat.icon, keywords: "conversation messages", keys: "⌘2") { section = .chat },
-            PaletteItem(title: "Missions", icon: HomeSection.missions.icon, keywords: "goals background oppdrag", keys: "⌘3") { section = .missions },
-            PaletteItem(title: "Rewind", icon: HomeSection.rewind.icon, keywords: "history habits yesterday", keys: "⌘4") { section = .rewind },
+            PaletteItem(title: "Today", icon: SpaceCore.today.icon, keywords: "mail inbox calendar briefing") { go(.today) },
+            PaletteItem(title: "Missions", icon: SpaceCore.missions.icon, keywords: "goals background oppdrag approve") { go(.missions) },
+            PaletteItem(title: "Memory", icon: SpaceCore.memory.icon, keywords: "rewind history habits yesterday notes remember") { go(.memory) },
+            PaletteItem(title: "Voice", icon: SpaceCore.voice.icon, keywords: "microphone listening sound speech") { go(.voice) },
+            PaletteItem(title: "Mind", icon: SpaceCore.mind.icon, keywords: "model gemini ollama council tools speed") { go(.mind) },
+            PaletteItem(title: "Devices", icon: SpaceCore.devices.icon, keywords: "iphone mac battery cpu calls") { go(.devices) },
             PaletteItem(title: "New conversation", icon: "square.and.pencil", keywords: "chat start") { runtime.switchConversation(nil); section = .space },
             PaletteItem(title: "Settings", icon: "gearshape", keywords: "preferences options innstillinger", keys: "⌘,") { runtime.showSettings = true },
             PaletteItem(title: runtime.focus == nil ? "Focus for 45 minutes" : "End focus session", icon: "moon", keywords: "guardian concentrate") {
@@ -557,7 +559,6 @@ struct ContentView: View {
             PaletteItem(title: "Stop everything", icon: "stop.circle", keywords: "emergency cancel", keys: "⇧⌘.") { runtime.stopAll() },
             PaletteItem(title: "Hand gestures", icon: "hand.raised", keywords: "camera") { section = .space; runtime.toggleHands() },
             PaletteItem(title: "Desktop HUD", icon: "rectangle.on.rectangle", keywords: "float panel", keys: "⇧⌘H") { runtime.dashboard.show(runtime: runtime) },
-            PaletteItem(title: "Memory", icon: "brain", keywords: "notes remember") { memory = true },
             PaletteItem(title: "Activity", icon: "list.bullet", keywords: "log") { showActivity = true },
             PaletteItem(title: "What's new", icon: "sparkles", keywords: "guide version 3 setup") { showGuide = true },
             flag("the Observer", "eye", "screen watch", \.observerEnabled),

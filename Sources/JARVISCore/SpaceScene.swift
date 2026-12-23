@@ -55,17 +55,67 @@ public struct SpaceMotion: Equatable, Sendable {
     }
 }
 
-/// Missions circle the core on slightly different paths.
+/// The places in the space. Each holds one part of JARVIS, together with its settings.
+public enum SpaceCore: String, CaseIterable, Identifiable, Sendable {
+    case today, memory, devices, missions, mind, voice
+    public var id: String { rawValue }
+    public var title: String { rawValue.capitalized }
+    public var icon: String {
+        switch self {
+        case .today: "sun.max"
+        case .memory: "clock.arrow.circlepath"
+        case .devices: "laptopcomputer.and.iphone"
+        case .missions: "scope"
+        case .mind: "brain"
+        case .voice: "waveform"
+        }
+    }
+    /// Always in the same spot, so the way there can be learned.
+    public var place: SpaceVector {
+        switch self {
+        case .today: SpaceVector(-3.3, -1.35, 0.4)
+        case .memory: SpaceVector(-4.4, 0.25, -0.3)
+        case .devices: SpaceVector(-3.2, 1.85, 0.5)
+        case .missions: SpaceVector(3.3, -1.35, 0.4)
+        case .mind: SpaceVector(4.4, 0.25, -0.3)
+        case .voice: SpaceVector(3.2, 1.85, 0.5)
+        }
+    }
+    public var light: SpaceVector {
+        switch self {
+        case .today: SpaceVector(1.0, 0.80, 0.40)
+        case .memory: SpaceVector(0.68, 0.56, 1.0)
+        case .devices: SpaceVector(0.46, 0.92, 0.72)
+        case .missions: SpaceVector(0.36, 0.72, 1.0)
+        case .mind: SpaceVector(1.0, 0.55, 0.40)
+        case .voice: SpaceVector(1.0, 0.92, 0.78)
+        }
+    }
+    /// How far the ring leans, in radians.
+    public var lean: Double {
+        switch self { case .today: 1.15; case .memory: 0.5; case .devices: 1.35; case .missions: 0.9; case .mind: 1.25; case .voice: 0.25 }
+    }
+    public static let radius = 0.42
+
+    /// Wide windows spread the cores out, narrow ones bring them closer.
+    public func position(across: Double, down: Double, time: Double) -> SpaceVector {
+        let float = 0.05 * sin(time * 0.5 + place.x * 1.7 + place.y)
+        return SpaceVector(place.x * across, place.y * down + float, place.z)
+    }
+    public static func spread(width: Double, above: Double, below: Double, unit: Double) -> (across: Double, down: Double) {
+        guard unit > 0 else { return (1, 1) }
+        let across = (width / 2 - 85) / unit / 4.4, down = (min(above, below) - 70) / unit / 1.85
+        return (min(1.4, max(0.5, across)), min(1.15, max(0.55, down)))
+    }
+}
+
+/// Missions are moons of the Missions core.
 public enum SpaceOrbit {
     public static let limit = 6
-    public static func position(index: Int, count: Int, time: Double) -> SpaceVector {
-        let total = Double(max(1, count))
-        // The first one starts in front and to the right.
-        let angle = -0.55 + Double(index) / total * 2 * .pi + time * 0.05
-        let radius = 2.5 + 0.16 * Double(index % 3)
-        let tilt = 0.24
-        let flat = SpaceVector(radius * cos(angle), 0, radius * sin(angle))
-        return SpaceVector(flat.x, -flat.z * sin(tilt) + 0.10 * Double(index % 3 - 1), flat.z * cos(tilt))
+    public static func moon(index: Int, count: Int, time: Double, around center: SpaceVector) -> SpaceVector {
+        let angle = Double(index) / Double(max(1, count)) * 2 * .pi + time * 0.22
+        let radius = 0.86
+        return center + SpaceVector(radius * cos(angle), radius * sin(angle) * 0.42, radius * sin(angle) * 0.7)
     }
 
     /// Missions that need the user first, then running ones, then recent results.
@@ -108,7 +158,8 @@ public enum SpaceShader {
     public static let corePoints = 15_000
     public static let ringPoints = 6 * 3 * 170 + 3 * 260 + 240 + 24 * 14
     public static let starPoints = 2_400
-    public static let missionPoints = 520
+    public static let areaPoints = 1_500
+    public static let moonPoints = 240
 
     /// Everything is computed on the graphics chip from the point's number, so there is no particle memory.
     public static let source = """
@@ -205,26 +256,31 @@ public enum SpaceShader {
         return place(p, s.clock.z * (3.0 + 7.0 * fract(q * 37.0)), color, 0.30 * shine, 0.0, s);
     }
 
-    vertex Dot spaceMission(uint id [[vertex_id]], uint which [[instance_id]], constant Space &s [[buffer(0)]], constant float4 *orbs [[buffer(1)]]) {
-        float4 orb = orbs[which * 2u], look = orbs[which * 2u + 1u];
+    vertex Dot spaceArea(uint id [[vertex_id]], uint which [[instance_id]], constant Space &s [[buffer(0)]], constant float4 *areas [[buffer(1)]]) {
+        // Three rows each: place and arc, color and activity, shape (radius, ball points, ring points, lean).
+        float4 area = areas[which * 3u], look = areas[which * 3u + 1u], shape = areas[which * 3u + 2u];
         float t = s.clock.x, scale = s.clock.z;
         float3 color = look.xyz;
         float active = look.w;
-        if (id == 0u) return place(orb.xyz, s.lens.x * 0.62, color, 0.20 + 0.10 * active * sin(t * 2.6), 1.0, s);
-        float a = rnd(id * 5u + which * 977u) * 6.2831853, y = rnd(id * 5u + which * 977u + 1u) * 2.0 - 1.0, w = rnd(id * 5u + which * 977u + 2u);
-        float3 p; float size = scale * (1.3 + 1.1 * w), alpha = 0.55;
-        if (id < 380u) {
-            float side = sqrt(max(0.0, 1.0 - y * y)), turn = a + t * (0.3 + 0.9 * active);
-            p = float3(side * cos(turn), y, side * sin(turn)) * 0.165 * (0.55 + 0.45 * sqrt(w));
-            color = mix(color, float3(1.0), 0.35 * w);
+        if (id == 0u) return place(area.xyz, s.lens.x * shape.x * 4.2, color, 0.26 + 0.10 * active * sin(t * 2.6), 1.0, s);
+        uint seed = id * 5u + uint(abs(shape.w) * 1000.0) * 977u + which * 131u;
+        float a = rnd(seed) * 6.2831853, y = rnd(seed + 1u) * 2.0 - 1.0, w = rnd(seed + 2u);
+        float ball = shape.y, ringed = float(id) - ball;
+        float3 p; float size = scale * (1.4 + 1.5 * w * w), alpha = 0.60;
+        if (ringed < 0.0) {
+            float side = sqrt(max(0.0, 1.0 - y * y)), turn = a + t * (0.25 + 0.9 * active);
+            p = float3(side * cos(turn), y, side * sin(turn)) * shape.x * (0.62 + 0.38 * sqrt(w));
+            color = mix(color, float3(1.0), 0.40 * w);
         } else {
-            // Closed when finished. While working a part of it travels around.
-            float along = float(id - 380u) / 139.0;
+            // A closed ring means finished or at rest. While working a part of it travels around.
+            float along = ringed / max(1.0, shape.z);
+            if (along > 1.0) return place(area.xyz, 0.0, color, 0.0, 0.0, s);
             float turn = along * 6.2831853 - 1.5707963 + t * 1.4 * active;
-            p = float3(cos(turn), sin(turn), 0.0) * 0.25;
-            alpha = along <= orb.w ? 0.85 : 0.13;
+            p = float3(cos(turn), sin(turn) * cos(shape.w), sin(turn) * sin(shape.w)) * shape.x * 1.55;
+            size = scale * 1.5;
+            alpha = along <= area.w ? 0.75 : 0.12;
         }
-        return place(orb.xyz + p, size, color, alpha, 0.0, s);
+        return place(area.xyz + p, size, color, alpha, 0.0, s);
     }
 
     fragment float4 spaceLight(Dot in [[stage_in]], float2 uv [[point_coord]]) {

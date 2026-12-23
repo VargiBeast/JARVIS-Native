@@ -2,20 +2,11 @@ import SwiftUI
 import JARVISCore
 
 enum HomeSection: String, CaseIterable, Identifiable {
-    case space, chat, missions, rewind
+    case space, chat
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
-    var icon: String {
-        switch self {
-        case .space: "circle.hexagongrid"
-        case .chat: "bubble.left.and.bubble.right"
-        case .missions: "scope"
-        case .rewind: "clock.arrow.circlepath"
-        }
-    }
-    var key: KeyEquivalent {
-        switch self { case .space: "1"; case .chat: "2"; case .missions: "3"; case .rewind: "4" }
-    }
+    var icon: String { self == .space ? "circle.hexagongrid" : "bubble.left.and.bubble.right" }
+    var key: KeyEquivalent { self == .space ? "1" : "2" }
     static var start: HomeSection { UserDefaults.standard.string(forKey: "jarvis.start.section").flatMap(HomeSection.init) ?? .space }
 }
 

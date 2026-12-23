@@ -51,7 +51,8 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 
 ## Step 7: Optimize the UI
 
-- [x] Space, Chat, Missions and Rewind one click away, ⌘K for everything else, one set of colors, Allow buttons, clearer Settings
+- [x] Six cores to fly to in the space: Today, Memory, Devices, Missions, Mind and Voice, each with its own settings
+- [x] Settings in seven groups named after the cores, ⌘K for everything, one set of colors, Allow buttons
 - [ ] Verify on the real Mac
 
 ## Step 8: Finish
@@ -103,7 +104,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 
 - [ ] The intro flows into the space without a jump in size, place or rotation
 - [ ] Dragging and pinching turn and zoom the space, and never start the microphone
-- [ ] Clicking a mission flies to it, Back and Esc return, and Allow works there
+- [ ] Clicking a core flies to it, Back and Esc return, and Allow works in Missions
 - [ ] Turning off 3D space and Reduce Motion both still give a usable deck
 - [ ] Pinch, drag, two-hand zoom and palm work in normal room light
 - [ ] The camera light goes off when gestures stop, Stop is pressed or JARVIS is not in front
@@ -119,7 +120,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 ## Final bug test: step 7
 
 - [ ] Settings is never cut off, also in a small window
-- [ ] ⌘1 to ⌘4, ⌘K and ⌘, work, and typing in Missions shows the answer
+- [ ] ⌘1, ⌘2, ⌘K and ⌘, work, and typing inside a core shows the answer
 - [ ] Text is easy to read everywhere in the new colors
 
 ## Final bug test: step 8
