@@ -2,6 +2,13 @@ import SwiftUI
 import JARVISCore
 import JARVISServices
 
+struct DeckCoreBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 /// A live overview, not a second assistant. Every action enters the same
 /// conversation/workspace pipeline; no additional connected-data requests.
 struct CommandDeck<Popup: View>: View {
@@ -14,6 +21,7 @@ struct CommandDeck<Popup: View>: View {
     @ObservedObject var battery: BatteryLink
     let popupKind: DeckPopupKind?
     var animationEnabled = true
+    var awaitingLaunch = false
     let popup: () -> Popup
     @State private var samples: [SystemMetrics] = []
 
@@ -105,6 +113,7 @@ struct CommandDeck<Popup: View>: View {
                 }
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: coreSize)
+                .anchorPreference(key: DeckCoreBounds.self, value: .bounds) { $0 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -155,7 +164,8 @@ struct CommandDeck<Popup: View>: View {
     }
 
     private var telemetry: some View {
-        panel("MAC TELEMETRY", "cpu") {
+        panel("MAC TELEMETRY", "cpu", order: 1,
+              waitingForSample: appState.systemMetrics == nil && appState.systemMetricsError == nil) {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 let m = appState.systemMetrics
                 let age = m.map { timeline.date.timeIntervalSince($0.sampledAt) }
@@ -195,7 +205,9 @@ struct CommandDeck<Popup: View>: View {
     }
 
     private var devicePanel: some View {
-        panel("PHONE LINK", "iphone") {
+        panel("PHONE LINK", "iphone", order: 2,
+              waitingForSample: runtime.preferences.phoneSharing && battery.sharingActive &&
+                !battery.registrations.isEmpty && !battery.devices.values.contains(where: \.validReading)) {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 if !runtime.preferences.phoneSharing {
                     Text("Sharing disabled").font(.caption).foregroundStyle(.secondary)
@@ -205,11 +217,23 @@ struct CommandDeck<Popup: View>: View {
                         Text(last.deviceName).font(.caption).lineLimit(1)
                         HStack {
                             Text("\(last.percent)%")
+                                .contentTransition(.numericText(value: Double(last.percent)))
+                                .animation(reduced ? nil : .easeOut(duration: 0.38), value: last.percent)
                                 .font(.system(size: 25, weight: .light, design: .monospaced))
                             Spacer()
-                            Image(systemName: last.charging ? "bolt.circle.fill" : "battery.50percent")
+                            Image(systemName: last.charging ? "bolt.circle.fill" : "battery.\(Int((Double(last.percent) / 25).rounded()) * 25)percent")
                                 .foregroundStyle(fresh ? CommandPalette.gold : .orange)
                         }
+                        GeometryReader { track in
+                            Capsule().fill(CommandPalette.divider)
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(fresh ? CommandPalette.gold : .orange)
+                                        .frame(width: track.size.width * CGFloat(last.percent) / 100)
+                                        .animation(reduced ? nil : .easeOut(duration: 0.4), value: last.percent)
+                                }
+                        }
+                        .frame(height: 3)
+                        .accessibilityHidden(true)
                         Text(fresh ? (last.charging ? "Charging" : "Not charging") :
                                     (last.charging ? "Last known: charging" : "Last known: not charging"))
                             .font(.caption2).foregroundStyle(.secondary)
@@ -223,11 +247,12 @@ struct CommandDeck<Popup: View>: View {
                     Text("No authenticated report").font(.caption2).foregroundStyle(.orange)
                 }
             }
+            .animation(reduced ? nil : .easeOut(duration: 0.32), value: battery.devices.count)
         }
     }
 
     private var clockPanel: some View {
-        panel("LOCAL TIME", "clock") {
+        panel("LOCAL TIME", "clock", order: 0) {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(timeline.date.formatted(date: .omitted, time: .standard))
@@ -241,7 +266,7 @@ struct CommandDeck<Popup: View>: View {
     }
 
     private var services: some View {
-        panel("SERVICES", "waveform.path") {
+        panel("SERVICES", "waveform.path", order: 3) {
             statusRow("Model", intelligence.configuration.displayName, tint: .white)
             statusRow("AI service", intelligence.backendStatus.detail, tint: intelligence.backendStatus.isConnected ? CommandPalette.gold : .orange)
             statusRow("Voice", voice.status.activeEngine ?? voice.status.phase.rawValue.capitalized,
@@ -253,7 +278,7 @@ struct CommandDeck<Popup: View>: View {
     }
 
     private var activity: some View {
-        panel("RECENT ACTIVITY", "list.bullet.rectangle") {
+        panel("RECENT ACTIVITY", "list.bullet.rectangle", order: 4) {
             if intelligence.activity.isEmpty {
                 Text("No activity yet").font(.caption).foregroundStyle(.secondary)
             }
@@ -278,7 +303,7 @@ struct CommandDeck<Popup: View>: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func panel<Content: View>(_ title: String, _ icon: String, @ViewBuilder content: () -> Content) -> some View {
+    private func panel<Content: View>(_ title: String, _ icon: String, order: Int, waitingForSample: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: icon).foregroundStyle(CommandPalette.gold)
@@ -287,7 +312,11 @@ struct CommandDeck<Popup: View>: View {
                 Spacer(minLength: 0)
             }
             Rectangle().fill(CommandPalette.divider).frame(height: 1)
-            content()
+            VStack(alignment: .leading, spacing: 8) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(PanelReveal(waiting: awaitingLaunch, order: order, waitingForSample: waitingForSample))
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -323,5 +352,74 @@ private struct MetricTrace: View {
             }
             context.stroke(trace, with: .color(tint), style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
         }
+    }
+}
+
+/// Preserve the measured layout while the real values arrive. One sweep per
+/// launch, never a loop on a timer or a trigger for another network request.
+private struct PanelReveal: ViewModifier {
+    let waiting: Bool
+    let order: Int
+    let waitingForSample: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var pending = false
+    @State private var swept = false
+    @State private var gracePeriod = false
+
+    func body(content: Content) -> some View {
+        let masked = !reduced && (waiting || pending || (gracePeriod && waitingForSample))
+        content
+            .opacity(masked ? 0 : 1)
+            .accessibilityHidden(masked)
+            .allowsHitTesting(!masked)
+            .overlay {
+                if masked {
+                    GeometryReader { proxy in
+                        let width = proxy.size.width
+                        let band = LinearGradient(colors: [.clear, CommandPalette.gold.opacity(0.55), .clear],
+                                                  startPoint: .leading, endPoint: .trailing)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(0..<max(1, Int(proxy.size.height / 14)), id: \.self) { index in
+                                Capsule()
+                                    .fill(Color.white.opacity(0.08))
+                                    .frame(width: width * (index % 3 == 1 ? 0.6 : 0.9), height: 5)
+                            }
+                        }
+                        .overlay(alignment: .leading) {
+                            band.frame(width: width * 0.55)
+                                .offset(x: swept ? width : -width * 0.55)
+                                .blendMode(.sourceAtop)
+                        }
+                        .compositingGroup()
+                    }
+                    .clipped()
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+            .animation(reduced ? nil : .easeOut(duration: 0.25), value: waitingForSample)
+            .onChange(of: waiting, initial: true) { _, active in
+                if active {
+                    gracePeriod = false
+                    pending = true
+                    swept = false
+                }
+            }
+            .task(id: waiting) {
+                guard !waiting, pending else { return }
+                guard !reduced else { pending = false; return }
+                do {
+                    try await Task.sleep(for: .milliseconds(50 + 115 * order))
+                    withAnimation(.easeInOut(duration: 0.38)) { swept = true }
+                    try await Task.sleep(for: .milliseconds(320))
+                    gracePeriod = true
+                    withAnimation(.easeOut(duration: 0.25)) { pending = false }
+                    // Give a paired phone or the first Mac sample a short grace
+                    // period. Offline panels must still reach their real state.
+                    try await Task.sleep(for: .milliseconds(1100))
+                    withAnimation(.easeOut(duration: 0.25)) { gracePeriod = false }
+                } catch { return }
+            }
     }
 }

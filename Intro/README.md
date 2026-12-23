@@ -2,7 +2,7 @@
 
 The app plays Sources/JARVIS/Resources/Aurora.mp4 at its native 120 fps via AVPlayerLayer. The bundled copy uses a lower bitrate than the archive master and does not require Git LFS. Aurora.mp3 supplies the matching Settings preview. Escape skips playback. Reduce Motion bypasses the intro. Turn off Aurora in Appearance for the original live particle sequence.
 
-The standalone renders here require Git LFS. All use the same 120 Hz simulation, including the portrait and ultrawide camera framing. The movie itself contains no screenshot of the app. SwiftUI fades the overlay out over the live window starting at 13.65 seconds. The final chord is audible through the end. A bright flash occurs at 5.78 seconds.
+The standalone renders here require Git LFS. All use the same 120 Hz simulation, including the portrait and ultrawide camera framing. The movie itself contains no screenshot of the app. At 12.4 s the native mesh warms up. The movie aligns to the measured voice button from 13.26 s and dissolves into the active deck at 14.00–14.78 s. Five panels then reveal their local readings in sequence. Pending device and telemetry readings get up to 1.1 s extra before the normal unavailable state appears. The final chord is audible through the end. A bright flash occurs at 5.78 seconds.
 
 ## Render
 

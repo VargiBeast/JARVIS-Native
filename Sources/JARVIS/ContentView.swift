@@ -15,6 +15,7 @@ struct ContentView: View {
     @AppStorage("jarvis.auroraMovie") private var auroraMovie = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @State private var showDeck = true
+    @State private var coreReady = false
     @State private var deckTurnID: UUID?
     @State private var deckSince = Date()
     @State private var deckWorkspace: WorkspaceKind?
@@ -43,7 +44,8 @@ struct ContentView: View {
             Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
             if showDeck {
                 CommandDeck(battery: runtime.battery, popupKind: showStartup ? nil : deckKind,
-                            animationEnabled: !showStartup, popup: { deckPanel })
+                            animationEnabled: !showStartup || coreReady,
+                            awaitingLaunch: showStartup, popup: { deckPanel })
             } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -75,11 +77,15 @@ struct ContentView: View {
         .background(TransparentChatWindow())
         .allowsHitTesting(!showStartup)
         .accessibilityHidden(showStartup)
-        .overlay {
+        .overlayPreferenceValue(DeckCoreBounds.self) { anchor in
             if showStartup {
                 Group {
                     if auroraMovie, let url = Soundscape.auroraURL("mp4") {
-                        AuroraLaunch(url: url, finish: finishStartup)
+                        GeometryReader { geometry in
+                            AuroraLaunch(url: url, target: anchor.map { geometry[$0] },
+                                         coreReady: $coreReady, finish: finishStartup)
+                        }
+                        .clipped()
                     } else {
                         LaunchSequence(battery: runtime.battery, finish: finishStartup)
                     }
@@ -92,6 +98,9 @@ struct ContentView: View {
             if !cinematicStartup || reduceMotion { appState.hasPresentedLaunch = true }
             if active || runtime.workspace.embeddedKind != nil || intelligence.autonomyProgress?.needsApproval == true || runtime.showSettings { finishStartup() }
             if intelligence.isGenerating || runtime.contextualBusy { deckTurnID = latestDeckEvent?.id }
+        }
+        .onChange(of: showStartup) { _, showing in
+            if !showing { coreReady = false }
         }
         .onChange(of: reduceMotion) { _, reduced in
             if reduced { appState.hasPresentedLaunch = true }

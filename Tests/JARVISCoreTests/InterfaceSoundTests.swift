@@ -97,3 +97,15 @@ import Testing
         #expect(InterfaceSoundAssets.aurora("wav", appURL: app, resourceURL: nil, executableURL: nil) == nil)
     }
 }
+
+@Test func auroraAlignsToLiveCoreWhenWindowSizeChanges() {
+    for size in [CGSize(width: 760, height: 620), CGSize(width: 1440, height: 900),
+                 CGSize(width: 2520, height: 1080), CGSize(width: 900, height: 1200)] {
+        let rect = CGRect(x: size.width / 2 - 140, y: size.height / 2 - 220, width: 320, height: 320)
+        let pose = AuroraDock.pose(viewport: size, target: rect)
+        #expect(size.width / 2 + pose.offset.width == rect.midX)
+        #expect(size.height / 2 + pose.offset.height == rect.midY)
+        #expect(abs(min(size.width, size.height) * 0.175 * pose.scale - rect.width * 0.62) < 0.01)
+    }
+    #expect(AuroraDock.pose(viewport: .zero, target: nil).scale == 1)
+}

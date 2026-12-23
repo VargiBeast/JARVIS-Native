@@ -1,20 +1,32 @@
 import AppKit
 import AVFoundation
 import SwiftUI
+import JARVISCore
 
 /// Keep the native particle sequence for machines without the movie resource.
 struct AuroraLaunch: View {
     @EnvironmentObject private var runtime: AmbientRuntime
     let url: URL
+    let target: CGRect?
+    @Binding var coreReady: Bool
     let finish: () -> Void
     @State private var player: AVPlayer?
+    @State private var docking = false
     @State private var revealing = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black
             if let player {
-                MovieSurface(player: player)
+                GeometryReader { geometry in
+                    let size = geometry.size
+                    let pose = AuroraDock.pose(viewport: size, target: target)
+                    MovieSurface(player: player)
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(docking ? pose.scale : 1)
+                        .offset(x: docking ? pose.offset.width : 0,
+                                y: docking ? pose.offset.height : 0)
+                }
             }
             Button {
                 player?.pause()
@@ -62,8 +74,13 @@ struct AuroraLaunch: View {
             if movie.currentItem?.status == .failed || progress.duration(to: .now) > .seconds(3) {
                 break
             }
-            if time >= 13.65 && !revealing {
-                withAnimation(.easeInOut(duration: 1.10)) { revealing = true }
+            // Warm the live mesh before any part of the deck becomes visible.
+            if time >= 12.4 && !coreReady { coreReady = true }
+            if time >= 13.26 && !docking {
+                withAnimation(.easeInOut(duration: max(0, 14.20 - time))) { docking = true }
+            }
+            if time >= 14.00 && !revealing {
+                withAnimation(.easeInOut(duration: max(0, 14.78 - time))) { revealing = true }
             }
             if time >= 14.80 { break }
             do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
