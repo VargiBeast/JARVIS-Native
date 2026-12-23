@@ -38,15 +38,16 @@ def write_wav(path, left, right, bits=24):
         w.setnchannels(2)
         w.setsampwidth(3 if bits == 24 else 2)
         w.setframerate(RATE)
-        frames = bytearray()
+        frames = bytearray(n * (6 if bits == 24 else 4))
         scale = 8388607 if bits == 24 else 32767
+        width = 3 if bits == 24 else 2
+        offset = 0
+        pack = frames  # local alias keeps the hot loop tight
         for a, b in zip(left, right):
             for s in (a, b):
-                val = round(max(-1, min(1, s)) * scale)
-                if bits == 24:
-                    frames.extend(val.to_bytes(3, "little", signed=True))
-                else:
-                    frames.extend(val.to_bytes(2, "little", signed=True))
+                val = round(max(-1.0, min(1.0, s)) * scale)
+                pack[offset:offset + width] = int(val).to_bytes(width, "little", signed=True)
+                offset += width
         w.writeframes(frames)
 
 def startup_synth(t, duration, rng):
@@ -109,7 +110,9 @@ def ambient_synth(t, duration, rng):
     return l * edge, r * edge
 
 def cue_synth(name, t, duration, rng):
-    end = max(0.0, min(1.0, (duration - t) / min(0.06, duration * 0.4)))
+    # Packaging checks require near-silent cue boundaries. Apply the attack
+    # and release that were previously computed and then left unused.
+    release = max(0.0, min(1.0, (duration - t) / min(0.06, duration * 0.4)))
     attack = min(1.0, t / 0.008)
     if name == "click":
         mono = (0.28 * math.sin(TAU * 820 * t) + 0.12 * math.sin(TAU * 1230 * t)) * math.exp(-t * 42)
@@ -127,7 +130,7 @@ def cue_synth(name, t, duration, rng):
         mono = 0.22 * math.sin(TAU * 247 * t) * math.exp(-t * 8) + 0.18 * math.sin(TAU * 196 * (t - 0.12)) * math.exp(-(t - 0.12) * 7)
     else:  # dismiss
         mono = 0.2 * math.sin(TAU * 349 * t) * math.exp(-t * 14) + 0.1 * math.sin(TAU * 262 * (t - 0.05)) * math.exp(-(t - 0.05) * 12)
-    mono *= 1.15
+    mono *= 1.15 * attack * release
     stereo = 0.08 * mono * math.sin(TAU * 3 * t)
     return mono + stereo, mono - stereo
 
@@ -146,6 +149,10 @@ def render_all(output: Path):
         print(f"Generating {name}...", flush=True)
         l, r = generate_stereo(dur, lambda t, d, rng: cue_synth(name, t, d, rng))
         write_wav(output / f"{name}.wav", l, r, bits=24)
+    expected = ["startup", "ambient", *CUES]
+    missing = [name for name in expected if not (output / f"{name}.wav").is_file()]
+    if missing:
+        raise SystemExit("Sound pack incomplete: " + ", ".join(missing))
     print("Done.", flush=True)
 
 if __name__ == "__main__":
