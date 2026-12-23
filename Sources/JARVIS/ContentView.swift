@@ -12,6 +12,7 @@ struct ContentView: View {
     @EnvironmentObject private var voice: VoiceCoordinator
     @EnvironmentObject private var updater: UpdateController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("jarvis.auroraMovie") private var auroraMovie = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @State private var showDeck = true
     @State private var deckTurnID: UUID?
@@ -76,7 +77,13 @@ struct ContentView: View {
         .accessibilityHidden(showStartup)
         .overlay {
             if showStartup {
-                LaunchSequence(battery: runtime.battery, finish: finishStartup)
+                Group {
+                    if auroraMovie, let url = Soundscape.auroraURL("mp4") {
+                        AuroraLaunch(url: url, finish: finishStartup)
+                    } else {
+                        LaunchSequence(battery: runtime.battery, finish: finishStartup)
+                    }
+                }
                     .transition(.opacity)
                     .zIndex(1)
             }

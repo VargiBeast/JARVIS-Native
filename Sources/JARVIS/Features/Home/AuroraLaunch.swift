@@ -1,0 +1,113 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+
+/// Keep the native particle sequence for machines without the movie resource.
+struct AuroraLaunch: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
+    let url: URL
+    let finish: () -> Void
+    @State private var player: AVPlayer?
+    @State private var revealing = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black
+            if let player {
+                MovieSurface(player: player)
+            }
+            Button {
+                player?.pause()
+                finish()
+            } label: {
+                Label("Skip", systemImage: "forward.end")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(24)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Skip intro")
+        }
+        .opacity(revealing ? 0 : 1)
+        .task { await play() }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
+    }
+
+    @MainActor private func play() async {
+        let movie = AVPlayer(url: url)
+        movie.isMuted = true
+        movie.actionAtItemEnd = .pause
+        player = movie
+        runtime.refreshSoundscape()
+        runtime.sounds.attachMovie(movie)
+        defer {
+            movie.pause()
+            runtime.sounds.detachMovie(movie)
+        }
+        movie.play()
+        // AVFoundation owns presentation and A/V sync. Only sample its clock
+        // for the final dissolve and to avoid waiting forever on a failed decoder.
+        var last = 0.0
+        var progress = ContinuousClock.now
+        while !Task.isCancelled {
+            let time = movie.currentTime().seconds
+            if time > last {
+                last = time
+                progress = .now
+            }
+            if movie.currentItem?.status == .failed || progress.duration(to: .now) > .seconds(3) {
+                break
+            }
+            if time >= 13.65 && !revealing {
+                withAnimation(.easeInOut(duration: 1.10)) { revealing = true }
+            }
+            if time >= 14.80 { break }
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+        }
+        if !Task.isCancelled { finish() }
+    }
+}
+
+private struct MovieSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> MovieView {
+        let view = MovieView(frame: .zero)
+        view.movie.player = player
+        return view
+    }
+
+    func updateNSView(_ view: MovieView, context: Context) {
+        if view.movie.player !== player { view.movie.player = player }
+    }
+
+    final class MovieView: NSView {
+        let movie = AVPlayerLayer()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            movie.videoGravity = .resizeAspect
+            layer?.addSublayer(movie)
+        }
+
+        required init?(coder: NSCoder) { return nil }
+
+        override func layout() {
+            super.layout()
+            // Only crop the peripheral star field, keeping the central square safe.
+            let height = min(bounds.width, bounds.height)
+            let width = height * 16 / 9
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            movie.frame = CGRect(x: bounds.midX - width/2, y: bounds.midY - height/2,
+                                 width: width, height: height)
+            CATransaction.commit()
+        }
+    }
+}

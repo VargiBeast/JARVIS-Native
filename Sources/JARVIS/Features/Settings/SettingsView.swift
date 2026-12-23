@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject private var runtime: AmbientRuntime
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
+    @AppStorage("jarvis.auroraMovie") private var auroraMovie = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @AppStorage("jarvis.particleQuality") private var particleQuality = LaunchParticleQuality.adaptive
     @AppStorage("jarvis.particleTrails") private var particleTrails = true
@@ -35,68 +36,34 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Find a setting", text: $query).textFieldStyle(.plain)
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).accessibilityLabel("Clear search")
-                    }
+        GeometryReader { geometry in
+            if geometry.size.width >= 760 {
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    detailPane
                 }
-                .padding(9).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(results) { item in
-                            Button {
-                                runtime.sounds.play(.navigate)
-                                category = item
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: item.icon)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .frame(width: 20)
-                                        .foregroundStyle(category == item ? Color.cyan : Color.secondary)
-                                    Text(item.title).font(.system(size: 13, weight: category == item ? .semibold : .regular))
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.vertical, 9).padding(.horizontal, 10)
-                                .background(category == item ? Color.cyan.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-                                .contentShape(Rectangle())
+            } else {
+                VStack(spacing: 0) {
+                    HStack {
+                        searchField
+                        if results.isEmpty {
+                            Text("No matching categories").foregroundStyle(.secondary)
+                        } else {
+                            Picker("Category", selection: $category) {
+                                ForEach(results) { item in Text(item.title).tag(item) }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(category == item ? .isSelected : [])
+                            .labelsHidden()
+                            .onChange(of: category) { _, _ in runtime.sounds.play(.navigate) }
                         }
-                        if results.isEmpty { Text("No matching categories").font(.caption).foregroundStyle(.secondary).padding(8) }
                     }
+                    .padding(12)
+                    Divider()
+                    detailPane
                 }
-                Spacer(minLength: 0)
-                Text("J.A.R.V.I.S.  " + JARVISIdentity.version)
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).padding(.horizontal, 9)
             }
-            .padding(12).frame(width: 206)
-            .background(.thinMaterial)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Label(category.title, systemImage: category.icon).font(.title2.weight(.semibold))
-                    Text(category.detail).font(.subheadline).foregroundStyle(.secondary)
-                    if let issue = runtime.preferenceSaveError {
-                        Label(issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                    }
-                    pageContent
-                    Label("Changes save automatically unless an Apply or Save button is shown.", systemImage: "checkmark.circle")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-            .id(category)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(idealWidth: 820, idealHeight: 580)
         .onChange(of: query) { _, _ in
             if !results.contains(category), let first = results.first { category = first }
         }
@@ -112,6 +79,74 @@ struct SettingsView: View {
             voice.refreshCredentialStatus()
             Task { await intelligence.refreshLocalModels() }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Find a setting", text: $query).textFieldStyle(.plain)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }
+        .padding(9).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            searchField
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(results) { item in
+                        Button {
+                            runtime.sounds.play(.navigate)
+                            category = item
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .frame(width: 20)
+                                    .foregroundStyle(category == item ? Color.cyan : Color.secondary)
+                                Text(item.title).font(.system(size: 13, weight: category == item ? .semibold : .regular))
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 9).padding(.horizontal, 10)
+                            .background(category == item ? Color.cyan.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(category == item ? .isSelected : [])
+                    }
+                    if results.isEmpty { Text("No matching categories").font(.caption).foregroundStyle(.secondary).padding(8) }
+                }
+            }
+            Spacer(minLength: 0)
+            Text("J.A.R.V.I.S.  " + JARVISIdentity.version)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).padding(.horizontal, 9)
+        }
+        .padding(12).frame(width: 206)
+        .background(.thinMaterial)
+    }
+
+    private var detailPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Label(category.title, systemImage: category.icon).font(.title2.weight(.semibold))
+                Text(category.detail).font(.subheadline).foregroundStyle(.secondary)
+                if let issue = runtime.preferenceSaveError {
+                    Label(issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                }
+                pageContent
+                Label("Changes save automatically unless an Apply or Save button is shown.", systemImage: "checkmark.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .id(category)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var pageContent: some View {
@@ -155,11 +190,15 @@ struct SettingsView: View {
         GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
-                Picker("Particle quality", selection: $particleQuality) {
-                    ForEach(LaunchParticleQuality.allCases) { Text($0.displayName).tag($0) }
+                Toggle("Aurora movie · 4K / 120 fps", isOn: $auroraMovie)
+                    .disabled(!cinematicStartup)
+                if !auroraMovie {
+                    Picker("Particle quality", selection: $particleQuality) {
+                        ForEach(LaunchParticleQuality.allCases) { Text($0.displayName).tag($0) }
+                    }
+                    Toggle("Particle motion trails", isOn: $particleTrails)
                 }
-                Toggle("Particle motion trails", isOn: $particleTrails)
-                Text("Adaptive targets display refresh; Ultra begins with more particles. Reduce Motion always skips the intro.")
+                Text("Turn off Aurora to use the live particle sequence. Reduce Motion skips both intros.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

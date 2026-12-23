@@ -81,3 +81,19 @@ import Testing
     #expect(InterfaceSoundAssets.locate("click", appURL: dev, resourceURL: nil, executableURL: dev.appendingPathComponent("JARVIS")) == click)
     #expect(InterfaceSoundAssets.locate("../startup", appURL: app, resourceURL: nil, executableURL: nil) == nil)
 }
+
+@Test func auroraResolvesBothMacBundleLayouts() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    for layout in ["JARVIS_JARVIS.bundle", "JARVIS_JARVIS.bundle/Contents/Resources"] {
+        let app = root.appendingPathComponent(UUID().uuidString)
+        let resources = app.appendingPathComponent("Contents/Resources").appendingPathComponent(layout)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        for ext in ["mp4", "mp3"] {
+            let file = resources.appendingPathComponent("Aurora." + ext)
+            try Data([42]).write(to: file)
+            #expect(InterfaceSoundAssets.aurora(ext, appURL: app, resourceURL: nil, executableURL: nil) == file)
+        }
+        #expect(InterfaceSoundAssets.aurora("wav", appURL: app, resourceURL: nil, executableURL: nil) == nil)
+    }
+}

@@ -69,6 +69,15 @@ public enum InterfaceSoundAssets {
     public static let names = ["startup", "ambient"] + InterfaceSoundCue.allCases.map(\.rawValue)
     public static func locate(_ name: String, appURL: URL, resourceURL: URL?, executableURL: URL?) -> URL? {
         guard names.contains(name) else { return nil }
+        return resource(name + ".wav", appURL: appURL, resourceURL: resourceURL, executableURL: executableURL)
+    }
+
+    public static func aurora(_ ext: String, appURL: URL, resourceURL: URL?, executableURL: URL?) -> URL? {
+        guard ext == "mp4" || ext == "mp3" else { return nil }
+        return resource("Aurora." + ext, appURL: appURL, resourceURL: resourceURL, executableURL: executableURL)
+    }
+
+    private static func resource(_ filename: String, appURL: URL, resourceURL: URL?, executableURL: URL?) -> URL? {
         var roots = [appURL.appendingPathComponent("Contents/Resources"), appURL]
         if let resourceURL { roots.insert(resourceURL, at: 0) }
         if let executableURL { roots.append(executableURL.deletingLastPathComponent()) }
@@ -76,7 +85,7 @@ public enum InterfaceSoundAssets {
             let bundle = root.appendingPathComponent("JARVIS_JARVIS.bundle")
             for directory in [bundle.appendingPathComponent("Contents/Resources"), bundle, root] {
                 for candidate in [directory.appendingPathComponent("Soundscape"), directory] {
-                    let file = candidate.appendingPathComponent(name + ".wav")
+                    let file = candidate.appendingPathComponent(filename)
                     if FileManager.default.isReadableFile(atPath: file.path) { return file }
                 }
             }

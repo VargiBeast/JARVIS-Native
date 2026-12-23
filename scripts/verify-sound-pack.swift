@@ -6,6 +6,21 @@ import AVFoundation
 struct VerifySoundPack {
     static func main() throws {
         let app = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        guard let movie = InterfaceSoundAssets.aurora("mp4", appURL: app, resourceURL: nil, executableURL: nil),
+              let score = InterfaceSoundAssets.aurora("mp3", appURL: app, resourceURL: nil, executableURL: nil) else {
+            fatalError("Missing Aurora movie or score in the packaged app")
+        }
+        let asset = AVURLAsset(url: movie)
+        let preview = try AVAudioPlayer(contentsOf: score)
+        guard let video = asset.tracks(withMediaType: .video).first,
+              video.naturalSize == CGSize(width: 3840, height: 2160),
+              abs(video.nominalFrameRate - 120) < 0.01,
+              !asset.tracks(withMediaType: .audio).isEmpty,
+              abs(asset.duration.seconds - 14.817) < 0.05,
+              abs(preview.duration - asset.duration.seconds) < 0.1 else {
+            fatalError("Invalid Aurora 4K120 master or soundtrack")
+        }
+        print("Verified Aurora 3840 × 2160, 120 fps and matching preview")
         for name in InterfaceSoundAssets.names {
             guard let url = InterfaceSoundAssets.locate(name, appURL: app, resourceURL: nil,
                 executableURL: app.appendingPathComponent("Contents/MacOS/JARVIS")) else {
