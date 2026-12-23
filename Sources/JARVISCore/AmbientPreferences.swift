@@ -43,6 +43,8 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     /// Empty means notes from app and window names only.
     public var observerModel = ""
     public var observerReadsChats = false
+    /// Show and confirm every action before it happens.
+    public var ghostMode = false
     /// Lets a cloud model see screen notes and personal results while it works.
     public var cloudPersonalContext = false
 
@@ -88,6 +90,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case observerEnabled
         case observerModel
         case observerReadsChats
+        case ghostMode
         case cloudPersonalContext
     }
 
@@ -133,6 +136,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         observerEnabled = (try? c.decode(Bool.self, forKey: .observerEnabled)) ?? observerEnabled
         observerModel = (try? c.decode(String.self, forKey: .observerModel)) ?? observerModel
         observerReadsChats = (try? c.decode(Bool.self, forKey: .observerReadsChats)) ?? observerReadsChats
+        ghostMode = (try? c.decode(Bool.self, forKey: .ghostMode)) ?? ghostMode
         cloudPersonalContext = (try? c.decode(Bool.self, forKey: .cloudPersonalContext)) ?? cloudPersonalContext
         sensitivity = sensitivity.isFinite ? min(1, max(0.2, sensitivity)) : 0.65
         clapGap = clapGap.isFinite ? min(1.2, max(0.35, clapGap)) : 0.75

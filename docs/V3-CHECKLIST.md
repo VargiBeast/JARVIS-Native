@@ -16,9 +16,15 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] Fixed 3-second waits removed
 - [x] Response times recorded (2.0.1 has no timer, so its baseline must be timed by hand)
 
+## Step 2: Missions and Ghost Mode
+
+- [x] Missions that survive a restart
+- [x] Mission list with progress and stop
+- [x] Reading the web (public pages, no sign-in)
+- [x] Ghost Mode preview
+
 ## Next
 
-- [ ] Step 2: Missions, mission list, reading the web, Ghost Mode
 - [ ] Step 3: True listening and interruptible voice
 - [ ] Step 4: Rewind, habits, night sorting, Focus Guardian
 - [ ] Step 5: 3D interface and gestures
@@ -32,3 +38,10 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [ ] Private windows in Safari, Chrome and a password manager turn the eye to its private symbol
 - [ ] Pressing Send or Delete always asks first
 - [ ] The emergency stop halts a running task
+
+## Final bug test: step 2
+
+- [ ] Start a mission, quit JARVIS, open it again and confirm the mission continues
+- [ ] The emergency stop ends running missions
+- [ ] Web search results load (the search site may refuse automated reading)
+- [ ] Ghost Mode outlines the right button, also on a second display

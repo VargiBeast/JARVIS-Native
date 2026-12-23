@@ -85,7 +85,11 @@ final class AmbientRuntime: ObservableObject {
     let everywhere = EverywhereLink()
     private let macAgent: MacAgentService
     let observer: ScreenObserver
-    private var waitingRun: AgentRunState?
+    private var waitingRun: AgentRunState? { didSet { if waitingRun == nil { ghost.hide() } } }
+    private let ghost = GhostOverlay()
+    let missions = MissionCenter()
+    @Published var showMissions = false
+    private var proposedMission: UUID?
     private var agentHistory: [(conversation: UUID, text: String)] = []
     private var bypassAgent = false
     private var lastExternalApp: NSRunningApplication?
@@ -137,7 +141,7 @@ final class AmbientRuntime: ObservableObject {
         if let id { intelligence.selectConversation(id) } else { intelligence.createConversation() }
     }
     private func cancelSessionWork() {
-        pendingNaturalTurn = nil; pendingAwareness = nil; undoSteps = []; waitingRun = nil
+        pendingNaturalTurn = nil; pendingAwareness = nil; undoSteps = []; waitingRun = nil; proposedMission = nil
         continuousVoiceActive = false; acceptsVoiceTranscript = false
         refreshSoundscape()
         resumeTask?.cancel(); voiceSubmissionTask?.cancel(); voiceSubmissionTask = nil; voiceSubmissionPending = false
@@ -248,7 +252,7 @@ final class AmbientRuntime: ObservableObject {
                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
             self?.lastExternalApp = app
         }.store(in: &subscriptions)
-        configureObserver()
+        configureObserver(); configureMissions()
         DiagnosticLog.shared.record(.applicationStarted)
         voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
@@ -424,7 +428,7 @@ final class AmbientRuntime: ObservableObject {
     private func suspend() {
         guard !suspended else { return }
         DiagnosticLog.shared.record(.applicationSuspended)
-        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; observer.stop(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         // Sleep stops running work. Only a stop the user asked for stays latched on wake.
         stoppedBySuspend = !intelligence.emergencyStopped
@@ -441,6 +445,7 @@ final class AmbientRuntime: ObservableObject {
         Task {
             if release && intelligence.computerControlEnabledPreference { await intelligence.resetEmergencyStop() }
             await intelligence.refreshAvailability()
+            missions.resumeAll()
         }
     }
     func enableClap(_ enable: Bool) {
@@ -647,6 +652,14 @@ final class AmbientRuntime: ObservableObject {
             }
             return
         }
+        if let id = proposedMission {
+            proposedMission = nil
+            if ConfirmationSpeech.isYes(text) { missions.start(id); personalReply(text, "Started. I'll tell you when there is something to show."); return }
+            if ConfirmationSpeech.isNo(text) { missions.stop(id); personalReply(text, "Okay, I won't start it."); return }
+        }
+        if ["missions", "show missions", "my missions", "vis oppdrag", "oppdrag", "mine oppdrag"].contains(voiceCommand) {
+            showMissions = true; voice.markProcessingComplete(); return
+        }
         if let waiting = waitingRun {
             waitingRun = nil
             if ConfirmationSpeech.isYes(text) { runAgent(waiting, approved: true, voiceTurn: voiceTurn); return }
@@ -813,6 +826,13 @@ final class AmbientRuntime: ObservableObject {
                 guard let self else { return true }
                 // Preview and blocked steps change nothing, so there is nothing to approve.
                 if self.controlBlock(step) != nil { return false }
+                if self.preferences.ghostMode, step.tool.controlsMac, !(step.tool == .files && step.arguments["action"] ?? "find" == "find") {
+                    await self.bringTargetForward()
+                    let target = step.tool == .axClick ? await self.macAgent.locate(step.arguments["label"] ?? "") : nil
+                    guard !Task.isCancelled, self.requestRevision == token else { return true }
+                    self.ghost.show("JARVIS wants to: " + AgentStepText.describe(step), target: target)
+                    return true
+                }
                 let screen = step.tool == .key ? await self.macAgent.frontWindow() : nil
                 return AgentGate.needsApproval(step, request: start.request, screen: screen)
             },
@@ -844,6 +864,17 @@ final class AmbientRuntime: ObservableObject {
             default: break
             }
             var reply = result.reply
+            if result.status == .mission || result.status == .sleeping {
+                var state = result
+                if result.status == .mission {
+                    state = AgentRunState(request: start.request, prompt: AgentPrompt.mission(goal: start.request, plan: result.reply, now: Date().formatted(date: .complete, time: .shortened)))
+                }
+                let waiting = result.status == .sleeping
+                let mission = Mission(goal: start.request, plan: result.reply, state: state, status: waiting ? .waiting : .proposed)
+                self.missions.add(mission)
+                if !waiting { self.proposedMission = mission.id }
+                reply = waiting ? "I'll keep going in the background and tell you." : result.reply + "\n\nShould I start?"
+            }
             if result.status == .needsApproval, let step = result.queue.first {
                 self.waitingRun = result
                 reply = Self.confirmationQuestion(.init(original: start.request, normalized: start.request, steps: [Self.markedForApproval(step)]))
@@ -910,6 +941,41 @@ final class AmbientRuntime: ObservableObject {
             last = now
             if steady >= 4 { return }
         }
+    }
+
+    private func configureMissions() {
+        missions.makeEngine = { [weak self] mission, progress in
+            AgentEngine(maxRounds: 60,
+                decide: { messages in
+                    guard let self else { throw CancellationError() }
+                    // A person waiting for an answer goes first.
+                    while self.contextualBusy || self.intelligence.isGenerating { try await Task.sleep(for: .milliseconds(500)) }
+                    return try await self.intelligence.agentDecision(messages)
+                },
+                needsApproval: { AgentGate.needsApproval($0, request: mission.goal, screen: nil) },
+                perform: { step in
+                    guard let self else { return .init("Stopped.", succeeded: false) }
+                    guard MissionPolicy.allows(step.tool) else { return .init("Missions can't use the screen or that tool. Find another way or finish with what you have.", succeeded: false) }
+                    if step.tool.controlsMac, let blocked = self.controlBlock(step) { return blocked }
+                    return await self.perform(step, request: mission.goal)
+                },
+                mayShare: { _ in self?.modelMaySeePersonal ?? false },
+                progress: progress)
+        }
+        missions.changed = { [weak self] mission in
+            guard let self, !self.suspended else { return }
+            let text: String
+            switch mission.status {
+            case .needsApproval: text = "The mission “\(mission.goal)” needs your yes: " + (mission.state.queue.first.map(AgentStepText.describe) ?? "") + ". Open Missions to allow it."
+            case .asking: text = "The mission “\(mission.goal)” has a question: " + mission.state.reply
+            case .done: text = mission.state.reply
+            case .failed: text = "The mission “\(mission.goal)” got stuck: " + mission.state.reply
+            default: return
+            }
+            self.updateTurn(self.beginTurn("Mission: " + mission.goal), response: text, state: mission.status == .failed ? .failed : .complete)
+            self.sounds.play(.notice)
+        }
+        missions.resumeAll()
     }
 
     private func configureObserver() {
@@ -1167,6 +1233,7 @@ final class AmbientRuntime: ObservableObject {
 
     func stopAll() {
         sounds.play(.dismiss)
+        missions.stopAll()
         cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl() }
     }

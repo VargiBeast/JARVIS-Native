@@ -37,6 +37,8 @@ public actor MacAgentService {
             return browse(step.arguments["target"] ?? "")
         case .observe:
             return observe()
+        case .webRead:
+            return await WebReader.read(step.arguments["target"] ?? "")
         case .key:
             return pressKey(step.arguments["key"] ?? "")
         default:
@@ -275,6 +277,25 @@ public actor MacAgentService {
         return .init("Pressed \(name).")
         #else
         return failure("Key presses require macOS.")
+        #endif
+    }
+
+    /// Where a control is, for the Ghost Mode preview. It does not press anything.
+    public func locate(_ label: String) -> CGRect? {
+        #if os(macOS)
+        guard !label.isEmpty, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        var partial: [AXUIElement] = [], visited = 0
+        let exact = findElement(label: label, in: AXUIElementCreateApplication(app.processIdentifier), depth: 0, visited: &visited, partial: &partial)
+        guard let element = exact ?? (partial.count == 1 ? partial[0] : nil) else { return nil }
+        var positionValue: AnyObject?, sizeValue: AnyObject?
+        AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue)
+        AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue)
+        guard let positionValue, let sizeValue, CFGetTypeID(positionValue) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &point), AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: point, size: size)
+        #else
+        return nil
         #endif
     }
 

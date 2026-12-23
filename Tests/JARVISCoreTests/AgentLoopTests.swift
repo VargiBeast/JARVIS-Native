@@ -112,3 +112,32 @@ import Testing
     for value in [100.0, 900, 200] { log.record("a", milliseconds: value) }
     #expect(log.median("a") == 200 && log.median("b") == nil)
 }
+
+@Test @MainActor func missionWaitsThenContinuesAfterBeingSaved() async throws {
+    let script = Script([#"{"mode":"act","actions":[{"tool":"weather"},{"tool":"wait","arguments":{"minutes":30}}]}"#, #"{"mode":"done","say":"Rain at five."}"#])
+    let sleeping = await script.engine().advance(.init(request: "watch the weather", prompt: "p"))
+    #expect(sleeping.status == .sleeping && (sleeping.wakeAt ?? .distantPast) > Date().addingTimeInterval(1700))
+    var mission = Mission(goal: "watch the weather", plan: "", state: sleeping, status: .running)
+    mission.apply(sleeping)
+    #expect(mission.status == .waiting && mission.isActive)
+    let restored = try JSONDecoder().decode(Mission.self, from: JSONEncoder().encode(mission))
+    let done = await script.engine().advance(restored.state)
+    #expect(done.status == .done && done.reply == "Rain at five." && done.wakeAt == nil)
+}
+
+@Test func missionsStayOffTheScreenAndTheWebReaderOffPrivateNetworks() {
+    for tool in [AgentTool.axClick, .axType, .key, .openApp, .browser, .observe, .clipboard, .appleScript] { #expect(!MissionPolicy.allows(tool)) }
+    #expect(MissionPolicy.allows(.webRead) && MissionPolicy.allows(.wait))
+    for text in ["http://example.com", "https://localhost/a", "https://192.168.1.1/", "https://printer.local/", "https://user:pw@example.com/", "https://[::1]/"] {
+        #expect(URL(string: text).map(WebAddress.isPublic) != true, "\(text)")
+    }
+    #expect(URL(string: "https://www.yr.no/en").map(WebAddress.isPublic) == true)
+    #expect(WebAddress.target("cheap flights oslo london")?.host == "html.duckduckgo.com")
+}
+
+@Test func webTextKeepsWordsAndLinksButDropsScripts() {
+    let html = #"<html><script>var bad = 1</script><h1>Flights &amp; hotels</h1><p>From <a href="https://example.com/a">Oslo</a></p><a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Freal.example%2Fx&amp;rut=1">Result</a></html>"#
+    let text = WebText.extract(html: html)
+    #expect(text.contains("Flights & hotels") && text.contains("Oslo (https://example.com/a)") && text.contains("https://real.example/x"))
+    #expect(!text.contains("bad"))
+}

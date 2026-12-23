@@ -184,6 +184,9 @@ struct ContentView: View {
         .sheet(isPresented: $showActivity) {
             utilitySheet("Activity") { ActivityView() } close: { showActivity = false }
         }
+        .sheet(isPresented: $runtime.showMissions) {
+            utilitySheet("Missions") { MissionsView() } close: { runtime.showMissions = false }
+        }
         .sheet(isPresented: $runtime.showAwareness) {
             utilitySheet("Awareness") { AwarenessView() } close: { runtime.showAwareness = false }
         }
@@ -489,6 +492,7 @@ struct ContentView: View {
                 }.disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
                 Button("Manage memory", systemImage: "brain") { runtime.sounds.play(.navigate); memory = true }
                 Button("Activity log", systemImage: "list.bullet") { runtime.sounds.play(.navigate); showActivity = true }
+                Button("Missions", systemImage: "scope") { runtime.sounds.play(.navigate); runtime.showMissions = true }
                 Button("Awareness", systemImage: "eye") { runtime.sounds.play(.navigate); runtime.showAwareness = true }
                 Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }
             } label: { Image(systemName: "ellipsis.circle").font(.system(size: 18)).frame(width: 27, height: 29) }

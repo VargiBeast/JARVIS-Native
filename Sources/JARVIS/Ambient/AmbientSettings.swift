@@ -101,6 +101,7 @@ struct AmbientSettings: View {
                     }
                     Toggle("Observer may read chats and mail windows", isOn: $runtime.preferences.observerReadsChats)
                     Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes stay in memory on this Mac and disappear when JARVIS closes. Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Ghost Mode: show every action and ask before it happens", isOn: $runtime.preferences.ghostMode)
                     Toggle("Let Gemini use screen notes and personal results", isOn: $runtime.preferences.cloudPersonalContext)
                     Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.caption).foregroundStyle(.secondary)
                     ForEach(runtime.speed.samples.keys.sorted(), id: \.self) { name in

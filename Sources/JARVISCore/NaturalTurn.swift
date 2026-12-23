@@ -31,6 +31,8 @@ public enum AgentTool: String, Codable, Sendable, CaseIterable {
     case clipboard
     case key
     case draw
+    case webRead
+    case wait
     case chat
 }
 
