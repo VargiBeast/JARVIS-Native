@@ -34,5 +34,5 @@ This release includes everything prepared for 1.2.2 and 1.3.0.
 - System Focus modes are not read. Calendar meetings, JARVIS screen sharing and quiet hours keep Awareness quiet.
 - Awareness checks about every 45 seconds, so an offer can come slightly late.
 - Everywhere needs the iPhone app open in the foreground and JARVIS running on the Mac.
-- Builds are ad-hoc signed unless signing secrets are configured. macOS may block the first launch and ask for permissions again after an update.
+- This build is signed with the persistent JARVIS identity and is not Apple-notarized. macOS may still ask to open it the first time.
 - Microphone latency, Accessibility control and iPhone pairing are checked on real devices with the [hardware test plan](V2-HARDWARE-TEST-PLAN.md), not in CI.
