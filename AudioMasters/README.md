@@ -1,5 +1,5 @@
-# Original orchestral score
+# Soundscape masters
 
-The two gzip-compressed WAV files are the actual lossless stereo music masters for JARVIS, not synthesis instructions. Original generated performances were edited for timing, low-mid clarity, low-end control, smooth treble, stereo balance, and a seamless menu loop. Source recordings were 48 kHz PCM16 stereo. Packaging expands the PCM exactly to 24-bit WAV for the existing playback system.
+Sound generation for startup, ambient loop and all interface cues is now handled entirely by `scripts/render-soundscape.py`. The script produces 48 kHz 24-bit stereo WAVs with a cinematic orchestral startup that is precisely synced to the orb particle explosion (big bassful impact at 2.82 s).
 
-Unpack with `gzip -dk *.wav.gz` in a temporary directory to audition them directly. The release also contains the final WAV soundscape ZIP.
+The previous checked-in gzip masters are no longer used by the packaging pipeline. Run the render script (or a full package/build) to generate the current sound pack.
