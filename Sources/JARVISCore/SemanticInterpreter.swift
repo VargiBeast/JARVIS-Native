@@ -159,7 +159,7 @@ public enum SemanticInterpreter {
     }
 
     private static func isObserve(_ lower: String, _ words: Set<String>) -> Bool {
-        ["what's on my screen", "whats on my screen", "hva er på skjermen", "look at my screen", "se på skjermen"].contains(where: { lower.contains($0) })
+        ["what's on my screen", "whats on my screen", "hva er på skjermen", "hva er pa skjermen", "look at my screen", "se på skjermen", "se pa skjermen", "skjermen"].contains(where: { lower.contains($0) })
     }
 
     private static func openAppTarget(_ lower: String, _ words: Set<String>, focus: ConversationFocus) -> String? {

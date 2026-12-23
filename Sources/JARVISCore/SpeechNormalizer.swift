@@ -5,7 +5,7 @@ import Foundation
 /// stages see the intended request rather than the raw transcript.
 public enum SpeechNormalizer {
     private static let fillers = [
-        "uh", "um", "uhm", "er", "ah", "eh", "øh", "öh", "hmm", "mm",
+        "uh", "um", "uhm", "ah", "eh", "øh", "öh", "hmm", "mm",
         "liksom", "altså", "altsaa", "på en måte", "you know", "i mean",
         "kind of", "sort of", "basically", "actually wait"
     ]
