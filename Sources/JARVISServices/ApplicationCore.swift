@@ -62,6 +62,11 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
+    public func interpretTurn(_ text: String, focus: ConversationFocus) async -> NaturalTurn {
+        let active: any ModelProvider = configuration.usesGemini ? GeminiProvider() : provider
+        return await NaturalTurnPlanner.plan(text, focus: focus, configuration: configuration, provider: active)
+    }
+
     public func proposeAction(_ goal: String) async throws -> String {
         guard !configuration.usesGemini, let ollama = provider as? OllamaProvider else {
             throw ComputerControlError.unsupported("Local Ollama required")

@@ -202,7 +202,7 @@ public struct VoiceConfiguration: Codable, Sendable, Equatable {
         whisperModelPath: String = "~/.local/share/whisper/ggml-small.bin",
         whisperLanguage: String = "auto",
         latencyMode: String = "balanced",
-        silenceTimeoutMs: Int = 1200,
+        silenceTimeoutMs: Int = 1450,
         minimumSpeechMs: Int = 350,
         maxRecordingMs: Int = 30_000,
         speechRMSThreshold: Float = 0.018

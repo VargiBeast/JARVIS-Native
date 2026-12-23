@@ -26,7 +26,8 @@ public struct CalendarQuery: Equatable, Sendable {
             return .init(start: start, end: calendar.date(byAdding: .weekOfYear, value: 1, to: start) ?? week.end,
                          title: text.contains("next week") ? "Next week" : "This week", nextOnly: false)
         }
-        if text.contains("tomorrow") { return day(1) }
+        if text.contains("tomorrow") || text.contains("i morgen") || text.contains("imorgen") || text.contains("imorra") || text.contains("i morra") || text.contains("morra") { return day(1) }
+        if text.contains("today") || text.contains("i dag") || text.contains("idag") { return day(0) }
         if let match = text.range(of: #"\bin \d{1,2} days?\b"#, options: .regularExpression),
            let value = text[match].split(separator: " ").dropFirst().first.flatMap({ Int($0) }), (1...30).contains(value) {
             return day(value)
@@ -37,7 +38,8 @@ public struct CalendarQuery: Equatable, Sendable {
         }
         let weekdays = calendar.weekdaySymbols
         let english = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"]
-        for (index, name) in weekdays.enumerated() where text.contains(name.lowercased()) || text.contains(english[index]) {
+        let norwegian = ["søndag","mandag","tirsdag","onsdag","torsdag","fredag","lørdag"]
+        for (index, name) in weekdays.enumerated() where text.contains(name.lowercased()) || text.contains(english[index]) || text.contains(norwegian[index]) {
             let current = calendar.component(.weekday, from: today)
             var offset = (index + 1 - current + 7) % 7
             if offset == 0 && text.contains("next ") { offset = 7 }

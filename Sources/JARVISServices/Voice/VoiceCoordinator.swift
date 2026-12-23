@@ -147,7 +147,7 @@ public final class VoiceCoordinator: ObservableObject {
     private func startVADMonitor(_ session: UUID, continuous: Bool) {
         vadTask?.cancel()
         let threshold = min(0.10, max(0.005, configuration.speechRMSThreshold))
-        let silenceLimit = min(3000, max(700, configuration.silenceTimeoutMs))
+        let silenceLimit = min(3000, max(900, configuration.silenceTimeoutMs))
         let minimum = min(1000, max(100, configuration.minimumSpeechMs))
         let maximum = min(60_000, max(3000, configuration.maxRecordingMs))
         vadTask = Task { [weak self] in
