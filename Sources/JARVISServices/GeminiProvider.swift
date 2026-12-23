@@ -93,8 +93,13 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
 
     public func streamChat(_ request: ModelRequest) async -> AsyncThrowingStream<ModelResponseChunk, Error> {
         do {
-            let contents = request.messages.map { message in
-                ["role": message.role == .user ? "user" : "model", "parts": [["text": message.content]]]
+            let lastUser = request.messages.lastIndex { $0.role == .user }
+            let contents = request.messages.enumerated().map { index, message -> [String: Any] in
+                var parts: [[String: Any]] = [["text": message.content]]
+                if index == lastUser, let audio = request.audioWAV, audio.count <= 8_000_000 {
+                    parts.append(["inlineData": ["mimeType": "audio/wav", "data": audio.base64EncodedString()]])
+                }
+                return ["role": message.role == .user ? "user" : "model", "parts": parts]
             }
             var generationConfig: [String: Any] = ["maxOutputTokens": request.options.numPredict,
                                                    "thinkingConfig": ["thinkingLevel": "MINIMAL"]]

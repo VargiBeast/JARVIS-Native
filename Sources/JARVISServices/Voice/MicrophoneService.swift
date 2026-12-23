@@ -23,6 +23,7 @@ public protocol MicrophoneCapturing: AnyObject, Sendable {
     func soundScene() async -> LiveSoundScene?
     func retainIdlePreRoll() async -> Bool
     func peekRecording() async -> Data?
+    func roomClip() async -> SoundClip?
 }
 public extension MicrophoneCapturing {
     func health() async -> MicrophoneHealth? { nil }
@@ -30,6 +31,7 @@ public extension MicrophoneCapturing {
     func soundScene() async -> LiveSoundScene? { nil }
     func retainIdlePreRoll() async -> Bool { false }
     func peekRecording() async -> Data? { nil }
+    func roomClip() async -> SoundClip? { nil }
 }
 
 /// Each capture owns its own buffer store; a late callback can never write into a new session.
@@ -43,8 +45,10 @@ final class PCMBufferStore: @unchecked Sendable {
     private let preRollFrames: Int
     private let scene: SoundSceneAnalyzer?
     private var totalFrames: Int64 = 0
-    init(rate: Double, scene: SoundSceneAnalyzer? = nil) {
-        maxFrames = Int(min(rate, 192_000) * 65)
+    private let rolling: Bool
+    init(rate: Double, scene: SoundSceneAnalyzer? = nil, rollingSeconds: Double? = nil) {
+        rolling = rollingSeconds != nil
+        maxFrames = Int(min(rate, 192_000) * (rollingSeconds ?? 65))
         preRollFrames = Int(rate * 1.2)
         self.scene = scene
     }
@@ -79,8 +83,14 @@ final class PCMBufferStore: @unchecked Sendable {
         }
         lock.lock()
         guard active else { lock.unlock(); return }
-        let remaining = max(0, maxFrames - samples.count)
-        samples.append(contentsOf: mono.prefix(remaining))
+        if rolling {
+            samples.append(contentsOf: mono)
+            // Trim in larger pieces so the audio callback stays cheap.
+            if samples.count > maxFrames + maxFrames / 4 { samples.removeFirst(samples.count - maxFrames) }
+        } else {
+            let remaining = max(0, maxFrames - samples.count)
+            samples.append(contentsOf: mono.prefix(remaining))
+        }
         let position = totalFrames
         totalFrames += Int64(frames)
         lastRMS = rms
@@ -118,7 +128,15 @@ public actor MicrophoneService: MicrophoneCapturing {
     private var awareness = false
     private var scene: SoundSceneAnalyzer?
     private var deviceName = "System default input"
+    private var room: PCMBufferStore?
+    private var lastRoom: (samples: [Float], rate: Double, at: Date)?
     public init() {}
+
+    /// The last seconds of the room from this voice session, kept in memory only.
+    public func roomClip() -> SoundClip? {
+        if let room, let format { return SoundClip(samples: room.copySamples(), rate: format.sampleRate) }
+        return lastRoom.flatMap { SoundClip(samples: $0.samples, rate: $0.rate, endedAt: $0.at) }
+    }
 
     public func requestPermission() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -129,7 +147,7 @@ public actor MicrophoneService: MicrophoneCapturing {
     }
     public func configureSoundAwareness(_ enabled: Bool) {
         awareness = enabled
-        if !enabled { scene?.stop(); scene = nil }
+        if !enabled { scene?.stop(); scene = nil; lastRoom = nil }
     }
     public func soundScene() -> LiveSoundScene? {
         guard awareness else { return nil }
@@ -203,13 +221,18 @@ public actor MicrophoneService: MicrophoneCapturing {
         let classifier = awareness ? SoundSceneAnalyzer(sampleRate: actual.sampleRate) : nil
         scene = classifier
         let buffers = PCMBufferStore(rate: actual.sampleRate, scene: classifier)
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: buffers.makeCallback())
+        let surroundings = awareness ? PCMBufferStore(rate: actual.sampleRate, rollingSeconds: AmbientEar.seconds) : nil
+        room = surroundings
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil,
+                         block: AmbientEar.combine([buffers.makeCallback()] + (surroundings.map { [$0.makeCallback()] } ?? [])))
         engine = audio; store = buffers; format = actual
         do { audio.prepare(); try audio.start() }
         catch { cleanup(); throw VoiceError.recordingFailed("Audio engine did not start: \(error.localizedDescription)") }
     }
     private func cleanup() {
         if let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); engine.reset() }
+        if let room, let format { lastRoom = (room.finish(), format.sampleRate, .now) }
+        room = nil
         scene?.stop(); scene = nil
         engine = nil; store = nil; format = nil
     }
@@ -244,7 +267,7 @@ public actor MicrophoneService: MicrophoneCapturing {
         return try Self.convert(samples, sampleRate: format.sampleRate)
     }
 
-    private static func convert(_ samples: [Float], sampleRate: Double) throws -> Data {
+    static func convert(_ samples: [Float], sampleRate: Double) throws -> Data {
         guard let sourceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
               let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {

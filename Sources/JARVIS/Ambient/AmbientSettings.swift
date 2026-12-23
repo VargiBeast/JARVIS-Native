@@ -101,6 +101,18 @@ struct AmbientSettings: View {
                     }
                     Toggle("Observer may read chats and mail windows", isOn: $runtime.preferences.observerReadsChats)
                     Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes stay in memory on this Mac and disappear when JARVIS closes. Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Room listener: notice sounds while JARVIS is open", isOn: $runtime.preferences.earsEnabled)
+                    Toggle("Hear sound from other apps on this Mac", isOn: $runtime.preferences.macSoundEnabled)
+                    Picker("Local listening model", selection: $runtime.preferences.hearingModel) {
+                        Text("None, sound labels and measurements only").tag("")
+                        ForEach(runtime.intelligence.localModels, id: \.self) { Text($0).tag($0) }
+                        if !runtime.preferences.hearingModel.isEmpty, !runtime.intelligence.localModels.contains(runtime.preferences.hearingModel) {
+                            Text(runtime.preferences.hearingModel + " (not found)").tag(runtime.preferences.hearingModel)
+                        }
+                    }
+                    Toggle("Let Gemini hear the sound itself, including your voice", isOn: $runtime.preferences.cloudAudio)
+                    Toggle("Interrupt JARVIS by talking during Live mic", isOn: $runtime.preferences.interruptByTalking)
+                    Text("The last 20 seconds stay in memory and are overwritten, never saved. macOS shows its microphone or recording indicator while this is on. It can hear other people too, so tell them. Mac sound needs Screen Recording permission. A local listening model must accept sound, for example gemma4:e2b in Ollama.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Ghost Mode: show every action and ask before it happens", isOn: $runtime.preferences.ghostMode)
                     Toggle("Let Gemini use screen notes and personal results", isOn: $runtime.preferences.cloudPersonalContext)
                     Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.caption).foregroundStyle(.secondary)

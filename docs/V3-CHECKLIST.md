@@ -23,9 +23,16 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] Reading the web (public pages, no sign-in)
 - [x] Ghost Mode preview
 
+## Step 3: True listening and voice
+
+- [x] Real sound to the main AI (Gemini with permission, or a local listening model such as gemma4:e2b)
+- [x] Always-on light listener
+- [x] Sound from the Mac
+- [x] Interrupt mid-sentence (Live mic)
+- [ ] First word in about 1 second (faster turn-taking and sentence-by-sentence speech are written, the time is not measured)
+
 ## Next
 
-- [ ] Step 3: True listening and interruptible voice
 - [ ] Step 4: Rewind, habits, night sorting, Focus Guardian
 - [ ] Step 5: 3D interface and gestures
 - [ ] Step 6: iPhone, Apple Watch, access away from home
@@ -46,3 +53,13 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [ ] The emergency stop ends running missions
 - [ ] Web search results load (the search site may refuse automated reading)
 - [ ] Ghost Mode outlines the right button, also on a second display
+
+## Final bug test: step 3
+
+- [ ] JARVIS does not interrupt itself, on speakers and with headphones
+- [ ] "What was that?" works for a doorbell and a song, with no words spoken
+- [ ] The ear light shows, pauses on click, and Stop pauses all listening
+- [ ] Talking over a reply stops it for good, and it does not start over
+- [ ] Mac sound works while a video plays, and JARVIS's own voice is left out
+- [ ] A thinking pause ("open the, um…") does not end the request early
+- [ ] Time from the end of speech to the first word

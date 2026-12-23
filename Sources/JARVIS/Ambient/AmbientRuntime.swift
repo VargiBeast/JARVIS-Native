@@ -90,6 +90,16 @@ final class AmbientRuntime: ObservableObject {
     let missions = MissionCenter()
     @Published var showMissions = false
     private var proposedMission: UUID?
+    private let bargeIn = BargeInMonitor()
+    private var macEar: SystemAudioEar?
+    private var soundNotes = SoundNotes()
+    private let hearingLight = HearingLight()
+    private var earsPaused = false
+    private var hearsRoom: Bool { preferences.earsEnabled && !earsPaused }
+    private var earTask: Task<Void, Never>?
+    private var pendingClip: Data?
+    private var streamedMessage: UUID?
+    private var quickRearm = false
     private var agentHistory: [(conversation: UUID, text: String)] = []
     private var bypassAgent = false
     private var lastExternalApp: NSRunningApplication?
@@ -184,6 +194,7 @@ final class AmbientRuntime: ObservableObject {
             if oldValue.wakeEnabled != preferences.wakeEnabled || oldValue.sensitivity != preferences.sensitivity || oldValue.clapGap != preferences.clapGap { wake.stop(); reconcileWake() }
             if oldValue.phoneSharing != preferences.phoneSharing { if preferences.phoneSharing && !suspended { battery.enable() } else { battery.stop() } }
             if oldValue.proactive != preferences.proactive { configureProactive() }
+            if oldValue.earsEnabled != preferences.earsEnabled || oldValue.macSoundEnabled != preferences.macSoundEnabled { earsPaused = false; wake.stop(); configureEars(); reconcileWake() }
             if oldValue.observerEnabled != preferences.observerEnabled || oldValue.observerModel != preferences.observerModel { configureObserver() }
             if oldValue.awarenessEnabled != preferences.awarenessEnabled { configureAwareness() }
             if oldValue.everywhereEnabled != preferences.everywhereEnabled {
@@ -252,7 +263,7 @@ final class AmbientRuntime: ObservableObject {
                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
             self?.lastExternalApp = app
         }.store(in: &subscriptions)
-        configureObserver(); configureMissions()
+        configureObserver(); configureMissions(); configureEars()
         DiagnosticLog.shared.record(.applicationStarted)
         voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
@@ -303,6 +314,9 @@ final class AmbientRuntime: ObservableObject {
                 Task { @MainActor in self?.refreshSoundscape() }
             }.store(in: &subscriptions)
         }
+        intelligence.$conversations.sink { [weak self] _ in
+            Task { @MainActor in self?.speakWhileWriting() }
+        }.store(in: &subscriptions)
         intelligence.nativeCommandHandler = { [weak self] text in self?.handle(text) ?? false }
         loadAwarenessLearning()
         configureAwareness()
@@ -357,6 +371,13 @@ final class AmbientRuntime: ObservableObject {
                 if phase == .idle || phase == .error { self.voicePanel.hide(); self.showVoicePanel = false }
                 else if self.showVoicePanel { self.voicePanel.show(voice: self.voice, cancel: { [weak self] in self?.stopAll() }) }
                 self.reconcileWake()
+                if phase == .speaking, self.continuousVoiceActive, self.preferences.interruptByTalking {
+                    self.bargeIn.start { [weak self] in
+                        guard let self, self.voice.status.phase == .speaking else { return }
+                        self.quickRearm = true
+                        self.interruptVoice()
+                    }
+                } else { self.bargeIn.stop() }
                 if phase == .error { self.sounds.play(.warning) }
             }
         }.store(in: &subscriptions)
@@ -428,7 +449,7 @@ final class AmbientRuntime: ObservableObject {
     private func suspend() {
         guard !suspended else { return }
         DiagnosticLog.shared.record(.applicationSuspended)
-        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); stopEars(); hearingLight.show(.off); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         // Sleep stops running work. Only a stop the user asked for stays latched on wake.
         stoppedBySuspend = !intelligence.emergencyStopped
@@ -439,7 +460,7 @@ final class AmbientRuntime: ObservableObject {
         guard started, suspended else { return }; suspended = false
         DiagnosticLog.shared.record(.applicationResumed)
         if preferences.phoneSharing { battery.enable() }
-        reconcileWake(); configureProactive(); configureAwareness(); configureObserver(); startWorkMonitor()
+        reconcileWake(); configureProactive(); configureAwareness(); configureObserver(); configureEars(); startWorkMonitor()
         if preferences.everywhereEnabled { everywhere.start(registrations: battery) }
         let release = stoppedBySuspend; stoppedBySuspend = false
         Task {
@@ -504,7 +525,9 @@ final class AmbientRuntime: ObservableObject {
             wakeStatus = "Continuous voice · ready"
             resumeTask = Task { [weak self] in
                 // Let audio playback fully settle before opening the input.
-                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                let pause = self?.quickRearm == true ? 30 : 350
+                self?.quickRearm = false
+                do { try await Task.sleep(for: .milliseconds(pause)) } catch { return }
                 guard let self, ContinuousVoicePolicy.canRearm(active: self.started && self.continuousVoiceActive,
                     suspended: self.suspended, phase: self.voice.status.phase, busy: self.continuousVoiceBusy) else { return }
                 // Phase changes must not cancel an in-progress microphone startup.
@@ -517,26 +540,119 @@ final class AmbientRuntime: ObservableObject {
             }
             return
         }
-        guard started, !suspended, preferences.wakeEnabled else {
+        guard started, !suspended, preferences.wakeEnabled || hearsRoom else {
             wake.stop(); wakeStatus = suspended ? "Suspended" : "Double-clap disabled"; return
         }
         guard [.idle, .error].contains(voice.status.phase), !intelligence.isGenerating, !contextualBusy, !camera.busy, !approving, !switchingToTarget else {
             wake.stop(); wakeStatus = "Wake microphone paused"; return
         }
-        if wake.running { wakeStatus = "Listening locally for double-clap"; return }
+        let ready = preferences.wakeEnabled ? "Listening locally for double-clap" : "Listening locally to the room"
+        if wake.running { wakeStatus = ready; return }
         resumeTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
-            guard let self, self.preferences.wakeEnabled, !self.suspended, [.idle, .error].contains(self.voice.status.phase),
+            guard let self, self.preferences.wakeEnabled || self.hearsRoom, !self.suspended, [.idle, .error].contains(self.voice.status.phase),
                   !self.contextualBusy, !self.intelligence.isGenerating, !self.camera.busy, !self.approving, !self.switchingToTarget else { return }
             do {
-                try self.wake.start(sensitivity: self.preferences.sensitivity, gap: self.preferences.clapGap) { [weak self] in
+                try self.wake.start(sensitivity: self.preferences.sensitivity, gap: self.preferences.clapGap,
+                                    claps: self.preferences.wakeEnabled, hears: self.hearsRoom) { [weak self] in
                     guard let self, self.wake.running else { return }
                     self.listen()
                 }
-                self.wakeStatus = "Listening locally for double-clap"
+                self.wakeStatus = ready
             } catch { self.wakeStatus = error.localizedDescription }
         }
     }
+    // MARK: Hearing
+
+    private var mainModelHears: Bool { intelligence.configuration.usesGemini && preferences.cloudAudio }
+
+    private func configureEars() {
+        stopEars()
+        guard started, !suspended, preferences.earsEnabled || preferences.macSoundEnabled else { hearingLight.show(.off); return }
+        hearingLight.onPress = { [weak self] in
+            guard let self else { return }
+            self.setEarsPaused(!self.earsPaused)
+        }
+        hearingLight.show(earsPaused ? .paused : .listening)
+        guard !earsPaused else { return }
+        if preferences.macSoundEnabled {
+            let ear = SystemAudioEar()
+            macEar = ear
+            Task { [weak self] in
+                do { try await ear.start() }
+                catch {
+                    guard let self, self.macEar === ear else { return }
+                    self.macEar = nil
+                    if !self.preferences.earsEnabled { self.hearingLight.show(.off) }
+                    self.wakeStatus = "Mac sound needs Screen Recording permission. " + error.localizedDescription
+                }
+            }
+        }
+        earTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(1500), tolerance: .milliseconds(500)) } catch { return }
+                guard let self else { return }
+                guard self.hearsRoom, let scene = self.wake.ear?.scene() ?? self.voice.soundScene else { continue }
+                self.soundNotes.add(scene, at: ProcessInfo.processInfo.systemUptime, clock: Date().formatted(date: .omitted, time: .shortened))
+            }
+        }
+    }
+    private func setEarsPaused(_ paused: Bool) {
+        earsPaused = paused
+        wake.stop(); configureEars(); reconcileWake()
+    }
+    private func stopEars() {
+        earTask?.cancel(); earTask = nil; soundNotes.clear(); pendingClip = nil; wake.forgetSound()
+        if let ear = macEar { macEar = nil; Task { await ear.stop() } }
+    }
+
+    private func listenNow(source: String, question: String) async -> AgentOutcome {
+        let clip: SoundClip?
+        if source == "mac" {
+            guard let macEar else { return .init("Listening to the Mac's own sound is off. It can be turned on in Settings.", succeeded: false) }
+            clip = macEar.clip()
+        } else {
+            // Take whichever source heard the room last.
+            let candidates = [wake.clip(), await voice.roomClip()].compactMap { $0 }
+            clip = candidates.filter { Date().timeIntervalSince($0.endedAt) < 120 }.max { $0.endedAt < $1.endedAt }
+            if clip == nil { return .init("I haven't heard the room in the last two minutes. Turn on Live mic or the room listener in Settings.", succeeded: false) }
+        }
+        guard let clip else { return .init("There was no sound to hear.", succeeded: false) }
+        var lines: [String] = []
+        let scene = source == "mac" ? macEar?.scene() : voice.soundScene
+        if let labels = scene?.recent(at: ProcessInfo.processInfo.systemUptime), !labels.isEmpty {
+            lines.append("Likely sounds: " + labels.map(\.displayLabel).joined(separator: ", ") + ".")
+        }
+        if source != "mac", !soundNotes.notes.isEmpty { lines.append("Recently: " + soundNotes.notes.suffix(4).joined(separator: " ")) }
+        if let sense = clip.sense { lines.append("Measured: " + sense.description) }
+        if mainModelHears {
+            pendingClip = clip.wav
+            lines.append("The sound itself is attached.")
+        } else if !preferences.hearingModel.isEmpty {
+            let configuration = ModelConfiguration(host: intelligence.localConfiguration.host, model: preferences.hearingModel)
+            do {
+                let heard = try await OllamaProvider().hear(clip.wav, question: "Listen closely and describe what is really heard: voices and their tone, music (style, instruments, energy, structure), and other sounds. Do not name who is speaking. The listener asked: " + String(question.prefix(500)), configuration: configuration)
+                lines.append("Heard by the local listening model: " + heard)
+            } catch { lines.append("The local listening model failed: " + error.localizedDescription) }
+        }
+        return .init(lines.isEmpty ? "I heard sound but could not tell what it was." : lines.joined(separator: "\n"))
+    }
+
+    /// Starts talking at the first finished sentence instead of after the whole reply.
+    private func speakWhileWriting() {
+        guard intelligence.isGenerating, shouldSpeakReplies, !contextualBusy, !suspended, intelligence.autonomyProgress?.needsApproval != true,
+              intelligence.autonomyMessageID != intelligence.activeConversation?.messages.last?.id,
+              let message = intelligence.activeConversation?.messages.last, message.role == .assistant, message.status == .streaming,
+              !message.content.isEmpty, streamedMessage == nil || streamedMessage == message.id else { return }
+        if streamedMessage == nil {
+            var probe = SentenceFeed()
+            guard !probe.push(message.content, isFinal: false).isEmpty,
+                  [.idle, .error, .processing].contains(voice.status.phase) else { return }
+            streamedMessage = message.id
+        }
+        voice.feedSpeech(message.content, isFinal: false, id: message.id)
+    }
+
     func toggleContinuousVoice() {
         if continuousVoiceActive { stopContinuousVoice() }
         else { startContinuousVoice() }
@@ -800,12 +916,13 @@ final class AmbientRuntime: ObservableObject {
             now: Date().formatted(date: .complete, time: .shortened),
             conversation: Array(talk),
             recentWork: agentHistory.filter { $0.conversation == conversation }.map(\.text),
-            screenNotes: modelMaySeePersonal ? observer.recent : [],
+            screenNotes: (modelMaySeePersonal ? observer.recent : []) + (mainModelHears || !intelligence.configuration.usesGemini ? soundNotes.notes : []),
             frontApp: modelMaySeePersonal ? lastExternalApp?.localizedName : nil,
             controlEnabled: intelligence.computerControlEnabledPreference && !intelligence.emergencyStopped)
     }
 
     private func startAgent(_ text: String, voiceTurn: Bool) {
+        pendingClip = voiceTurn && mainModelHears ? voice.lastUtterance : nil
         runAgent(AgentRunState(request: text, prompt: AgentPrompt.build(request: text, context: agentContext())), voiceTurn: voiceTurn)
     }
 
@@ -818,7 +935,9 @@ final class AmbientRuntime: ObservableObject {
             decide: { [weak self] messages in
                 guard let self else { throw CancellationError() }
                 let asked = Date()
-                let raw = try await self.intelligence.agentDecision(messages)
+                let clip = self.pendingClip
+                self.pendingClip = nil
+                let raw = try await self.intelligence.agentDecision(messages, audio: clip)
                 self.recordSpeed("Understanding", since: asked)
                 return raw
             },
@@ -840,7 +959,10 @@ final class AmbientRuntime: ObservableObject {
                 guard let self else { return .init("Stopped.", succeeded: false) }
                 return await self.performAgentStep(step, request: start.request)
             },
-            mayShare: { [weak self] _ in self?.modelMaySeePersonal ?? false },
+            mayShare: { [weak self] tool in
+                guard let self else { return false }
+                return tool == .listen ? self.mainModelHears || !self.intelligence.configuration.usesGemini : self.modelMaySeePersonal
+            },
             progress: { [weak self] state in
                 guard let self, self.requestRevision == token, state.status == .running, !state.log.isEmpty || !state.queue.isEmpty else { return }
                 if self.contextTurnID == nil { self.contextTurnID = self.beginTurn(start.request) }
@@ -886,7 +1008,7 @@ final class AmbientRuntime: ObservableObject {
             self.contextTurnID = nil
             self.updateTurn(turn, response: reply, state: result.status == .failed ? .failed : .complete)
             self.contextualResponse = reply
-            if self.shouldSpeakReplies { self.voice.speak(String(reply.prefix(500)), permitCloudForUtterance: result.answers.isEmpty && !result.log.contains(AgentStepText.describe(.init(tool: .observe)))) }
+            if self.shouldSpeakReplies { self.voice.speak(String(reply.prefix(500)), permitCloudForUtterance: result.answers.isEmpty && Set(result.log).isDisjoint(with: [AgentStepText.describe(.init(tool: .observe)), "Listen", "Listen to the Mac's sound"])) }
             self.voice.markProcessingComplete()
             self.reconcileWake()
         }
@@ -1109,6 +1231,7 @@ final class AmbientRuntime: ObservableObject {
         case .system: return await read(.system, request)
         case .catchUp: return .init(await catchUp())
         case .clipboard: return await clipboardAnswer(request)
+        case .listen: return await listenNow(source: step.arguments["source"] ?? "room", question: request)
         case .undo:
             guard !undoSteps.isEmpty else { return .init("There is nothing recent I can undo.") }
             let steps = undoSteps
@@ -1233,6 +1356,7 @@ final class AmbientRuntime: ObservableObject {
 
     func stopAll() {
         sounds.play(.dismiss)
+        if preferences.earsEnabled || preferences.macSoundEnabled { setEarsPaused(true) }
         missions.stopAll()
         cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl() }
@@ -1244,6 +1368,13 @@ final class AmbientRuntime: ObservableObject {
         }
         voice.markProcessingComplete()
         refreshSoundscape()
+        if let id = streamedMessage {
+            streamedMessage = nil
+            if let message = intelligence.activeConversation?.messages.last, message.id == id, message.status == .complete {
+                lastSpoken = id
+                voice.feedSpeech(message.content, isFinal: true, id: id)
+            } else { voice.stopSpeaking() }
+        }
         if !shouldSpeakReplies, let message = intelligence.activeConversation?.messages.last,
            message.role == .assistant, message.status == .complete { sounds.play(.complete) }
         if let watched = watchedAssistantMessage,

@@ -77,6 +77,28 @@ public struct OllamaProvider: ModelProvider {
         }
     }
 
+    /// Asks a local model that accepts sound, such as gemma4:e2b, about a clip. Nothing leaves this Mac.
+    public func hear(_ wav: Data, question: String, configuration: ModelConfiguration) async throws -> String {
+        guard configuration.isLocalEndpoint else { throw OllamaProviderError.server("The hearing model must run on this Mac.") }
+        var request = URLRequest(url: try configuration.validatedBaseURL().appendingPathComponent("v1/chat/completions"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let content: [[String: Any]] = [["type": "text", "text": question],
+                                        ["type": "input_audio", "input_audio": ["data": wav.base64EncodedString(), "format": "wav"]]]
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": configuration.model, "max_tokens": 400, "messages": [["role": "user", "content": content]]])
+        let (data, response) = try await session.data(for: request, delegate: NoRedirect())
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw OllamaProviderError.invalidResponse }
+        guard (200..<300).contains(status) else {
+            throw OllamaProviderError.httpStatus(status, "The model “\(configuration.model)” could not listen. It may not accept sound.")
+        }
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let message = ((object?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
+        guard let message, !message.isEmpty else { throw OllamaProviderError.invalidResponse }
+        return String(message.prefix(3000))
+    }
+
     /// Preload / warm the model so the first interactive token is not blocked by load.
     public func warm(configuration: ModelConfiguration, keepAlive: String = "30m") async {
         do {

@@ -24,7 +24,7 @@ import Testing
 @Test @MainActor func loopKeepsGoingUntilTheDogIsDrawn() async {
     let script = Script([
         #"{"mode":"act","actions":[{"tool":"openApp","arguments":{"app":"Google Chrome"}}]}"#,
-        #"{"mode":"act","actions":[{"tool":"draw","arguments":{"subject":"a dog","paths":[{"d":"M 1 1 L 2 2","fill":"none","stroke":"#000000","width":2}]}}]}"#,
+        ##"{"mode":"act","actions":[{"tool":"draw","arguments":{"subject":"a dog","paths":[{"d":"M 1 1 L 2 2","fill":"none","stroke":"#000000","width":2}]}}]}"##,
         #"{"mode":"done","say":"I drew a dog."}"#])
     let result = await script.engine().advance(.init(request: "open chrome and draw a dog", prompt: "p"))
     #expect(result.status == .done && result.reply == "I drew a dog.")

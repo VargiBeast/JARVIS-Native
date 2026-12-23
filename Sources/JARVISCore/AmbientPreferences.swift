@@ -45,6 +45,13 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var observerReadsChats = false
     /// Show and confirm every action before it happens.
     public var ghostMode = false
+    /// Keep a light local listener running for sounds in the room.
+    public var earsEnabled = false
+    public var macSoundEnabled = false
+    /// A local model that accepts sound. Empty means measurements and sound labels only.
+    public var hearingModel = ""
+    public var cloudAudio = false
+    public var interruptByTalking = true
     /// Lets a cloud model see screen notes and personal results while it works.
     public var cloudPersonalContext = false
 
@@ -91,6 +98,11 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case observerModel
         case observerReadsChats
         case ghostMode
+        case earsEnabled
+        case macSoundEnabled
+        case hearingModel
+        case cloudAudio
+        case interruptByTalking
         case cloudPersonalContext
     }
 
@@ -136,6 +148,11 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         observerEnabled = (try? c.decode(Bool.self, forKey: .observerEnabled)) ?? observerEnabled
         observerModel = (try? c.decode(String.self, forKey: .observerModel)) ?? observerModel
         observerReadsChats = (try? c.decode(Bool.self, forKey: .observerReadsChats)) ?? observerReadsChats
+        earsEnabled = (try? c.decode(Bool.self, forKey: .earsEnabled)) ?? earsEnabled
+        macSoundEnabled = (try? c.decode(Bool.self, forKey: .macSoundEnabled)) ?? macSoundEnabled
+        hearingModel = (try? c.decode(String.self, forKey: .hearingModel)) ?? hearingModel
+        cloudAudio = (try? c.decode(Bool.self, forKey: .cloudAudio)) ?? cloudAudio
+        interruptByTalking = (try? c.decode(Bool.self, forKey: .interruptByTalking)) ?? interruptByTalking
         ghostMode = (try? c.decode(Bool.self, forKey: .ghostMode)) ?? ghostMode
         cloudPersonalContext = (try? c.decode(Bool.self, forKey: .cloudPersonalContext)) ?? cloudPersonalContext
         sensitivity = sensitivity.isFinite ? min(1, max(0.2, sensitivity)) : 0.65

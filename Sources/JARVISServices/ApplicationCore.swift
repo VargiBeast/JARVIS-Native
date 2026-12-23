@@ -63,13 +63,14 @@ public final class ApplicationCore: ObservableObject {
     }
 
     /// One round of the agent loop. Stops reading early when the model answers "chat".
-    public func agentDecision(_ messages: [AgentMessage]) async throws -> String {
+    public func agentDecision(_ messages: [AgentMessage], audio: Data? = nil) async throws -> String {
         let route = configuration
         guard route.isLocalEndpoint || route.usesGemini else { throw EngineError.unavailable(engine: "Local Ollama") }
         let active: any ModelProvider = route.usesGemini ? GeminiProvider() : provider
         let request = ModelRequest(configuration: route,
             messages: messages.map { .init(role: $0.fromUser ? .user : .assistant, content: $0.content) },
-            options: .init(temperature: 0.2, numPredict: 5000, numContext: 12_288), keepAlive: "30m", think: false, outputFormat: .json)
+            options: .init(temperature: 0.2, numPredict: 5000, numContext: 12_288), keepAlive: "30m", think: false, outputFormat: .json,
+            audioWAV: route.usesGemini ? audio : nil)
         return try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
                 var text = ""

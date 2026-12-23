@@ -35,6 +35,14 @@ public final class VoiceCoordinator: ObservableObject {
     private var vadTask: Task<Void, Never>?
     private var captureTask: Task<String?, Never>?
     private var interactionStarted: ContinuousClock.Instant?
+    /// The sound of the last spoken request, for a model that can hear. Memory only.
+    public private(set) var lastUtterance: Data?
+    private var sentenceFeed = SentenceFeed()
+    private var sentences: AsyncStream<String>.Continuation?
+    private var feedID: UUID?
+    private var endedFeed: UUID?
+
+    public func roomClip() async -> SoundClip? { await microphone.roomClip() }
 
     public init(configuration: VoiceConfiguration = .fromEnvironment(),
                 microphone: (any MicrophoneCapturing)? = nil,
@@ -130,7 +138,85 @@ public final class VoiceCoordinator: ObservableObject {
             await DiagnosticContext.$session.withValue(session) { await self.runSpeak(trimmed, permitCloud: permitCloudForUtterance, session: session, testOnly: testOnly) }
         }
     }
+    /// Speaks a reply while it is still being written. Pass the whole text so far each time.
+    public func feedSpeech(_ textSoFar: String, isFinal: Bool, id: UUID, permitCloud: Bool = true) {
+        // An interrupted or failed reply must not start over from its first sentence.
+        guard endedFeed != id else { return }
+        if sentences == nil {
+            guard !cancellingCapture, ![.listening, .requestingMicrophone, .transcribing].contains(status.phase) else { return }
+            var preview = SentenceFeed()
+            guard !preview.push(textSoFar, isFinal: isFinal).isEmpty else { return }
+            beforeSpeaking?(); stopSpeaking()
+            let session = UUID(); speechID = session; feedID = id
+            status.phase = .speaking
+            let (stream, continuation) = AsyncStream<String>.makeStream()
+            sentences = continuation
+            speakTask = Task { [weak self, stop = playbackStop] in
+                await stop?.value
+                guard !Task.isCancelled, let self, self.speechID == session else { return }
+                await DiagnosticContext.$session.withValue(session) { await self.speakSentences(stream, permitCloud: permitCloud, session: session) }
+            }
+        }
+        for sentence in sentenceFeed.push(textSoFar, isFinal: isFinal) { sentences?.yield(sentence) }
+        if isFinal { sentences?.finish() }
+    }
+
+    private func speakSentences(_ stream: AsyncStream<String>, permitCloud: Bool, session: UUID) async {
+        status.usingFallback = false; status.lastError = nil
+        status.metrics.timeToFirstAudioMs = nil; status.metrics.playbackMs = nil
+        refreshCredentialStatus()
+        let config = configuration, allowFish = allowCloudSpeech && permitCloud, start = ContinuousClock.now
+        var chain = config.speechChain(allowFish: allowFish)
+        DiagnosticLog.shared.record(.ttsStarting)
+        startMeter(session)
+        defer { if speechID == session { meterTask?.cancel(); meterTask = nil; outputLevel = 0 } }
+        for await sentence in stream {
+            var spoken = false
+            while !spoken, let engine = chain.first {
+                guard speechID == session, !Task.isCancelled else { return }
+                status.activeEngine = engine.displayName
+                status.usingFallback = engine != config.primaryTTS
+                do {
+                    try await speakWithEngine(engine, text: sentence, configuration: config, allowFish: allowFish, start: start)
+                    spoken = true
+                } catch {
+                    guard speechID == session, !Task.isCancelled, !(error is CancellationError), (error as? VoiceError) != .cancelled else { return }
+                    status.lastError = engine.displayName + ": " + error.localizedDescription
+                    DiagnosticLog.shared.record(.ttsError, .warning, value: (error as NSError).code)
+                    // Keep the voice that works for the rest of the reply.
+                    chain.removeFirst()
+                }
+            }
+            guard spoken else { status.phase = .error; status.activeEngine = nil; endSentences(); return }
+        }
+        guard speechID == session, !Task.isCancelled else { return }
+        if let interactionStarted { status.metrics.totalInteractionMs = elapsedMs(since: interactionStarted) }
+        endSentences()
+        status.phase = .idle
+        DiagnosticLog.shared.record(.ttsCompleted)
+    }
+
+    private func startMeter(_ session: UUID) {
+        meterTask = Task { [weak self, playback] in
+            var smooth: Float = 0
+            while !Task.isCancelled {
+                let level = await playback.currentLevel()
+                guard !Task.isCancelled, let self, self.speechID == session else { return }
+                smooth = 0.55 * level + 0.45 * smooth
+                self.outputLevel = smooth
+                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+            }
+        }
+    }
+
+    private func endSentences() {
+        sentences?.finish(); sentences = nil; sentenceFeed = SentenceFeed()
+        if let feedID { endedFeed = feedID }
+        feedID = nil
+    }
+
     public func stopSpeaking() {
+        endSentences()
         let old = speechID; speechID = UUID()
         speakTask?.cancel(); speakTask = nil; meterTask?.cancel(); meterTask = nil; outputLevel = 0
         playbackStop = Task { [playback, previous = playbackStop] in
@@ -154,6 +240,10 @@ public final class VoiceCoordinator: ObservableObject {
             guard let self else { return }
             var speech = 0, silence = 0, elapsed = 0, sceneTick = 0
             var noise: Float = 0.002
+            // Transcription starts in the first pause, before it is certain that the person is done.
+            var early: Task<String?, Never>?
+            let ready = EarlyTranscript()
+            defer { early?.cancel() }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 guard self.captureID == session, self.status.phase == .listening else { return }
@@ -179,8 +269,22 @@ public final class VoiceCoordinator: ObservableObject {
                 }
                 if speech == 0 && level < threshold { noise = noise * 0.9 + level * 0.1 }
                 let adaptive = min(threshold, max(0.005, noise * 2.8))
-                if level >= adaptive { speech += 50; silence = 0 }
+                if level >= adaptive {
+                    speech += 50; silence = 0
+                    if early != nil { early?.cancel(); early = nil; ready.text = nil }
+                }
                 else if speech > 0 { silence += 50 }
+                if speech >= minimum, silence >= 300, early == nil, let wav = await self.microphone.peekRecording() {
+                    guard !Task.isCancelled, self.captureID == session, self.status.phase == .listening else { return }
+                    let config = self.configuration
+                    early = Task { [recognizer = self.recognizer] in
+                        let text = try? await recognizer.transcribe(audioWAV: wav, configuration: config)
+                        guard !Task.isCancelled else { return nil }
+                        ready.text = text
+                        return text
+                    }
+                }
+                let finished = silence >= 500 && ready.text.map(SpeechEnd.looksComplete) == true
                 // Keep the same hardware tap open in the silent waiting phase.
                 // Retain only a 1.2s pre-roll, not minutes of room audio.
                 if continuous && elapsed >= 1500 && speech < minimum && (speech == 0 || silence >= 850) {
@@ -199,9 +303,11 @@ public final class VoiceCoordinator: ObservableObject {
                     self.status.phase = .idle
                     return
                 }
-                if speech >= minimum && silence >= silenceLimit || elapsed >= maximum {
+                if speech >= minimum && (silence >= silenceLimit || finished) || elapsed >= maximum {
                     self.vadTask = nil
-                    let text = await self.finishCaptureAndTranscribe(continuous: continuous)
+                    let prepared = silence > 0 ? early : nil
+                    early = nil
+                    let text = await self.finishCaptureAndTranscribe(continuous: continuous, prepared: prepared)
                     if self.broadcastTranscripts, self.captureID == session, let text {
                         NotificationCenter.default.post(name: .jarvisVoiceTranscriptReady, object: nil, userInfo: ["transcript": text])
                     }
@@ -220,7 +326,7 @@ public final class VoiceCoordinator: ObservableObject {
         }
     }
 
-    private func finishCaptureAndTranscribe(continuous: Bool = false) async -> String? {
+    private func finishCaptureAndTranscribe(continuous: Bool = false, prepared: Task<String?, Never>? = nil) async -> String? {
         guard status.phase == .listening, captureTask == nil else { return nil }
         let session = captureID; status.phase = .transcribing; status.inputLevel = 0
         DiagnosticLog.shared.record(.orbThinking, session: session)
@@ -239,7 +345,10 @@ public final class VoiceCoordinator: ObservableObject {
                     try Task.checkCancellation()
                     guard self.captureID == session else { return nil }
                     DiagnosticLog.shared.record(.recognitionStarting, value: wav.count)
-                    let text = try await self.recognizer.transcribe(audioWAV: wav, configuration: config)
+                    self.lastUtterance = wav
+                    let text: String
+                    if let early = await prepared?.value, !early.isEmpty { text = early }
+                    else { text = try await self.recognizer.transcribe(audioWAV: wav, configuration: config) }
                     try Task.checkCancellation()
                     guard self.captureID == session else { return nil }
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -279,16 +388,7 @@ public final class VoiceCoordinator: ObservableObject {
         let chain = testOnly.map { [$0] } ?? config.speechChain(allowFish: allowFish)
         let start = ContinuousClock.now
         DiagnosticLog.shared.record(.ttsStarting)
-        meterTask = Task { [weak self, playback] in
-            var smooth: Float = 0
-            while !Task.isCancelled {
-                let level = await playback.currentLevel()
-                guard !Task.isCancelled, let self, self.speechID == session else { return }
-                smooth = 0.55 * level + 0.45 * smooth
-                self.outputLevel = smooth
-                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
-            }
-        }
+        startMeter(session)
         defer {
             if speechID == session { meterTask?.cancel(); meterTask = nil; outputLevel = 0 }
         }
@@ -361,6 +461,8 @@ public final class VoiceCoordinator: ObservableObject {
         return Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
 }
+@MainActor private final class EarlyTranscript { var text: String? }
+
 public extension Notification.Name {
     static let jarvisVoiceTranscriptReady = Notification.Name("jarvisVoiceTranscriptReady")
 }

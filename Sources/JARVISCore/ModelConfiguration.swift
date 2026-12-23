@@ -163,6 +163,8 @@ public struct ModelRequest: Equatable, Sendable {
     /// When false, request disables thinking-mode expansion if the model supports it.
     public let think: Bool?
     public let outputFormat: ModelOutputFormat?
+    /// Sound for a model that can hear. Ignored by text-only providers.
+    public let audioWAV: Data?
 
     public init(
         configuration: ModelConfiguration,
@@ -170,7 +172,8 @@ public struct ModelRequest: Equatable, Sendable {
         options: ModelGenerationOptions,
         keepAlive: String = "24h",
         think: Bool? = false,
-        outputFormat: ModelOutputFormat? = nil
+        outputFormat: ModelOutputFormat? = nil,
+        audioWAV: Data? = nil
     ) {
         self.configuration = configuration
         self.messages = messages
@@ -178,6 +181,7 @@ public struct ModelRequest: Equatable, Sendable {
         self.keepAlive = keepAlive
         self.think = think
         self.outputFormat = outputFormat
+        self.audioWAV = audioWAV
     }
 }
 
