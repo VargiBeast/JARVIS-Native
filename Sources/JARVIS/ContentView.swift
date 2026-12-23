@@ -504,7 +504,7 @@ struct ContentView: View {
                 if runtime.focus != nil {
                     Button("End focus session", systemImage: "moon.zzz") { runtime.submit("stop focus") }
                 } else {
-                    Button("Focus for 45 minutes", systemImage: "moon") { Task { let reply = await runtime.startFocus("your work", minutes: 45); runtime.personalReply("Focus", reply) } }
+                    Button("Focus for 45 minutes", systemImage: "moon") { runtime.focusNow() }
                 }
                 Button("Awareness", systemImage: "eye") { runtime.sounds.play(.navigate); runtime.showAwareness = true }
                 Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }

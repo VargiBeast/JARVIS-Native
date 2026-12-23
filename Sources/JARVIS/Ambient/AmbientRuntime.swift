@@ -1249,6 +1249,10 @@ final class AmbientRuntime: ObservableObject {
         }
     }
 
+    func focusNow() {
+        Task { personalReply("Focus", await startFocus("your work", minutes: 45)) }
+    }
+
     func startFocus(_ topic: String, minutes: Int) async -> String {
         let session = FocusSession(topic: topic, workApps: Set([lastExternalApp?.bundleIdentifier].compactMap { $0 }), minutes: minutes, now: .now)
         focus = session
