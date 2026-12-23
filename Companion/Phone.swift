@@ -275,8 +275,7 @@ final class PhoneLink: ObservableObject {
 
     private func finishRemote(_ token: UUID, _ text: String) {
         guard remoteToken == token else { return }
-        remoteTimeout?.cancel()
-        remoteReply = text
+        remoteTimeout?.cancel(); remoteReply = text
     }
 
     func sendBattery(force: Bool = true) {

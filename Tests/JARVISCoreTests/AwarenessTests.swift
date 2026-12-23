@@ -68,6 +68,9 @@ import Testing
     let checkpoint = AgentRecovery.checkpoint(open)
     #expect(checkpoint.postcondition.contains("Keynote"))
     #expect(AgentRecovery.undoPlan(completed: [checkpoint]).count == 1)
+    let undo = AgentStep(tool: .files, arguments: ["action": "restore"])
+    let outcomes = [AgentOutcome("a", undo: undo), AgentOutcome("b"), AgentOutcome("c", succeeded: false, undo: undo)]
+    #expect(AgentRecovery.undoPlan(outcomes: outcomes) == [undo])
 }
 
 @Test func localInterpreterBenchmarkStaysFast() {

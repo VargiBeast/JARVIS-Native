@@ -204,7 +204,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
             WorkspaceRow(id: (event.eventIdentifier ?? UUID().uuidString) + String(event.startDate.timeIntervalSince1970),
                          title: event.title ?? "Untitled event",
                          subtitle: event.startDate.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened),
-                         detail: [event.calendar.title, event.location, event.notes].compactMap { $0 }.joined(separator: "\n"), date: event.startDate)
+                         detail: [event.calendar.title, event.location, event.notes].compactMap { $0 }.joined(separator: "\n"), date: event.startDate, end: event.endDate)
         }
     }
 

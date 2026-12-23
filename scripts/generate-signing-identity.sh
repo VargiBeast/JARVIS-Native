@@ -27,7 +27,7 @@ openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
   -keyout "$out/jarvis-signing.key" \
   -out "$out/jarvis-signing.crt"
 rm -f "$out/openssl.cnf"
-# macOS security import cannot read the newer OpenSSL 3 default container.
+# macOS `security import` cannot read the newer OpenSSL 3 default container.
 openssl pkcs12 -export -inkey "$out/jarvis-signing.key" -in "$out/jarvis-signing.crt" \
   -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
   -out "$out/jarvis-signing.p12" -passout "pass:$password"

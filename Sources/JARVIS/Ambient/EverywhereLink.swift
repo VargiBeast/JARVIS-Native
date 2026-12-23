@@ -36,7 +36,7 @@ final class EverywhereLink {
         let keys = battery.registrations.compactMap { DevicePairing.loadSecret(account: $0.account) }
         guard !keys.isEmpty, let challenge = try? DevicePairing.challenge() else { connection.cancel(); return }
         connection.start(queue: .global(qos: .utility))
-        // A silent peer must not hold the connection open.
+        // A silent peer must not hold a connection open forever.
         Task { try? await Task.sleep(for: .seconds(100)); connection.cancel() }
         connection.send(content: challenge, completion: .contentProcessed { [weak self] error in
             guard error == nil else { connection.cancel(); return }
@@ -57,6 +57,7 @@ final class EverywhereLink {
                         guard let self, error == nil, let request, !request.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                             connection.cancel(); return
                         }
+                        // Reject stale or misdated requests in addition to the one-use challenge.
                         guard abs(request.sentAt.timeIntervalSinceNow) < 300 else { connection.cancel(); return }
                         let answer = await self.onTranscript?(String(request.transcript.prefix(2000))) ?? "JARVIS received that."
                         let text = String(answer.prefix(1800))

@@ -54,9 +54,10 @@ public enum SpeechNormalizer {
     }
 
     private static func stripFillers(_ raw: String) -> String {
-        var text = " " + raw.lowercased() + " "
+        // Keep the original capitals: they matter in typed text and file names.
+        var text = " " + raw + " "
         for filler in fillers.sorted(by: { $0.count > $1.count }) {
-            text = text.replacingOccurrences(of: " \(filler) ", with: " ")
+            text = text.replacingOccurrences(of: " \(filler) ", with: " ", options: .caseInsensitive)
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }

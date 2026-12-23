@@ -136,6 +136,10 @@ public struct AwarenessObservation: Equatable, Codable, Sendable, Identifiable {
 /// Decides whether JARVIS should speak unprompted. Rules stay local and
 /// deterministic so CI can prove quiet conditions, rate limits and learning.
 public enum AwarenessEngine {
+    public static let repeatInterval: TimeInterval = 3 * 60 * 60
+    /// A late "yes" must not trigger an offer the user has forgotten.
+    public static let replyWindow: TimeInterval = 5 * 60
+
     public static func quietReason(_ snapshot: AwarenessSnapshot, learning: AwarenessLearning, preferences: AwarenessPreferences) -> String? {
         if !preferences.enabled { return "Awareness is off." }
         if snapshot.quietHours { return "Quiet hours." }
@@ -153,8 +157,13 @@ public enum AwarenessEngine {
         return nil
     }
 
-    public static func propose(_ snapshot: AwarenessSnapshot, learning: AwarenessLearning, preferences: AwarenessPreferences) -> AwarenessOffer? {
-        let candidates = candidates(snapshot).filter { preferences.allows($0.category) && learning.score(for: $0.category) >= 0.28 }
+    public static func propose(_ snapshot: AwarenessSnapshot, learning: AwarenessLearning, preferences: AwarenessPreferences,
+                               recentOffers: [String: Date] = [:]) -> AwarenessOffer? {
+        let candidates = candidates(snapshot).filter { offer in
+            // The same condition is offered once, then left alone for a while.
+            if let last = recentOffers[offer.id], snapshot.now.timeIntervalSince(last) < repeatInterval { return false }
+            return preferences.allows(offer.category) && learning.score(for: offer.category) >= 0.28
+        }
         return candidates.max { learning.score(for: $0.category) < learning.score(for: $1.category) }
     }
 
@@ -167,11 +176,22 @@ public enum AwarenessEngine {
             let front = (snapshot.frontmostApp ?? "").lowercased()
             let window = (snapshot.frontmostWindow ?? "").lowercased()
             let looksLikeDeck = presentationApps.contains(where: { front.contains($0) }) || window.contains("presentation") || window.contains(event.title.lowercased())
-            if !looksLikeDeck {
+            let title = event.title.lowercased()
+            let needsDeck = ["presentation", "presentasjon", "pitch", "demo", "keynote"].contains { title.contains($0) }
+            if !needsDeck {
                 offers.append(.init(
                     id: "meeting-\(event.id)",
                     category: .calendar,
-                    speech: "Your meeting \(event.title) starts in \(max(1, Int(minutes.rounded()))) minutes and the presentation isn't open yet — open it?",
+                    speech: "Your meeting \(event.title) starts in \(max(1, Int(minutes.rounded()))) minutes — want a quick brief?",
+                    reason: "Calendar event starts within 12 minutes.",
+                    action: "meetingBrief",
+                    arguments: ["event": event.title]
+                ))
+            } else if !looksLikeDeck {
+                offers.append(.init(
+                    id: "meeting-\(event.id)",
+                    category: .calendar,
+                    speech: "Your meeting \(event.title) starts in \(max(1, Int(minutes.rounded()))) minutes — open Keynote?",
                     reason: "Calendar event starts within 12 minutes and the frontmost app is not a presentation.",
                     action: "openApp",
                     arguments: ["app": "Keynote", "event": event.title]
@@ -189,29 +209,27 @@ public enum AwarenessEngine {
             ))
         }
         if let memory = snapshot.memoryUsedFraction, memory >= 0.90 {
-            let app = snapshot.heaviestApp ?? "an app"
-            offers.append(.init(
-                id: "memory-\(app)",
+                        offers.append(.init(
+                id: "memory",
                 category: .system,
-                speech: "This Mac is at \(Int((memory * 100).rounded()))% memory, mostly \(app) — clean up?",
+                speech: "This Mac is at \(Int((memory * 100).rounded()))% memory\(snapshot.heaviestApp.map { ", mostly " + $0 } ?? "") — open Activity Monitor?",
                 reason: "Memory use is at least 90%.",
-                action: "observe",
-                arguments: ["app": app]
+                action: "openApp",
+                arguments: ["app": "Activity Monitor"]
             ))
         }
         if let disk = snapshot.diskFreeFraction, disk <= 0.08 {
             offers.append(.init(
                 id: "disk",
                 category: .system,
-                speech: "The disk is almost full — want me to show the largest folders?",
+                speech: "The disk is almost full — open Storage settings?",
                 reason: "Free disk space is 8% or less.",
-                action: "files",
-                arguments: ["query": "Downloads", "action": "find"]
+                action: "storage"
             ))
         }
         if snapshot.unreadImportantMail >= 3 {
             offers.append(.init(
-                id: "mail-\(snapshot.unreadImportantMail)",
+                id: "mail",
                 category: .mail,
                 speech: "You have \(snapshot.unreadImportantMail) unread important messages — open the inbox?",
                 reason: "Several important or starred messages are unread.",
@@ -220,11 +238,11 @@ public enum AwarenessEngine {
         }
         if let battery = snapshot.phoneBatteryPercent, battery <= 15 {
             offers.append(.init(
-                id: "phone-\(battery)",
+                id: "phone",
                 category: .phone,
-                speech: "Your iPhone is at \(battery)% — want a reminder to charge it?",
+                speech: "Your iPhone is at \(battery)% — remind you in 15 minutes to charge it?",
                 reason: "The paired iPhone reported a low battery.",
-                action: "phoneBattery"
+                action: "chargeReminder"
             ))
         }
         return offers

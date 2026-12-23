@@ -1,6 +1,6 @@
 # Delivery status and roadmap
 
-See [2.0.0 pre-release notes](RELEASE-2.0.0.md), [1.3.0](RELEASE-1.3.0.md), [hardware test plan](V2-HARDWARE-TEST-PLAN.md) and [verification](VERIFICATION.md).
+See [2.0.0 release notes](RELEASE-2.0.0.md), [1.3.0](RELEASE-1.3.0.md), [hardware test plan](V2-HARDWARE-TEST-PLAN.md) and [verification](VERIFICATION.md).
 
 | Area | Implemented | Next work / acceptance |
 |---|---|---|

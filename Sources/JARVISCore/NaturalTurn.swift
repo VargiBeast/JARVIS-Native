@@ -26,6 +26,9 @@ public enum AgentTool: String, Codable, Sendable, CaseIterable {
     case confirmYes
     case confirmNo
     case stop
+    case undo
+    case catchUp
+    case clipboard
     case chat
 }
 
@@ -57,6 +60,22 @@ public struct NaturalTurn: Equatable, Sendable {
     }
 
     public var needsConfirmation: Bool { steps.contains(where: \.irreversible) }
+
+    /// One plain request the local interpreter fully understood. Running it
+    /// directly avoids a model round trip before every simple command.
+    public var isConfident: Bool {
+        guard clarification == nil, !isChat, steps.count == 1, let step = steps.first, !step.irreversible else { return false }
+        let lower = " " + normalized.lowercased() + " "
+        guard ![" and ", " og ", " then ", " så ", " after ", " etter ", ","].contains(where: { lower.contains($0) }) else { return false }
+        switch step.tool {
+        case .calendar, .mail, .weather, .music, .phoneBattery, .system, .teachStart, .teachStop, .skillList, .undo, .catchUp, .clipboard:
+            return true
+        case .openApp:
+            let words = (step.arguments["app"] ?? "").split(separator: " ").map(String.init)
+            return (1...3).contains(words.count) && Set(words).isDisjoint(with: ["my", "the", "that", "this", "a", "an", "i", "min", "mitt", "en", "et", "den", "det", "for", "with", "med"])
+        default: return false
+        }
+    }
 }
 
 public enum ConfirmationSpeech {
@@ -76,14 +95,17 @@ public enum ConfirmationSpeech {
 }
 
 public enum IrreversibleAction {
+    // Whole words only: "information" is not "format" and "playing" is not "pay".
+    private static let pattern = [
+        #"\b(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|trash|overwrit(?:e|es|ing)|eras(?:e|es|ing)|uninstall)\b"#,
+        #"\b(?:slett\w*|fjern\w*|overskriv\w*|avinstaller\w*)\b"#,
+        #"\b(?:purchas(?:e|ing)|buy|pay|checkout|betal\w*|kjøp\w*)\b"#,
+        #"\bsend(?:er|e)?\b(?:\W+\w+){0,4}?\W+(?:e-?mails?|e-?post\w*|mail\w*|messages?|melding\w*|sms|text|reply|svar\w*)\b"#,
+        #"\b(?:format|formater)\b(?:\W+\w+){0,2}?\W+(?:disk\w*|drive|volume)\b"#,
+        #"\b(?:rm|rmdir|mkfs|diskutil|sudo|killall|shutdown|reboot)\b\s+\S"#,
+        #"\bdrop\s+table\b"#
+    ].joined(separator: "|")
     public static func matches(_ text: String) -> Bool {
-        let lower = SpeechNormalizer.normalize(text).lowercased()
-        let needles = [
-            "delete", "remove", "trash", "overwrite", "erase", "slett", "fjern",
-            "send email", "send mail", "send message", "send melding", "send epost",
-            "send e-post", "purchase", "buy", "pay", "checkout", "betal", "kjøp",
-            "empty trash", "format", "rm -rf", "drop table"
-        ]
-        return needles.contains { lower.contains($0) }
+        SpeechNormalizer.normalize(text).range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }

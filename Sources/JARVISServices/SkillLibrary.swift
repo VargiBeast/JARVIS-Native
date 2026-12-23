@@ -20,8 +20,11 @@ public actor SkillLibrary {
     public func all() -> [LearnedSkill] { skills.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
 
     public func skill(named name: String) -> LearnedSkill? {
-        let needle = name.lowercased()
-        return skills.first { $0.name.lowercased() == needle || $0.name.lowercased().contains(needle) || needle.contains($0.name.lowercased()) }
+        let needle = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        if let exact = skills.first(where: { $0.name.lowercased() == needle }) { return exact }
+        let close = skills.filter { $0.name.lowercased().contains(needle) || needle.contains($0.name.lowercased()) }
+        return close.count == 1 ? close[0] : nil
     }
 
     public func save(_ skill: LearnedSkill) throws {
@@ -42,10 +45,10 @@ public actor SkillLibrary {
     }
 
     public func delete(named name: String) throws -> Bool {
-        let before = skills.count
-        skills.removeAll { $0.name.lowercased() == name.lowercased() || $0.name.lowercased().contains(name.lowercased()) }
+        guard let match = skill(named: name) else { return false }
+        skills.removeAll { $0.id == match.id }
         try persist()
-        return skills.count < before
+        return true
     }
 
     private func persist() throws {

@@ -1,24 +1,38 @@
-# JARVIS Native 2.0.0 — Awareness pre-release
+# JARVIS Native 2.0.0 — Awareness
 
-This is a **pre-release**. It is not marked latest. The in-app updater offers it only when **Include pre-releases** is on. That setting now defaults to off, so a stable 1.3.0 install is not offered 2.0.0 automatically.
+This release includes everything prepared for 1.2.2 and 1.3.0.
 
-## What changed
+## New
 
-- **Awareness.** JARVIS can speak up without being asked when a meeting is about to start, memory or disk is critically high, the paired iPhone battery is low, or the same failure repeats. Yes runs the existing agent. No declines. “ikke nå” / “not now” snoozes. Meetings, screen sharing, quiet hours and rate limits keep it quiet. Learning is local, visible and resettable.
-- **Memory.** Matching long-term notes are recalled by relevance. Conflicts keep the newer note. A privacy switch restores per-note approval. The memory view stays editable.
-- **Agent recovery.** Multi-step work records postconditions and can undo a reversible earlier step when a later step fails.
-- **Speed.** Local interpretation is benchmarked in CI. End-of-speech to first spoken word still needs a Mac Studio measurement; the target is under 1 second with local models.
-- **JARVIS Everywhere.** A paired iPhone can send an authenticated request to the Mac on the local network and wait for the Mac's answer. Watch and AirPods use the iPhone. Remote use is documented with a user-provided overlay such as Tailscale. No new paid cloud service.
-- **Updates.** Pre-releases are opt-in. Stable signing and notarization paths from 1.3.0 remain.
+- **Awareness.** JARVIS can speak up when a meeting is about to start, memory or disk is critically low, important mail is waiting, the paired iPhone battery is low, or the same failure keeps repeating. Say **yes**, **no** or **not now** / **ikke nå**. Each situation is offered once, then left alone for three hours.
+- **Meeting briefs.** Say yes before a meeting and JARVIS prepares a short brief from your calendar.
+- **Catch me up.** “Catch me up” or “hva har jeg gått glipp av” sums up the rest of today, unread important mail and waiting reminders.
+- **Undo that.** “Undo that” or “angre” restores a file JARVIS just trashed or renamed, or closes an app it just launched.
+- **Clipboard help.** “Summarize my clipboard” or “oversett utklippstavlen” uses the local model only. Clipboard content marked private by a password manager is not read.
+- **Norwegian timers and reminders.** “Sett en timer på 10 minutter”, “minn meg på å ringe mamma om 20 minutter”.
+- **JARVIS Everywhere.** A paired iPhone can send a request over the local network and receive the Mac's actual answer.
+- **Free speech and Teach Mode.** Norwegian, English and mixed requests, plus skills you teach by showing.
+- **Memory.** Matching long-term notes are recalled by relevance. The newer note wins a conflict, and a privacy switch restores approval per note.
+- **Sound.** A new generated soundscape and startup.
 
-## CI-verified vs hardware
+## Safer
 
-CI compiles the Mac and iPhone targets, runs the awareness, memory, recovery and speech tests, and packages the app. Physical microphone latency, Focus detection, Accessibility undo, iPhone/Watch/AirPods routing and idle power need the checklist in [V2-HARDWARE-TEST-PLAN.md](V2-HARDWARE-TEST-PLAN.md).
+- The emergency stop, preview mode and the computer-control switch now cover every Mac action, including skills and undo.
+- The AI model can add a confirmation but can never remove one. Shell commands that do more than read always ask first, and the question shows exactly what will run.
+- Deleting or renaming needs one exact file name. JARVIS no longer picks a similar one.
+- Skills stop before buttons such as Send or Delete.
+- An unanswered confirmation or offer expires, so a later “yes” cannot trigger it.
+
+## Faster
+
+- Simple requests start immediately instead of waiting for the AI model.
+- Long command output can no longer freeze the agent, and slow commands stop after 30 seconds.
+- Less background work: no polling without pending jobs, and Awareness reads nothing during quiet hours.
 
 ## Known limitations
 
-- Focus mode is not read from the system Focus API yet; meetings, screen sharing and quiet hours are the quiet signals that are implemented.
-- Awareness currently samples on a 45-second timer rather than every calendar or metrics event.
-- The under-1-second spoken latency target is not proven on hardware in this pre-release.
-- Everywhere requires the iPhone app in the foreground and the Mac app running.
-- Builds stay ad-hoc unless the owner has added the signing secrets.
+- System Focus modes are not read. Calendar meetings, JARVIS screen sharing and quiet hours keep Awareness quiet.
+- Awareness checks about every 45 seconds, so an offer can come slightly late.
+- Everywhere needs the iPhone app open in the foreground and JARVIS running on the Mac.
+- Builds are ad-hoc signed unless signing secrets are configured. macOS may block the first launch and ask for permissions again after an update.
+- Microphone latency, Accessibility control and iPhone pairing are checked on real devices with the [hardware test plan](V2-HARDWARE-TEST-PLAN.md), not in CI.
