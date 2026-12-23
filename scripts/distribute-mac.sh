@@ -47,4 +47,13 @@ hdiutil verify "$prefix.dmg"
 unzip -tq "$prefix.zip"
 codesign --verify --strict --verbose=2 "$staging/JARVIS.app"
 (cd "$dist" && shasum -a 256 "$(basename "$prefix.zip")" "$(basename "$prefix.dmg")" > "$(basename "$prefix").sha256")
+# Provide the exact same original masters as an independently listenable
+# GitHub release asset. No additional assets are needed to run JARVIS.
+audio="$dist/JARVIS-$version-soundscape.zip"
+mkdir "$staging/soundscape"
+while IFS= read -r asset; do cp "$asset" "$staging/soundscape/"; done < <(find "$app/Contents/Resources/JARVIS_JARVIS.bundle" -name '*.wav')
+python3 scripts/test-soundscape.py "$staging/soundscape"
+ditto -c -k --keepParent "$staging/soundscape" "$audio"
+unzip -tq "$audio"
+(cd "$dist" && shasum -a 256 "$(basename "$audio")" > "$(basename "$audio").sha256")
 printf 'Installers: %s.zip and %s.dmg\n' "$prefix" "$prefix"

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Foundation
 import JARVISCore
 import JARVISServices
@@ -92,6 +93,13 @@ struct LaunchSequence: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
+            // SwiftUI can present the intro before AppKit activates the window.
+            // Start the score and animation together after the activation settles.
+            for _ in 0..<10 {
+                if NSApp.isActive { break }
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
             runtime.refreshSoundscape()
             runtime.sounds.beginStartup()
             startedAt = ProcessInfo.processInfo.systemUptime

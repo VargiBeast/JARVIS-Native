@@ -2,11 +2,16 @@ import SwiftUI
 import AppKit
 import JARVISCore
 
+enum AmbientSettingsSection { case availability, devices, privacy, briefing }
+
 struct AmbientSettings: View {
+    var section: AmbientSettingsSection
     @EnvironmentObject private var runtime: AmbientRuntime
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
-            GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+            switch section {
+            case .availability:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Ambient availability", systemImage: "waveform.circle").font(.headline)
                     Toggle("Listen for a local double-clap", isOn: Binding(get: { runtime.preferences.wakeEnabled }, set: { runtime.enableClap($0) }))
@@ -29,7 +34,8 @@ struct AmbientSettings: View {
                     }
                 }
             }
-            GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+            case .devices:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Connected devices", systemImage: "iphone").font(.headline)
                     Toggle("Accept encrypted iPhone battery reports on local network", isOn: $runtime.preferences.phoneSharing)
@@ -38,7 +44,8 @@ struct AmbientSettings: View {
                     })
                 }
             }
-            GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+            case .privacy:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Context & privacy", systemImage: "lock.shield").font(.headline)
                     Toggle("Read Apple Mail when requested", isOn: $runtime.preferences.appleMail)
@@ -59,7 +66,8 @@ struct AmbientSettings: View {
                     }
                 }.textFieldStyle(.roundedBorder)
             }
-            GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+            case .briefing:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Morning briefing", systemImage: "sunrise").font(.headline)
                     Toggle("Show once per day on startup outside quiet hours", isOn: $runtime.preferences.morningBriefing)
@@ -82,6 +90,7 @@ struct AmbientSettings: View {
                     Toggle("Show completed computer tasks", isOn: $runtime.preferences.proactiveTask)
                     Button("Show briefing now") { runtime.present([.briefing], speak: false) }
                 }
+            }
             }
         }.onAppear { runtime.updateLoginStatus() }
     }

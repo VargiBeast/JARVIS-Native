@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable checks for the actual generated and packaged sound files."""
 import sys
+import math
 import wave
 from pathlib import Path
 
@@ -19,6 +20,8 @@ for name,duration in expected.items():
         assert w.getnframes()==round(duration*48000), name
         samples=unpack(w.readframes(w.getnframes()))
     peak=max(map(abs,samples))
+    rms=math.sqrt(sum(v*v for v in samples)/len(samples))
+    assert rms>.012,(name,"unexpectedly quiet",rms)
     assert 0.035<peak<.84,(name,peak)
     assert max(abs(a-b) for a,b in zip(samples[::2],samples[1::2]))>.0001,name
     if name=="ambient":
@@ -30,4 +33,10 @@ for name,duration in expected.items():
         def peak_at(begin,end):
             return max(map(abs,samples[round(begin*96000):round(end*96000)]))
         assert peak_at(2.82,3.03)>1.5*peak_at(1.0,1.8),"Missing synchronized particle impact"
-    print(f"{name}: stereo 24-bit PCM, duration, headroom and boundaries verified")
+        # Low-pass check of the impact to catch a bright transient without body.
+        low=0.; power=0.; count=0
+        alpha=1-math.exp(-2*math.pi*150/48000)
+        for v in samples[round(2.82*96000):round(3.15*96000):2]:
+            low+=alpha*(v-low); power+=low*low; count+=1
+        assert math.sqrt(power/count)>.10,"Missing bass energy"
+    print(f"{name}: stereo 24-bit PCM, duration, headroom, RMS and boundaries verified")

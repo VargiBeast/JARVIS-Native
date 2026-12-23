@@ -1,39 +1,84 @@
 import SwiftUI
+import AppKit
 import JARVISCore
 
 struct SoundSettingsView: View {
+    @EnvironmentObject private var runtime: AmbientRuntime
     @ObservedObject var sounds: Soundscape
+    @State private var selectedSound = "startup"
+
+    private let samples = ["startup", "ambient"] + InterfaceSoundCue.allCases.map(\.rawValue)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle("Interface audio", isOn: $sounds.preferences.enabled)
-            volume("Master", value: $sounds.preferences.masterVolume)
-            Group {
-                Toggle("Cinematic startup soundtrack", isOn: $sounds.preferences.startupEnabled)
+        VStack(alignment: .leading, spacing: 16) {
+            Toggle(isOn: $sounds.preferences.enabled) {
+                Label("Interface audio", systemImage: "speaker.wave.2.fill").font(.headline)
+            }
+            volume("Master volume", value: $sounds.preferences.masterVolume)
+            Divider()
+            VStack(alignment: .leading, spacing: 14) {
+                Toggle("Startup score", isOn: $sounds.preferences.startupEnabled)
                 volume("Startup", value: $sounds.preferences.startupVolume)
-                Toggle("Clicks and interface feedback", isOn: $sounds.preferences.effectsEnabled)
+                Toggle("Interface feedback", isOn: $sounds.preferences.effectsEnabled)
                 volume("Effects", value: $sounds.preferences.effectsVolume)
-                Toggle("Idle ambient music", isOn: $sounds.preferences.ambienceEnabled)
-                volume("Ambient music", value: $sounds.preferences.ambienceVolume)
-                HStack {
-                    Button("Startup", systemImage: "play.circle") { sounds.audition("startup") }
-                    Button("Ambient", systemImage: "music.note") { sounds.audition("ambient") }
-                    Button("Feedback", systemImage: "speaker.wave.2") { sounds.audition("complete") }
-                    Button("Stop", systemImage: "stop.circle") { sounds.stopPreview() }
-                }.buttonStyle(.bordered).controlSize(.small)
+                Toggle("Idle ambient score", isOn: $sounds.preferences.ambienceEnabled)
+                volume("Ambient", value: $sounds.preferences.ambienceVolume)
             }.disabled(!sounds.preferences.enabled)
-            Text(sounds.assetStatus)
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Text("Original, offline soundscape. Music fades when JARVIS is working or in the background. Audio is paused during speech, continuous listening, phone calls and double-clap monitoring, to avoid microphone feedback.")
-                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Listen & test output", systemImage: "headphones").font(.headline)
+                Picker("Sound", selection: $selectedSound) {
+                    ForEach(samples, id: \.self) { name in Text(name.capitalized).tag(name) }
+                }
+                HStack {
+                    Button("Play preview", systemImage: "play.fill") {
+                        runtime.refreshSoundscape()
+                        sounds.audition(selectedSound)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!sounds.preferences.enabled)
+                    Button("Stop", systemImage: "stop.fill") { sounds.stopPreview() }
+                        .disabled(sounds.activePreview == nil)
+                    Spacer()
+                    Button("Reset levels") {
+                        let defaults = InterfaceSoundPreferences()
+                        var p = sounds.preferences
+                        p.masterVolume = defaults.masterVolume
+                        p.startupVolume = defaults.startupVolume
+                        p.effectsVolume = defaults.effectsVolume
+                        p.ambienceVolume = defaults.ambienceVolume
+                        sounds.preferences = p
+                    }
+                }
+                if let active = sounds.activePreview {
+                    Label("Preview: " + active.capitalized, systemImage: "waveform")
+                        .foregroundStyle(.cyan)
+                }
+                Text(sounds.playbackStatus).font(.callout).textSelection(.enabled)
+                if let reason = sounds.previewBlockedReason {
+                    Text(reason).font(.caption).foregroundStyle(.orange)
+                }
+                HStack {
+                    Text(sounds.assetStatus).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Verify files") { sounds.verifyAssets() }.controlSize(.small)
+                }
+                Button("Open macOS Sound settings", systemImage: "speaker.wave.2") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }.buttonStyle(.link)
+                Text("If the preview says Playing but you hear nothing, check the selected output device and system volume. Sound pauses for live mic, speech, calls and double-clap monitoring.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
+        .onAppear { runtime.refreshSoundscape(); sounds.verifyAssets() }
         .onDisappear { sounds.stopPreview() }
     }
     private func volume(_ title: String, value: Binding<Double>) -> some View {
         HStack {
             Text(title).frame(width: 105, alignment: .leading)
-            Slider(value: value, in: 0...1)
-                .accessibilityLabel(title + " volume")
+            Slider(value: value, in: 0...1).accessibilityLabel(title + " volume")
             Text("\(Int(value.wrappedValue * 100))%")
                 .font(.caption.monospacedDigit()).frame(width: 39, alignment: .trailing)
         }

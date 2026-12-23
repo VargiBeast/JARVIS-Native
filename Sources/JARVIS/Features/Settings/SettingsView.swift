@@ -21,159 +21,267 @@ struct SettingsView: View {
     @State private var confirmRemoval = false
     @State private var diagnostics = false
 
+    @AppStorage("jarvis.settings.category") private var category = SettingsCategory.interface
+    @State private var query = ""
+    @State private var advancedVoice = false
+
+    private var results: [SettingsCategory] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = term.split(whereSeparator: \.isWhitespace).map(String.init)
+        return SettingsCategory.allCases.filter { item in
+            let index = item.title + " " + item.detail + " " + item.keywords
+            return words.allSatisfy { index.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Settings").font(.title2.weight(.semibold))
-                if let issue = runtime.preferenceSaveError {
-                    Label(issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                } else {
-                    Text("Preferences save automatically on this Mac. Apply provider changes and save API keys explicitly.")
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Find a setting", text: $query).textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(9).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(results) { item in
+                            Button {
+                                runtime.sounds.play(.navigate)
+                                category = item
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .frame(width: 20)
+                                        .foregroundStyle(category == item ? Color.cyan : Color.secondary)
+                                    Text(item.title).font(.system(size: 13, weight: category == item ? .semibold : .regular))
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 9).padding(.horizontal, 10)
+                                .background(category == item ? Color.cyan.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(category == item ? .isSelected : [])
+                        }
+                        if results.isEmpty { Text("No matching categories").font(.caption).foregroundStyle(.secondary).padding(8) }
+                    }
+                }
+                Spacer(minLength: 0)
+                Text("J.A.R.V.I.S.  " + JARVISIdentity.version)
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).padding(.horizontal, 9)
+            }
+            .padding(12).frame(width: 206)
+            .background(.thinMaterial)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label(category.title, systemImage: category.icon).font(.title2.weight(.semibold))
+                    Text(category.detail).font(.subheadline).foregroundStyle(.secondary)
+                    if let issue = runtime.preferenceSaveError {
+                        Label(issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    }
+                    pageContent
+                    Label("Changes save automatically unless an Apply or Save button is shown.", systemImage: "checkmark.circle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                sectionHeader("SOFTWARE UPDATE")
-                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
-                    SoftwareUpdatePanel(updater: runtime.updater)
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .id(category)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 760, minHeight: 520)
+        .onChange(of: query) { _, _ in
+            if !results.contains(category), let first = results.first { category = first }
+        }
+        .sheet(isPresented: $diagnostics) { DiagnosticLogView() }
+        .onAppear {
+            host = intelligence.localConfiguration.host
+            model = intelligence.localConfiguration.model
+            let id = voice.configuration.fishVoiceID
+            fishVoiceID = id.isEmpty ? JARVISVoiceIDs.fishPrimary : id
+            if voice.configuration.fishVoiceID.isEmpty {
+                voice.configuration.fishVoiceID = JARVISVoiceIDs.fishPrimary
+            }
+            voice.refreshCredentialStatus()
+        }
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        switch category {
+        case .interface: interfacePage
+        case .sound: soundPage
+        case .voice: voicePage
+        case .provider: providerPage
+        case .performance: performancePage
+        case .phone: phonePage
+        case .ambient: AmbientSettings(section: .availability)
+        case .devices: AmbientSettings(section: .devices)
+        case .privacy: AmbientSettings(section: .privacy)
+        case .briefing: AmbientSettings(section: .briefing)
+        case .updates: updatesPage
+        case .diagnostics: diagnosticsPage
+        }
+    }
+
+    @ViewBuilder private var updatesPage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+            SoftwareUpdatePanel(updater: runtime.updater)
+        }
+    }
+
+    @ViewBuilder private var phonePage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+            VStack(alignment: .leading, spacing: 18) {
+                PhoneCallingPanel(workspace: runtime.workspace, bridge: runtime.sipPhone)
+            }
+        }
+    }
+
+    @ViewBuilder private var soundPage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+            SoundSettingsView(sounds: runtime.sounds)
+        }
+    }
+
+    @ViewBuilder private var interfacePage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle("Cinematic startup", isOn: $cinematicStartup)
+                Picker("Particle quality", selection: $particleQuality) {
+                    ForEach(LaunchParticleQuality.allCases) { Text($0.displayName).tag($0) }
                 }
-                sectionHeader("PHONE CALLING")
-                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        PhoneCallingPanel(workspace: runtime.workspace, bridge: runtime.sipPhone)
-                    }
-                }
-                sectionHeader("SOUND")
-                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
-                    SoundSettingsView(sounds: runtime.sounds)
-                }
-                sectionHeader("INTERFACE")
-                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Toggle("Cinematic startup", isOn: $cinematicStartup)
-                        Picker("Particle quality", selection: $particleQuality) {
-                            ForEach(LaunchParticleQuality.allCases) { Text($0.displayName).tag($0) }
-                        }
-                        Toggle("Particle motion trails", isOn: $particleTrails)
-                        Text("Adaptive targets display refresh; Ultra begins with more particles. Reduce Motion always skips the intro.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Text("Ambient & connected ecosystem").font(.title2.weight(.semibold))
-                AmbientSettings()
-                Divider()
-                sectionHeader("AI PROVIDER")
-                GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(intelligence.configuration.displayName)
-                            .font(.headline)
-                        Text("Gemini sends chat messages and recent conversation history to Google. Camera images require separate consent.")
-                            .font(.caption)
-                        HStack {
-                            SecureField("Gemini API key", text: $geminiKey)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Save key") { updateGeminiKey(remove: false) }
-                                .disabled(geminiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isApplying)
-                            Button("Remove saved key") { updateGeminiKey(remove: true) }
-                                .disabled(isApplying)
-                        }
-                        if let geminiKeyStatus {
-                            Text(geminiKeyStatus).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Button("Use Gemini 3.1 Flash-Lite") {
-                            isApplying = true
-                            Task {
-                                await intelligence.configure(.gemini)
-                                isApplying = false
-                            }
-                        }
+                Toggle("Particle motion trails", isOn: $particleTrails)
+                Text("Adaptive targets display refresh; Ultra begins with more particles. Reduce Motion always skips the intro.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var providerPage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.blue.opacity(0.5), glowIntensity: 0.85) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(intelligence.configuration.displayName)
+                    .font(.headline)
+                Text("Gemini sends chat messages and recent conversation history to Google. Camera images require separate consent.")
+                    .font(.caption)
+                HStack {
+                    SecureField("Gemini API key", text: $geminiKey)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Save key") { updateGeminiKey(remove: false) }
+                        .disabled(geminiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isApplying)
+                    Button("Remove saved key") { updateGeminiKey(remove: true) }
                         .disabled(isApplying)
-                        if intelligence.configuration.usesGemini, let issue = intelligence.providerAvailability.errorMessage {
-                            Text(issue).font(.caption).foregroundStyle(.orange)
-                        }
-                        Divider()
-                        configurationField("Host URL", text: $host)
-                        configurationField("Model name", text: $model)
-                        Text("Use a loopback URL and an installed local tag from ollama list.")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(JARVISTheme.Colors.textTertiary)
-                        HStack {
-                            Spacer()
-                            Button {
-                                isApplying = true
-                                Task {
-                                    await intelligence.configure(host: host, model: model)
-                                    await intelligence.warmModel()
-                                    isApplying = false
-                                }
-                            } label: {
-                                if isApplying { ProgressView().controlSize(.small) }
-                                else { Text("Use Ollama") }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(isApplying || host.isEmpty || model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
+                }
+                if let geminiKeyStatus {
+                    Text(geminiKeyStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Use Gemini 3.1 Flash-Lite") {
+                    isApplying = true
+                    Task {
+                        await intelligence.configure(.gemini)
+                        isApplying = false
                     }
                 }
+                .disabled(isApplying)
+                if intelligence.configuration.usesGemini, let issue = intelligence.providerAvailability.errorMessage {
+                    Text(issue).font(.caption).foregroundStyle(.orange)
+                }
+                Divider()
+                configurationField("Host URL", text: $host)
+                configurationField("Model name", text: $model)
+                Text("Use a loopback URL and an installed local tag from ollama list.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(JARVISTheme.Colors.textTertiary)
+                HStack {
+                    Spacer()
+                    Button {
+                        isApplying = true
+                        Task {
+                            await intelligence.configure(host: host, model: model)
+                            await intelligence.warmModel()
+                            isApplying = false
+                        }
+                    } label: {
+                        if isApplying { ProgressView().controlSize(.small) }
+                        else { Text("Use Ollama") }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isApplying || host.isEmpty || model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
 
-                sectionHeader("PERFORMANCE")
-                GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.4), glowIntensity: 0.8) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Picker("Profile", selection: $intelligence.performanceProfile) {
-                            ForEach(PerformanceProfile.allCases) { profile in
-                                Text(profile.displayName).tag(profile)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        Text(intelligence.performanceProfile.description)
-                            .font(.system(size: 11))
-                            .foregroundStyle(JARVISTheme.Colors.textSecondary)
-                        Button {
-                            isWarming = true
-                            Task {
-                                await intelligence.warmModel()
-                                isWarming = false
-                            }
-                        } label: {
-                            if isWarming { ProgressView().controlSize(.small) }
-                            else { Label("Warm model (keep in memory)", systemImage: "bolt.fill") }
-                        }
-                        .disabled(isWarming || intelligence.configuration.usesGemini)
+    @ViewBuilder private var performancePage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.4), glowIntensity: 0.8) {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Profile", selection: $intelligence.performanceProfile) {
+                    ForEach(PerformanceProfile.allCases) { profile in
+                        Text(profile.displayName).tag(profile)
                     }
                 }
+                .pickerStyle(.segmented)
+                Text(intelligence.performanceProfile.description)
+                    .font(.system(size: 11))
+                    .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                Button {
+                    isWarming = true
+                    Task {
+                        await intelligence.warmModel()
+                        isWarming = false
+                    }
+                } label: {
+                    if isWarming { ProgressView().controlSize(.small) }
+                    else { Label("Warm model (keep in memory)", systemImage: "bolt.fill") }
+                }
+                .disabled(isWarming || intelligence.configuration.usesGemini)
+            }
+        }
+    }
 
-                sectionHeader("VOICE")
-                GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.35), glowIntensity: 0.85) {
+    @ViewBuilder private var voicePage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, tint: JARVISTheme.Colors.cyan.opacity(0.35), glowIntensity: 0.85) {
+            VStack(alignment: .leading, spacing: 14) {
+                Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
+                Toggle("Prefer live conversation", isOn: $runtime.prefersContinuousVoice)
+                Toggle("Recognize environmental sounds locally", isOn: $voice.soundAwarenessEnabled)
+                Text("Live mic uses Apple's on-device sound classifier for likely speech, music, laughter and other sounds. Ask ‘What can you hear?’ for recent estimates. No audio scene data is saved or sent to the AI provider. Changes take effect on the next listening turn.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Start via the orb or Continuous talk in the composer. JARVIS speaks and listens again after each reply. End the session at any time; the microphone never resumes automatically after lock, sleep or relaunch.")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                Toggle("Allow Fish Audio (remember consent)", isOn: $voice.allowCloudSpeech)
+                Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, local Kokoro is tried before system speech.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let ms = voice.status.metrics.transcriptionMs {
+                    Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
+                }
+                if let ms = voice.status.metrics.timeToFirstAudioMs {
+                    Text(String(format: "First audio buffer %.0f ms", ms)).monospacedDigit()
+                }
+                if let ms = voice.status.metrics.playbackMs {
+                    Text(String(format: "Playback service %.0f ms", ms)).monospacedDigit()
+                }
+                Button("Test selected voice", systemImage: "speaker.wave.2") {
+                    voice.speak("Good evening, boss. JARVIS is online.")
+                }
+                if voice.status.phase == .speaking {
+                    Button("Stop test") { voice.stopSpeaking() }
+                }
+                Button("Check microphone permission") { Task { await voice.refreshMicrophonePermission() } }
+                if let health = voice.microphoneHealth {
+                    Text("\(health.device) · \(health.sampleRate) Hz · \(health.channels) ch · \(health.frames) frames")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                } else { Text("Input uses the device selected in macOS Sound → Input. Start listening to verify audio frames.").font(.caption).foregroundStyle(.secondary) }
+                DisclosureGroup("Advanced voice engines & credentials", isExpanded: $advancedVoice) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Toggle("Speak responses automatically", isOn: $voice.configuration.autoSpeakEnabled)
-                        Toggle("Prefer live conversation", isOn: $runtime.prefersContinuousVoice)
-                        Toggle("Recognize environmental sounds locally", isOn: $voice.soundAwarenessEnabled)
-                        Text("Live mic uses Apple's on-device sound classifier for likely speech, music, laughter and other sounds. Ask ‘What can you hear?’ for recent estimates. No audio scene data is saved or sent to the AI provider. Changes take effect on the next listening turn.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text("Start via the orb or Continuous talk in the composer. JARVIS speaks and listens again after each reply. End the session at any time; the microphone never resumes automatically after lock, sleep or relaunch.")
-                            .font(.caption).foregroundStyle(.secondary)
-
-                        Toggle("Allow Fish Audio (remember consent)", isOn: $voice.allowCloudSpeech)
-                        Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, local Kokoro is tried before system speech.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if let ms = voice.status.metrics.transcriptionMs {
-                            Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
-                        }
-                        if let ms = voice.status.metrics.timeToFirstAudioMs {
-                            Text(String(format: "First audio buffer %.0f ms", ms)).monospacedDigit()
-                        }
-                        if let ms = voice.status.metrics.playbackMs {
-                            Text(String(format: "Playback service %.0f ms", ms)).monospacedDigit()
-                        }
-                        Button("Test selected voice", systemImage: "speaker.wave.2") {
-                            voice.speak("Good evening, boss. JARVIS is online.")
-                        }
-                        if voice.status.phase == .speaking {
-                            Button("Stop test") { voice.stopSpeaking() }
-                        }
-                        Button("Check microphone permission") { Task { await voice.refreshMicrophonePermission() } }
-                        if let health = voice.microphoneHealth {
-                            Text("\(health.device) · \(health.sampleRate) Hz · \(health.channels) ch · \(health.frames) frames")
-                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        } else { Text("Input uses the device selected in macOS Sound → Input. Start listening to verify audio frames.").font(.caption).foregroundStyle(.secondary) }
                         configurationField("Recognition language (auto, en, no, …)", text: $voice.configuration.whisperLanguage)
                         configurationField("Whisper executable", text: $voice.configuration.whisperCLIPath)
                         configurationField("Whisper model path", text: $voice.configuration.whisperModelPath)
@@ -186,26 +294,26 @@ struct SettingsView: View {
                                 Text(engine.displayName).tag(engine)
                             }
                         }
-
+        
                         Picker("Primary TTS", selection: $voice.configuration.primaryTTS) {
                             ForEach(TTSEngineKind.allCases) { engine in
                                 Text(engine.displayName).tag(engine)
                             }
                         }
-
+        
                         Picker("Fallback TTS", selection: $voice.configuration.fallbackTTS) {
                             ForEach(TTSEngineKind.allCases) { engine in
                                 Text(engine.displayName).tag(engine)
                             }
                         }
-
+        
                         configurationField("Fish model", text: $voice.configuration.fishModel)
                         configurationField("Fish Audio voice ID (reference_id)", text: $fishVoiceID)
                             .onChange(of: fishVoiceID) { _, value in
                                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
                                 voice.configuration.fishVoiceID = trimmed.isEmpty ? JARVISVoiceIDs.fishPrimary : trimmed
                             }
-
+        
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Fish Audio API key (saved to Keychain)")
                                 .font(.system(size: 11, weight: .medium))
@@ -219,7 +327,7 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(fishAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
+        
                                 Button("Remove saved key", role: .destructive) { confirmRemoval = true }
                                     .confirmationDialog("Remove this app’s saved Fish key?", isPresented: $confirmRemoval) {
                                         Button("Remove from Keychain", role: .destructive) {
@@ -242,54 +350,41 @@ struct SettingsView: View {
                                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
                             }
                         }
-
+        
                         Text("Voice \(JARVISVoiceIDs.fishPrimary). Keychain service: \(FishAudioCredentialStore.service) / account \(FishAudioCredentialStore.preferredAccount). Key value is never logged.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
-
-                        HStack(spacing: 12) {
-                            statusPill(title: fishKeyPillTitle, ok: voice.configuration.hasFishAPIKey)
-                            statusPill(title: "Mic", ok: voice.status.microphonePermissionGranted == true)
-                            if let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
-                                statusPill(title: engine, ok: !voice.status.usingFallback)
-                            } else if voice.status.usingFallback {
-                                statusPill(title: "Fallback TTS", ok: true)
-                            }
-                        }
-
-                        if let err = voice.status.lastError {
-                            Text(err)
-                                .font(.system(size: 11))
-                                .foregroundStyle(JARVISTheme.Colors.statusError)
-                                .textSelection(.enabled)
-                        }
+        
+                    }.padding(.top, 10)
+                }
+                HStack(spacing: 12) {
+                    statusPill(title: fishKeyPillTitle, ok: voice.configuration.hasFishAPIKey)
+                    statusPill(title: "Mic", ok: voice.status.microphonePermissionGranted == true)
+                    if let engine = voice.status.activeEngine ?? voice.status.metrics.engineUsed {
+                        statusPill(title: engine, ok: !voice.status.usingFallback)
+                    } else if voice.status.usingFallback {
+                        statusPill(title: "Fallback TTS", ok: true)
                     }
                 }
 
-                sectionHeader("DIAGNOSTICS")
-                Button("Open diagnostic log", systemImage: "doc.text.magnifyingglass") { diagnostics = true }
-                Text("Private, rotating event log. No transcripts, pairing keys or credentials.").font(.caption).foregroundStyle(.secondary)
-                if let error = intelligence.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                if let err = voice.status.lastError {
+                    Text(err)
                         .font(.system(size: 11))
                         .foregroundStyle(JARVISTheme.Colors.statusError)
                         .textSelection(.enabled)
                 }
             }
-            .frame(maxWidth: 620, alignment: .leading)
-            .padding(22)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .sheet(isPresented: $diagnostics) { DiagnosticLogView() }
-        .onAppear {
-            host = intelligence.localConfiguration.host
-            model = intelligence.localConfiguration.model
-            let id = voice.configuration.fishVoiceID
-            fishVoiceID = id.isEmpty ? JARVISVoiceIDs.fishPrimary : id
-            if voice.configuration.fishVoiceID.isEmpty {
-                voice.configuration.fishVoiceID = JARVISVoiceIDs.fishPrimary
-            }
-            voice.refreshCredentialStatus()
+    }
+
+    @ViewBuilder private var diagnosticsPage: some View {
+        Button("Open diagnostic log", systemImage: "doc.text.magnifyingglass") { diagnostics = true }
+        Text("Private, rotating event log. No transcripts, pairing keys or credentials.").font(.caption).foregroundStyle(.secondary)
+        if let error = intelligence.lastError {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(JARVISTheme.Colors.statusError)
+                .textSelection(.enabled)
         }
     }
 
@@ -331,13 +426,6 @@ struct SettingsView: View {
         }
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(1)
-            .foregroundStyle(JARVISTheme.Colors.textSecondary)
-    }
-
     private func configurationField(_ title: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
@@ -360,5 +448,74 @@ struct SettingsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(Capsule().fill(Color.white.opacity(0.06)))
+    }
+}
+
+private enum SettingsCategory: String, CaseIterable, Identifiable {
+    case interface, sound, voice, provider, performance, phone, ambient, devices, privacy, briefing, updates, diagnostics
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .interface: "Appearance"
+        case .sound: "Sound"
+        case .voice: "Voice & Mic"
+        case .provider: "AI Provider"
+        case .performance: "Performance"
+        case .phone: "Calls & Messages"
+        case .ambient: "Desktop & Wake"
+        case .devices: "Devices"
+        case .privacy: "Privacy & Data"
+        case .briefing: "Briefing & Alerts"
+        case .updates: "Software Update"
+        case .diagnostics: "Diagnostics"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .interface: "sparkles"
+        case .sound: "speaker.wave.2"
+        case .voice: "mic"
+        case .provider: "brain"
+        case .performance: "gauge.with.dots.needle.67percent"
+        case .phone: "phone.bubble"
+        case .ambient: "macwindow"
+        case .devices: "iphone"
+        case .privacy: "lock.shield"
+        case .briefing: "bell"
+        case .updates: "arrow.down.circle"
+        case .diagnostics: "stethoscope"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .interface: "Startup animation, particles and visual quality."
+        case .sound: "Cinematic startup, ambient score, feedback and output testing."
+        case .voice: "Live conversation, microphone, speech and voice engines."
+        case .provider: "Choose local Ollama or configure Gemini."
+        case .performance: "Model speed, memory and response quality."
+        case .phone: "Set up your SIP account, trusted contacts, calls and messages."
+        case .ambient: "Desktop panels, double-clap wake and launch at login."
+        case .devices: "Pair an iPhone and see its latest battery report."
+        case .privacy: "Control which connected data and services JARVIS can access."
+        case .briefing: "Configure the daily briefing, reminders and quiet hours."
+        case .updates: "Check and install new releases in place."
+        case .diagnostics: "Investigate issues using the local event log."
+        }
+    }
+    var keywords: String {
+        switch self {
+        case .interface: "orb graphics cinematic animations motion display"
+        case .sound: "music volume bass audio speaker wav preview mute click playback"
+        case .voice: "continuous transcription listen speak fish kokoro whisper stt tts"
+        case .provider: "api key host model local gemini ollama"
+        case .performance: "warm model latency fast"
+        case .phone: "linphone sip sms text number phone"
+        case .ambient: "hud float login clap sensitivity"
+        case .devices: "battery pairing wifi network"
+        case .privacy: "mail calendar music weather consent permissions"
+        case .briefing: "alerts morning task notification"
+        case .updates: "version download install release restart"
+        case .diagnostics: "debug log error health troubleshoot"
+        }
     }
 }

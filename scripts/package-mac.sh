@@ -30,6 +30,11 @@ find "$app/Contents/Resources" -name earth-day.jpg | grep -q .
 python3 scripts/test-soundscape.py "$app/Contents/Resources/JARVIS_JARVIS.bundle"
 # Verify Apple's actual audio decoder recognizes every packaged master.
 while IFS= read -r asset; do afinfo "$asset" >/dev/null; done < <(find "$app/Contents/Resources/JARVIS_JARVIS.bundle" -name '*.wav')
+# Validate the exact runtime resolver against the final app layout, along
+# with AVAudioPlayer creation. Compile host-native even when app is arm64.
+swiftc Sources/JARVISCore/InterfaceSound.swift scripts/verify-sound-pack.swift -o "$out/verify-sound-pack"
+"$out/verify-sound-pack" "$app"
+rm "$out/verify-sound-pack"
 iconset="$out/JARVIS.iconset"
 mkdir "$iconset"
 swift scripts/make-icon.swift "$out/icon.png"

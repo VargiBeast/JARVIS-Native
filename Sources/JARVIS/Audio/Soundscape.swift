@@ -14,7 +14,10 @@ final class Soundscape: ObservableObject {
             reconcile()
         }
     }
-    @Published private(set) var assetStatus = "48 kHz · 24-bit stereo"
+    @Published private(set) var assetStatus = "Checking installed sound pack…"
+    @Published private(set) var playbackStatus = "Ready"
+    @Published private(set) var activePreview: String?
+    @Published private(set) var previewBlockedReason: String?
     private var context = InterfaceSoundContext()
     private var startup: AVAudioPlayer?
     private var ambience: AVAudioPlayer?
@@ -28,33 +31,50 @@ final class Soundscape: ObservableObject {
 
     init() {
         preferences = NativePreferenceStore().loadInterfaceSound()
+        verifyAssets()
     }
 
     private var settings: InterfaceSoundPreferences { preferences.normalized }
-    private static var resources: Bundle {
-        Bundle.main.url(forResource: "JARVIS_JARVIS", withExtension: "bundle")
-            .flatMap { Bundle(url: $0) } ?? Bundle.module
+    private func assetURL(_ name: String) -> URL? {
+        InterfaceSoundAssets.locate(name, appURL: Bundle.main.bundleURL,
+            resourceURL: Bundle.main.resourceURL, executableURL: Bundle.main.executableURL)
     }
+
+    func verifyAssets() {
+        let missing = InterfaceSoundAssets.names.filter { assetURL($0) == nil }
+        assetStatus = missing.isEmpty ? "9 of 9 installed · 48 kHz · 24-bit stereo" : "Missing audio: " + missing.joined(separator: ", ")
+    }
+
     private func makePlayer(_ name: String) -> AVAudioPlayer? {
-        let bundle = Self.resources
-        guard let url = bundle.url(forResource: name, withExtension: "wav", subdirectory: "Soundscape")
-                ?? bundle.url(forResource: name, withExtension: "wav") else {
-            assetStatus = "Sound pack unavailable — render audio before building."
+        guard let url = assetURL(name) else {
+            verifyAssets()
+            playbackStatus = "Cannot find " + name + ".wav in this installation."
             return nil
         }
         do {
             let player = try AVAudioPlayer(contentsOf: url)
-            guard player.prepareToPlay() else { assetStatus = "Audio output unavailable"; return nil }
+            // play() can prepare lazily. Do not discard an otherwise decoded
+            // player just because a device is not ready at preflight.
             return player
         } catch {
-            assetStatus = "Sound pack could not be decoded"
+            playbackStatus = "Cannot open " + name + ".wav: " + error.localizedDescription
             return nil
         }
+    }
+
+    @discardableResult private func start(_ player: AVAudioPlayer, name: String) -> Bool {
+        if player.play() {
+            playbackStatus = "Playing " + name.capitalized + " via macOS audio output."
+            return true
+        }
+        playbackStatus = "macOS could not start " + name + ". Check System Settings → Sound → Output."
+        return false
     }
 
     func update(_ next: InterfaceSoundContext) {
         guard context != next else { return }
         context = next
+        previewBlockedReason = next.blockedReason
         reconcile()
     }
 
@@ -62,18 +82,19 @@ final class Soundscape: ObservableObject {
     /// before either service opens its device. No fade can leak into capture.
     func silenceImmediately() {
         context.voiceBusy = true
+        previewBlockedReason = context.blockedReason
         stopAll()
     }
 
     func beginStartup() {
         context.launchFinished = false
         stopAll()
-        guard context.allowsAudio, settings.enabled, settings.startupEnabled,
+        guard context.allowsPreview, settings.enabled, settings.startupEnabled,
               settings.masterVolume > 0, settings.startupVolume > 0 else { return }
         if startup == nil { startup = makePlayer("startup") }
         startup?.currentTime = 0
         startup?.volume = Float(settings.masterVolume * settings.startupVolume)
-        startup?.play()
+        if let startup { start(startup, name: "startup") }
     }
 
     func endStartup() {
@@ -96,22 +117,28 @@ final class Soundscape: ObservableObject {
         currentEffect = cue; lastEffectAt = now
         player.currentTime = 0
         player.volume = Float(settings.masterVolume * settings.effectsVolume)
-        player.play()
+        start(player, name: cue.rawValue)
     }
 
-    /// Preview obeys the same audio-safety rules and persisted gain controls.
+    /// Explicit previews ignore intro/visibility and individual category on/off
+    /// switches; they still obey the master switch, safe volume, and live capture.
     func audition(_ name: String) {
-        guard ["startup", "ambient", "click", "navigate", "complete", "notice", "warning"].contains(name),
-              context.allowsEffects, settings.enabled, settings.masterVolume > 0 else { return }
-        clearPreview()
-        ambience?.pause()
-        currentEffect.flatMap { effects[$0] }?.stop()
-        guard let player = makePlayer(name) else { return }
+        guard InterfaceSoundAssets.names.contains(name) else { return }
+        guard settings.enabled else { playbackStatus = "Interface audio is off."; return }
+        if let reason = context.blockedReason { playbackStatus = reason; return }
+        guard settings.masterVolume > 0 else { playbackStatus = "Master volume is zero."; return }
         let gain = name == "startup" ? settings.startupVolume : name == "ambient" ? settings.ambienceVolume : settings.effectsVolume
+        guard gain > 0 else { playbackStatus = "Raise this sound's volume before previewing."; return }
+        guard let player = makePlayer(name) else { return }
+        clearPreview()
+        pauseTask?.cancel(); pauseTask = nil
+        ambience?.pause()
+        startup?.stop()
+        currentEffect.flatMap { effects[$0] }?.stop()
         player.volume = Float(settings.masterVolume * gain)
-        preview = player; previewName = name
-        player.play()
-        let duration = min(player.duration, name == "ambient" ? 8 : player.duration)
+        guard start(player, name: name) else { return }
+        preview = player; previewName = name; activePreview = name
+        let duration = min(player.duration, name == "ambient" ? 12 : player.duration)
         previewTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(duration)) } catch { return }
             self?.stopPreview()
@@ -119,13 +146,15 @@ final class Soundscape: ObservableObject {
     }
 
     func stopPreview() {
+        let hadPreview = activePreview != nil
         clearPreview()
+        if hadPreview { playbackStatus = "Preview finished or stopped." }
         reconcile()
     }
 
     private func clearPreview() {
         previewTask?.cancel(); previewTask = nil
-        preview?.stop(); preview = nil; previewName = nil
+        preview?.stop(); preview = nil; previewName = nil; activePreview = nil
     }
 
     private func stopAll() {
@@ -134,14 +163,21 @@ final class Soundscape: ObservableObject {
         ambience?.pause(); ambience?.volume = 0
         effects.values.forEach { $0.stop() }
         currentEffect = nil
+        if activePreview != nil { playbackStatus = context.blockedReason ?? "Playback paused." }
         clearPreview()
     }
 
     private func reconcile() {
         let p = settings
-        guard context.allowsAudio, p.enabled, p.masterVolume > 0 else {
+        guard context.allowsPreview, p.enabled, p.masterVolume > 0 else {
             stopAll(); return
         }
+        if let name = previewName, preview?.isPlaying == true {
+            let gain = name == "startup" ? p.startupVolume : name == "ambient" ? p.ambienceVolume : p.effectsVolume
+            preview?.volume = Float(p.masterVolume * gain)
+            return
+        }
+        guard context.allowsAudio else { stopAll(); return }
         if context.launchFinished || !p.startupEnabled || p.startupVolume == 0 {
             endStartup()
         } else { startup?.volume = Float(p.masterVolume * p.startupVolume) }
@@ -150,18 +186,13 @@ final class Soundscape: ObservableObject {
         } else if let currentEffect {
             effects[currentEffect]?.volume = Float(p.masterVolume * p.effectsVolume)
         }
-        if let name = previewName, preview?.isPlaying == true {
-            let gain = name == "startup" ? p.startupVolume : name == "ambient" ? p.ambienceVolume : p.effectsVolume
-            preview?.volume = Float(p.masterVolume * gain)
-            return
-        }
         if context.allowsAmbience && p.ambienceEnabled && p.ambienceVolume > 0 {
             pauseTask?.cancel(); pauseTask = nil
             if ambience == nil { ambience = makePlayer("ambient"); ambience?.numberOfLoops = -1 }
             guard let player = ambience else { return }
             if !player.isPlaying {
                 player.volume = 0
-                player.play()
+                guard start(player, name: "ambient") else { return }
             }
             player.setVolume(Float(p.masterVolume*p.ambienceVolume), fadeDuration: 0.55)
         } else if let player = ambience, player.isPlaying, pauseTask == nil {

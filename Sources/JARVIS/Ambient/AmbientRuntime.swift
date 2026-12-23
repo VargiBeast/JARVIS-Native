@@ -403,9 +403,9 @@ final class AmbientRuntime: ObservableObject {
     func refreshSoundscape() {
         var context = InterfaceSoundContext()
         context.foreground = NSApp.isActive
-        context.visible = NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && $0.title.hasPrefix("J.A.R.V.I.S.") }
+        context.visible = NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && ($0.canBecomeKey || $0.canBecomeMain || $0.sheetParent != nil) }
         context.suspended = suspended
-        context.voiceBusy = continuousVoiceActive || ![.idle, .error].contains(voice.status.phase)
+        context.voiceBusy = continuousVoiceActive || capturingVoice || voice.status.phase == .speaking
         context.wakeEnabled = preferences.wakeEnabled
         context.phoneActive = sipPhone.inCall
         context.working = contextualBusy || intelligence.isGenerating || camera.busy || approving ||

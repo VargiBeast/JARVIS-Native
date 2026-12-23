@@ -1,0 +1,10 @@
+# JARVIS Native 1.2.1 — Sound & Settings
+
+- Real playback fixes: installed sound pack resolution no longer depends on SwiftPM's generated bundle accessor, settings preview no longer requires a named visible window or completed animation, playback results and blocking reasons are surfaced, and the startup score waits briefly for app activation.
+- New original cinematic startup: layered bowed strings, synth brass, deep centered bass with audible harmonics, a synchronized pitched impact at 2.82 s, spatial particle tones and a warm resolving chord. Remastered ambient loop and seven tactile feedback cues. Original 48 kHz/24-bit stereo WAVs; no sampled commercial music.
+- Volume controls remain independent and persisted; Reset levels sets the new recommended levels without changing enabled/disabled switches. Existing choices are retained. Previews include all nine sounds, installed-file check and direct macOS Sound settings shortcut.
+- Settings now uses a searchable sidebar with distinct categories for appearance, sound, voice/mic, provider, performance, phone, desktop/wake, devices, privacy, briefings, updates and diagnostics. Advanced voice credentials collapse separately. Existing configuration and Keychain are unchanged.
+- An independent soundscape ZIP is attached to the release; it contains the actual WAVs included in the app. The source-controlled synthesis script renders the same masters reproducibly when building.
+- Packaging checks all nine assets with the exact app resolver, Apple AVFoundation decoding and AVAudioPlayer initialization, duration, stereo PCM, dynamic range and bass energy. Acoustic output, perceived mixing, and physical Mac speaker behavior still need physical-device validation.
+
+Speech, live mic, calls and double-clap remain mutually exclusive with interface sounds to prevent speaker-to-mic feedback. No new dependencies or permissions. Local Ollama, updater, SIP and saved settings are preserved. Apple notarization depends on Developer ID credentials.

@@ -44,3 +44,40 @@ import Testing
     c.suspended = false; c.visible = false
     #expect(!c.allowsAudio)
 }
+
+@Test func manualSoundPreviewDoesNotDependOnWindowTitleOrLaunchState() {
+    var context = InterfaceSoundContext()
+    context.foreground = true
+    #expect(context.allowsPreview && !context.allowsAudio && !context.allowsEffects)
+    context.visible = true
+    #expect(context.allowsPreview && context.allowsAudio && !context.allowsEffects)
+    context.voiceBusy = true
+    #expect(!context.allowsPreview && context.blockedReason != nil)
+    context.voiceBusy = false; context.wakeEnabled = true
+    #expect(!context.allowsPreview)
+    context.wakeEnabled = false; context.phoneActive = true
+    #expect(!context.allowsPreview)
+    context.phoneActive = false; context.suspended = true
+    #expect(!context.allowsPreview)
+    context.suspended = false; context.foreground = false
+    #expect(!context.allowsPreview)
+}
+
+@Test func soundAssetLocatorUnderstandsPackagedAndDevelopmentBundles() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let app = root.appendingPathComponent("JARVIS.app")
+    let resources = app.appendingPathComponent("Contents/Resources/JARVIS_JARVIS.bundle/Contents/Resources")
+    try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+    let startup = resources.appendingPathComponent("startup.wav")
+    try Data([1]).write(to: startup)
+    #expect(InterfaceSoundAssets.locate("startup", appURL: app, resourceURL: nil, executableURL: nil) == startup)
+    #expect(InterfaceSoundAssets.locate("ambient", appURL: app, resourceURL: nil, executableURL: nil) == nil)
+    let dev = root.appendingPathComponent("debug")
+    let bundle = dev.appendingPathComponent("JARVIS_JARVIS.bundle")
+    try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+    let click = bundle.appendingPathComponent("click.wav")
+    try Data([1]).write(to: click)
+    #expect(InterfaceSoundAssets.locate("click", appURL: dev, resourceURL: nil, executableURL: dev.appendingPathComponent("JARVIS")) == click)
+    #expect(InterfaceSoundAssets.locate("../startup", appURL: app, resourceURL: nil, executableURL: nil) == nil)
+}
