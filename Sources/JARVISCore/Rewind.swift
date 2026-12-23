@@ -94,11 +94,18 @@ public enum RewindTimeline {
 
     /// Minutes per app, longest first.
     public static func time(_ moments: [RewindMoment]) -> [(app: String, minutes: Int)] {
-        Dictionary(grouping: moments, by: \.app)
-            .map { ($0.key, Int(($0.value.reduce(0) { $0 + max(0, $1.until.timeIntervalSince($1.at)) } / 60).rounded())) }
-            .filter { $0.1 > 0 }
-            .sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
-            .map { (app: $0.0, minutes: $0.1) }
+        var seconds: [String: Double] = [:]
+        for moment in moments {
+            let length: Double = max(0, moment.until.timeIntervalSince(moment.at))
+            seconds[moment.app, default: 0] += length
+        }
+        var result: [(app: String, minutes: Int)] = []
+        for (app, total) in seconds {
+            let minutes = Int((total / 60).rounded())
+            if minutes > 0 { result.append((app: app, minutes: minutes)) }
+        }
+        result.sort { left, right in left.minutes == right.minutes ? left.app < right.app : left.minutes > right.minutes }
+        return result
     }
 }
 
@@ -145,21 +152,32 @@ public enum RewindSearch {
         let words = Self.words(query)
         guard !words.isEmpty else {
             // No topic: the longest moments describe the period best.
-            return Array(moments.sorted { $0.until.timeIntervalSince($0.at) > $1.until.timeIntervalSince($1.at) }.prefix(limit)).sorted { $0.at < $1.at }
+            let longest = moments.sorted { left, right in left.until.timeIntervalSince(left.at) > right.until.timeIntervalSince(right.at) }.prefix(limit)
+            return longest.sorted { left, right in left.at < right.at }
         }
-        let scored = moments.compactMap { moment -> (moment: RewindMoment, score: Double)? in
+        var scored: [(moment: RewindMoment, score: Double)] = []
+        for moment in moments {
             let title = moment.title.lowercased(), app = moment.app.lowercased(), page = (moment.page ?? "").lowercased(), text = moment.text.lowercased()
             var score = 0.0, matched = 0
             for word in words {
-                let value = hits(word, in: title) ? 4.0 : hits(word, in: page) ? 3 : hits(word, in: app) ? 2 : hits(word, in: text) ? 1.5 : 0
+                var value = 0.0
+                if hits(word, in: title) { value = 4 }
+                else if hits(word, in: page) { value = 3 }
+                else if hits(word, in: app) { value = 2 }
+                else if hits(word, in: text) { value = 1.5 }
                 if value > 0 { matched += 1; score += value }
             }
-            guard matched > 0 else { return nil }
-            return (moment, score * Double(matched) / Double(words.count))
-        }.sorted { $0.score == $1.score ? $0.moment.at > $1.moment.at : $0.score > $1.score }
+            if matched > 0 { scored.append((moment: moment, score: score * Double(matched) / Double(words.count))) }
+        }
+        scored.sort { left, right in left.score == right.score ? left.moment.at > right.moment.at : left.score > right.score }
         // The same page seen many times counts once.
         var seen = Set<String>()
-        return Array(scored.filter { seen.insert($0.moment.bundleID + "|" + $0.moment.title + "|" + RewindTimeline.dayKey($0.moment.at)).inserted }.map(\.moment).prefix(limit))
+        var result: [RewindMoment] = []
+        for item in scored where result.count < limit {
+            let key: String = item.moment.bundleID + "|" + item.moment.title + "|" + RewindTimeline.dayKey(item.moment.at)
+            if seen.insert(key).inserted { result.append(item.moment) }
+        }
+        return result
     }
 
     public static func excerpt(_ moment: RewindMoment, query: String, limit: Int = 260) -> String {
@@ -349,7 +367,10 @@ public enum NightSort {
     public static func plain(_ moments: [RewindMoment], day: String) -> DayNote? {
         let time = RewindTimeline.time(moments).prefix(4)
         guard !time.isEmpty else { return nil }
-        let parts = time.map { "\($0.app) (\($0.minutes >= 60 ? "\($0.minutes / 60) h \($0.minutes % 60) min" : "\($0.minutes) min"))" }
+        let parts: [String] = time.map { item in
+            let length: String = item.minutes >= 60 ? "\(item.minutes / 60) h \(item.minutes % 60) min" : "\(item.minutes) min"
+            return "\(item.app) (\(length))"
+        }
         return .init(day: day, summary: "You mostly used " + parts.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) + ".")
     }
 }
