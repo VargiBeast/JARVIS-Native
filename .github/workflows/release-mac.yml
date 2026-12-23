@@ -35,6 +35,7 @@ jobs:
         run: |
           bash scripts/setup-sip.sh
           "$JARVIS_SIP_VENV/bin/python" scripts/sip-loopback-check.py
+          "$JARVIS_SIP_VENV/bin/python" scripts/sip-bridge-check.py
           "$JARVIS_SIP_VENV/bin/python" -c 'import sys; sys.path.insert(0,"Remote"); import sip_bridge'
   build:
     if: github.ref == 'refs/heads/main'
@@ -72,7 +73,8 @@ jobs:
           done
           python3 -m unittest discover -s Remote -v
           python3 scripts/test-update-delta.py
-          python3 -m py_compile Remote/*.py scripts/sip-loopback-check.py
+          python3 -m py_compile Remote/*.py scripts/sip-loopback-check.py scripts/sip-bridge-check.py
+          python3 scripts/test-phone-speech.py
           bash scripts/test-ambient.sh
       - name: Native macOS tests with strict concurrency
         run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete

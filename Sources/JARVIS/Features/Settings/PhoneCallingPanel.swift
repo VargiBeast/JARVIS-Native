@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import JARVISServices
 
 struct PhoneCallingPanel: View {
@@ -15,6 +16,7 @@ struct PhoneCallingPanel: View {
     @State private var busy=false
     @State private var confirmMessage=false
     @State private var confirmRemove=false
+    @State private var showDiagnostics=true
 
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -57,17 +59,15 @@ struct PhoneCallingPanel: View {
                         .disabled(!bridge.registered || draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || draft.count>480)
                 }
                 HStack {
-                    Button("Call me…") { runCall() }.disabled(!bridge.registered || !bridge.voiceReady || bridge.inCall)
+                    Button(bridge.voiceReady ? "Call me…" : "Test call…") { runCall() }.disabled(!bridge.registered || bridge.inCall)
                     if bridge.inCall { Button("Hang up") { runCommand("hangup") } }
                 }
             }
             Label(bridge.status,systemImage:bridge.registered ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.caption).foregroundStyle(bridge.registered ? Color.green : Color.secondary)
-            if bridge.registered && !bridge.voiceReady {
-                Text("Messaging is connected. Configure the local Whisper CLI and model in Voice settings for calls, then reconnect.").font(.caption).foregroundStyle(.orange)
-            }
+            diagnostics
             if !issue.isEmpty { Text(issue).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
-            Text("Registration confirms a SIP connection, not phone delivery. The phone sends PIN followed by your secret PIN to authorize messages for one hour. Remote requests use local Ollama only, with no desktop tools or private records.").font(.caption).foregroundStyle(.secondary)
+            Text("Registration is not delivery. Send PIN followed by your private PIN in a basic SIP chat, wait for confirmation, then send a message. Remote replies use local Ollama only. Diagnostic calls can connect even before Whisper is ready; full conversation requires local speech recognition.").font(.caption).foregroundStyle(.secondary)
         }.textFieldStyle(.roundedBorder).disabled(busy)
             .onAppear { load() }
             .onDisappear { password=""; pin="" }
@@ -80,6 +80,29 @@ struct PhoneCallingPanel: View {
                     do { try PhoneCallStore.remove(); load() }
                     catch { issue=error.localizedDescription }
                 }
+            }
+    }
+    private var diagnostics: some View {
+            DisclosureGroup("Phone connection diagnostics", isExpanded:$showDiagnostics) {
+                VStack(alignment:.leading,spacing:5) {
+                    Label(bridge.voiceReady ? "Whisper executable and model found" : "Whisper missing — install local speech recognition",systemImage:bridge.voiceReady ? "checkmark.circle" : "exclamationmark.triangle")
+                        .foregroundStyle(bridge.voiceReady ? Color.green : Color.orange)
+                    Text("AI · "+bridge.aiStatus)
+                    Text("Incoming · "+bridge.messageStatus)
+                    Text("Outgoing · "+bridge.deliveryStatus)
+                    Text("Call · "+bridge.callStatus)
+                    Text("Audio · "+bridge.audioStatus)
+                    Text("Test in Linphone while the iPhone app is open. Use a basic one-to-one SIP chat and SRTP audio (not ZRTP). Enter your PIN on the call keypad.")
+                        .foregroundStyle(.secondary)
+                    if !bridge.voiceReady {
+                        Button("Copy free Whisper setup command",systemImage:"doc.on.doc") {
+                            let helper=Bundle.main.url(forResource:"setup-phone-voice",withExtension:"sh")?.path ?? "/Applications/JARVIS.app/Contents/Resources/setup-phone-voice.sh"
+                            let quoted="'"+helper.replacingOccurrences(of:"'",with:"'\\''")+"'"
+                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString("bash "+quoted,forType:.string)
+                            issue="Paste the copied command into Terminal. It installs Whisper if needed and downloads a verified multilingual speech model (~148 MB). Then reconnect."
+                        }.buttonStyle(.bordered)
+                    }
+                }.font(.caption).textSelection(.enabled)
             }
     }
     private func load() {

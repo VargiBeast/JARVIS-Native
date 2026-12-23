@@ -130,7 +130,7 @@ private struct DesktopDashboardView: View {
                             .font(.caption).foregroundStyle(phone.registered ? Color.green : Color.secondary)
                         Spacer()
                         Button("Call me", systemImage: "phone.arrow.up.right") { runtime.submit("Call me") }
-                            .buttonStyle(.bordered).disabled(!phone.registered || !phone.voiceReady || phone.inCall)
+                            .buttonStyle(.bordered).disabled(!phone.registered || phone.inCall)
                     }
                     if runtime.preferences.musicEnabled {
                         Label(music, systemImage: "music.note").font(.caption).lineLimit(2)

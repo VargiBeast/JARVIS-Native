@@ -12,6 +12,12 @@ final class SIPPhoneBridge: ObservableObject {
     @Published private(set) var voiceReady = false
     @Published private(set) var inCall = false
     @Published private(set) var status = "Not connected"
+    @Published private(set) var messageStatus = "No incoming messages"
+    @Published private(set) var deliveryStatus = "No outgoing messages"
+    @Published private(set) var callStatus = "No call"
+    @Published private(set) var audioStatus = "No audio stream"
+    @Published private(set) var aiStatus = "Not checked"
+    private var controlPort = 0
     private var process: Process?
     private var input: Pipe?
     private var monitor: Task<Void,Never>?
@@ -22,6 +28,11 @@ final class SIPPhoneBridge: ObservableObject {
         let voiceReady: Bool
         let status: String
         let inCall: Bool
+        let messageStatus: String
+        let deliveryStatus: String
+        let callStatus: String
+        let audioStatus: String
+        let aiStatus: String
     }
     private struct Reply: Decodable { let message: String }
 
@@ -44,7 +55,8 @@ final class SIPPhoneBridge: ObservableObject {
         generation=UUID(); monitor?.cancel(); monitor=nil
         try? input?.fileHandleForWriting.close(); input=nil
         if let process,process.isRunning { process.terminate() }
-        process=nil; registered=false; voiceReady=false; inCall=false; status="Not connected"; key=""
+        process=nil; registered=false; voiceReady=false; inCall=false; status="Not connected"; key=""; controlPort=0
+        messageStatus="No incoming messages"; deliveryStatus="No outgoing messages"; callStatus="No call"; audioStatus="No audio stream"; aiStatus="Not checked"
     }
     private func start() {
         stop()
@@ -56,8 +68,9 @@ final class SIPPhoneBridge: ObservableObject {
             let local=NativePreferenceStore().localConfiguration
             let voice=NativePreferenceStore().loadVoice()
             key=UUID().uuidString+UUID().uuidString
+            controlPort=Int.random(in: 49152...65535)
             let config=try JSONEncoder().encode(["user":c.account,"owner":c.owner,"password":c.password,"pin":c.pin,
-                                                  "health":key,"ollama":local.host,"model":local.model,
+                                                  "health":key,"ollama":local.host,"model":local.model,"control_port":String(controlPort),
                                                   "whisper":(voice.whisperCLIPath as NSString).expandingTildeInPath,
                                                   "whisper_model":(voice.whisperModelPath as NSString).expandingTildeInPath,
                                                   "language":voice.whisperLanguage])
@@ -72,7 +85,7 @@ final class SIPPhoneBridge: ObservableObject {
             monitor=Task { [weak self] in
                 while !Task.isCancelled, let self, self.generation==token {
                     guard p.isRunning else { self.registered=false; self.voiceReady=false; self.inCall=false; self.status="SIP helper exited. Check setup, Python/PJSIP and account settings."; return }
-                    var request=URLRequest(url:URL(string:"http://127.0.0.1:8767/health")!)
+                    var request=URLRequest(url:URL(string:"http://127.0.0.1:\(self.controlPort)/health")!)
                     request.setValue("Bearer "+self.key,forHTTPHeaderField:"Authorization")
                     request.timeoutInterval=2
                     let result=try? await URLSession.shared.data(for:request)
@@ -80,6 +93,7 @@ final class SIPPhoneBridge: ObservableObject {
                     if let (data,response)=result, (response as? HTTPURLResponse)?.statusCode==200,
                        let h=try? JSONDecoder().decode(Health.self,from:data) {
                         self.registered=h.registered; self.voiceReady=h.voiceReady; self.inCall=h.inCall; self.status=h.status
+                        self.messageStatus=h.messageStatus; self.deliveryStatus=h.deliveryStatus; self.callStatus=h.callStatus; self.audioStatus=h.audioStatus; self.aiStatus=h.aiStatus
                     } else { self.registered=false; self.voiceReady=false; self.inCall=false; self.status="Waiting for SIP helper…" }
                     try? await Task.sleep(for:.seconds(2))
                 }
@@ -91,7 +105,7 @@ final class SIPPhoneBridge: ObservableObject {
             throw PhoneCallError("Connect your Linphone account first.")
         }
         let token=generation
-        var request=URLRequest(url:URL(string:"http://127.0.0.1:8767/"+name)!)
+        var request=URLRequest(url:URL(string:"http://127.0.0.1:\(controlPort)/"+name)!)
         request.httpMethod="POST"; request.timeoutInterval=6
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")

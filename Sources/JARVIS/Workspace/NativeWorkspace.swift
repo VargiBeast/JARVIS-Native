@@ -37,10 +37,7 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var embeddedExpanded = false
     weak var sipPhone: SIPPhoneBridge?
     private var calling = false
-    private var lastCall: Date? {
-        get { UserDefaults.standard.object(forKey: "jarvis.twilio.lastRequest") as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: "jarvis.twilio.lastRequest") }
-    }
+
 
     func handle(_ text: String, voice: VoiceCoordinator) -> Bool {
         let current = focusedKind
@@ -226,13 +223,13 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func requestCall() async -> (message: String, success: Bool) {
-        guard !calling, lastCall.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else {
-            return ("A call is already pending or was requested recently. Wait a minute before trying again.", false)
+        guard !calling else {
+            return ("A call is already being requested.", false)
         }
         calling = true
         defer { calling = false }
-        guard let phone = sipPhone, phone.registered, phone.voiceReady, !phone.inCall else {
-            return ("Open Settings → Phone calling, connect your free Linphone account and configure local Whisper for calls.", false)
+        guard let phone = sipPhone, phone.registered, !phone.inCall else {
+            return ("Connect your free Linphone account in Settings → Phone calling, and end any active call first.", false)
         }
         guard !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
         NSApp.activate()
@@ -242,7 +239,6 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         alert.addButton(withTitle: "Call")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, !Task.isCancelled else { return ("Call cancelled. Nothing was sent.", false) }
-        lastCall = .now
         do { return (try await phone.command("call"), true) }
         catch { return (error.localizedDescription, false) }
     }
