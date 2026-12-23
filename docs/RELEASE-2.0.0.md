@@ -8,7 +8,7 @@ This is a **pre-release**. It is not marked latest. The in-app updater offers it
 - **Memory.** Matching long-term notes are recalled by relevance. Conflicts keep the newer note. A privacy switch restores per-note approval. The memory view stays editable.
 - **Agent recovery.** Multi-step work records postconditions and can undo a reversible earlier step when a later step fails.
 - **Speed.** Local interpretation is benchmarked in CI. End-of-speech to first spoken word still needs a Mac Studio measurement; the target is under 1 second with local models.
-- **JARVIS Everywhere.** A paired iPhone can send an authenticated request to the Mac on the local network. Watch and AirPods use the iPhone. Remote use is documented with a user-provided overlay such as Tailscale. No new paid cloud service.
+- **JARVIS Everywhere.** A paired iPhone can send an authenticated request to the Mac on the local network and wait for the Mac's answer. Watch and AirPods use the iPhone. Remote use is documented with a user-provided overlay such as Tailscale. No new paid cloud service.
 - **Updates.** Pre-releases are opt-in. Stable signing and notarization paths from 1.3.0 remain.
 
 ## CI-verified vs hardware

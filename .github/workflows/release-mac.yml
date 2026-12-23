@@ -15,7 +15,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mac-release
+  # One group per commit so a later main push cannot cancel an in-flight publish.
+  group: mac-release-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   sip:
@@ -103,9 +104,145 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+  # v1.3.0 never published: bd68aef failed a speech test, and later 1.3 runs
+  # were cancelled. Build that stable release from the last 1.3.0 commit.
+  stable:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26-intel
+    timeout-minutes: 50
+    outputs:
+      needed: ${{ steps.gate.outputs.needed }}
+      signing: ${{ steps.package.outputs.signing }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: See whether 1.3.0 is already published
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.3.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out the last 1.3.0 commit
+        if: steps.gate.outputs.needed == 'true'
+        run: |
+          set -euo pipefail
+          git checkout --detach ddb9203bfd8f8afbc791556f6e274cb39dc98490
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Packaging/Info.plist)"
+          test "$version" = "1.3.0"
+          test "$(cat Packaging/public-version)" = "1.3.0"
+          # Keep the 1.3.0 app, and use the signing import that fails closed.
+          git checkout "$GITHUB_SHA" -- scripts/import-signing-identity.sh scripts/release-mac.sh
+      - run: xcodebuild -version
+        if: steps.gate.outputs.needed == 'true'
+      - name: Check scripts, generated audio and portable contracts
+        if: steps.gate.outputs.needed == 'true'
+        run: |
+          set -euo pipefail
+          for file in scripts/*.sh Packaging/*.sh; do bash -n "$file"; done
+          python3 -m unittest discover -s Remote -v
+          python3 scripts/test-update-delta.py
+          python3 -m py_compile Remote/*.py scripts/sip-loopback-check.py scripts/sip-bridge-check.py
+          python3 scripts/test-phone-speech.py
+          python3 scripts/render-soundscape.py "$RUNNER_TEMP/soundscape"
+          python3 scripts/test-soundscape.py "$RUNNER_TEMP/soundscape"
+          bash scripts/test-ambient.sh
+      - name: Native macOS tests with strict concurrency
+        if: steps.gate.outputs.needed == 'true'
+        run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete
+      - run: plutil -lint Packaging/Info.plist
+        if: steps.gate.outputs.needed == 'true'
+      - name: Cross-compile and verify Apple Silicon app, DMG and ZIP
+        id: package
+        if: steps.gate.outputs.needed == 'true'
+        env:
+          JARVIS_TARGET_ARCH: arm64
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          JARVIS_SIGNING_P12_BASE64: ${{ secrets.JARVIS_SIGNING_P12_BASE64 }}
+          JARVIS_SIGNING_P12_PASSWORD: ${{ secrets.JARVIS_SIGNING_P12_PASSWORD }}
+        run: |
+          bash scripts/release-mac.sh
+          test -f dist/JARVIS-1.3.0-arm64.dmg
+      - name: Generate and verify incremental update from latest public release
+        if: steps.gate.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JARVIS_TARGET_ARCH: arm64
+        run: bash scripts/build-update-delta.sh
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.gate.outputs.needed == 'true'
+        with:
+          name: mac-installers-1.3.0
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  publish-stable:
+    if: github.ref == 'refs/heads/main'
+    needs: [stable, sip]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ddb9203bfd8f8afbc791556f6e274cb39dc98490
+          persist-credentials: false
+      - name: Publish 1.3.0 when it is still missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEEDED: ${{ needs.stable.outputs.needed }}
+          SIGNING: ${{ needs.stable.outputs.signing }}
+        run: |
+          set -euo pipefail
+          if [[ "$NEEDED" != true ]]; then
+            echo "v1.3.0 is already published."
+            exit 0
+          fi
+          if [[ "$SIGNING" == notarized ]]; then
+            echo '**Developer ID signed and Apple-notarized.**' > release-notes.md
+          elif [[ "$SIGNING" == selfsigned ]]; then
+            echo '**Signed with the persistent JARVIS identity. Not Apple-notarized. Updates keep the same designated requirement so previously granted permissions can remain.**' > release-notes.md
+          else
+            echo '**Ad-hoc signed. Apple has not notarized this build. macOS may block it on first launch and treat updates as a new app.**' > release-notes.md
+          fi
+          echo >> release-notes.md
+          cat docs/RELEASE-1.3.0.md >> release-notes.md
+      - uses: actions/download-artifact@v8.0.2
+        if: needs.stable.outputs.needed == 'true'
+        with:
+          name: mac-installers-1.3.0
+          path: dist
+      - name: Verify and publish 1.3.0
+        if: needs.stable.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist
+          for checksum in *.sha256; do shasum -a 256 -c "$checksum"; done
+          cd ..
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.3.0" >/dev/null 2>&1; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/v1.3.0" -f sha="ddb9203bfd8f8afbc791556f6e274cb39dc98490" >/dev/null
+          fi
+          gh release create v1.3.0 --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "JARVIS Native 1.3.0 (Apple Silicon)" \
+            --notes-file release-notes.md \
+            dist/*.zip dist/*.dmg dist/*.sha256
+          gh release view v1.3.0 --json assets --jq '.assets[].name' | grep -Fx "JARVIS-1.3.0-arm64.dmg"
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [build, sip]
+    needs: [build, sip, publish-stable]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -7,7 +7,8 @@ permissions:
   contents: read
 jobs:
   macos:
-    runs-on: macos-26
+    # Intel pool is separate from the congested arm64 hosted runner pool.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
@@ -22,7 +23,9 @@ jobs:
           password="$(printf '%s\n' "$gen" | sed -n 's/^PASSWORD=//p')"
           export JARVIS_SIGNING_P12_BASE64="$(base64 < "$RUNNER_TEMP/jarvis-sign-ci/jarvis-signing.p12" | tr -d '\n')"
           export JARVIS_SIGNING_P12_PASSWORD="$password"
-          eval "$(bash scripts/import-signing-identity.sh)"
+          signing_env="$(bash scripts/import-signing-identity.sh)"
+          eval "$signing_env"
+          test -n "$JARVIS_SELFSIGN_IDENTITY"
           bash scripts/check-designated-requirement.sh "$JARVIS_SELFSIGN_IDENTITY"
       - run: python3 scripts/render-soundscape.py "$RUNNER_TEMP/soundscape"
       - run: python3 scripts/test-soundscape.py "$RUNNER_TEMP/soundscape"

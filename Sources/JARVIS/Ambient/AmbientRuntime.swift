@@ -276,8 +276,7 @@ final class AmbientRuntime: ObservableObject {
         loadAwarenessLearning()
         configureAwareness()
         everywhere.onTranscript = { [weak self] text in
-            self?.submit(text, voiceTurn: true)
-            return self?.contextualResponse.isEmpty == false ? self?.contextualResponse ?? "Working on that." : "Working on that."
+            await self?.remoteReply(to: text) ?? "JARVIS is not ready on the Mac."
         }
         if preferences.everywhereEnabled { everywhere.start(registrations: battery) }
         generatedWindows.refresh = { [weak self] document in self?.refreshDocument(document, float: true) }
@@ -824,6 +823,23 @@ final class AmbientRuntime: ObservableObject {
         default:
             return await macAgent.run(step)
         }
+    }
+
+    /// Runs one request from the paired iPhone and waits for the Mac's real answer.
+    private func remoteReply(to text: String) async -> String {
+        guard !suspended else { return "The Mac is locked or asleep." }
+        let turnBefore = toolTurns.last?.id
+        let messageBefore = intelligence.activeConversation?.messages.last?.id
+        submit(text, voiceTurn: true)
+        let deadline = Date().addingTimeInterval(75)
+        while Date() < deadline {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { break }
+            if contextualBusy || voiceSubmissionPending || switchingToTarget || camera.busy || intelligence.isGenerating { continue }
+            if let turn = toolTurns.last, turn.id != turnBefore, turn.state != .running, !turn.response.isEmpty { return turn.response }
+            if let message = intelligence.activeConversation?.messages.last, message.id != messageBefore,
+               message.role == .assistant, message.status != .streaming, !message.content.isEmpty { return message.content }
+        }
+        return "Still working on that. The answer will be on the Mac."
     }
 
     func stopAll() {
