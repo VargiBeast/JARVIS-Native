@@ -1,5 +1,4 @@
 import SwiftUI
-import Foundation
 import JARVISCore
 
 /// Warm instrument palette. Cyan remains in the existing chat UI; the deck

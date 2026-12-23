@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import JARVISCore
 
 struct GmailPanel: View {

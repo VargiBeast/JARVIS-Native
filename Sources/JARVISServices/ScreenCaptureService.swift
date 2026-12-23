@@ -3,7 +3,6 @@ import JARVISCore
 #if canImport(ScreenCaptureKit)
 import ScreenCaptureKit
 import CoreMedia
-import CoreImage
 #endif
 
 public protocol ScreenCapturing: Sendable {
