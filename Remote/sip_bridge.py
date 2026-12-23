@@ -137,9 +137,9 @@ class Talk(pj.Call):
             self.turns+=1; return
         self.phase="thinking"; self.turns+=1
         self.owner.call_status="Recognizing speech and generating reply"
-        self.future=self.owner.pool.submit(self.answer,self.path,list(self.history))
+        self.future=self.owner.pool.submit(self.generate_reply,self.path,list(self.history))
 
-    def answer(self,path,history):
+    def generate_reply(self,path,history):
         try:
             text=transcribe(self.owner.c,path)
             if not text: return "","I didn't catch that. Please try again."
@@ -227,11 +227,11 @@ class Account(pj.Account):
                 # Hold rejected object until the DISCONNECTED callback.
                 call.failure="Incoming call rejected: busy" if allowed else "Incoming call rejected: check approved account or PIN lockout"
                 self.owner.call_status=call.failure
-                self.owner.rejected.append(call); call.answer(op); return
+                self.owner.rejected.append(call); pj.Call.answer(call,op); return
             self.owner.call=call; self.owner.audio_status="Waiting for audio negotiation"
             op=pj.CallOpParam(True); op.statusCode=pj.PJSIP_SC_OK
             op.opt.audioCount=1; op.opt.videoCount=0
-            call.answer(op)
+            pj.Call.answer(call,op)
             self.owner.call_status="Authorized incoming SIP call; awaiting audio"
         except pj.Error:
             self.owner.call_status="Incoming SIP call could not be accepted"
