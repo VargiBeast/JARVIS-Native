@@ -14,7 +14,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] Observer light and one-tap pause in the menu bar
 - [x] Blocked apps, and chats only when allowed
 - [x] Fixed 3-second waits removed
-- [x] Response times recorded (2.0.1 has no timer, so its baseline must be timed by hand)
+- [ ] Speed comparison with 2.0.1 (v3 records its times; 2.0.1 has no timer and must be timed by hand)
 
 ## Step 2: Missions and Ghost Mode
 
@@ -29,7 +29,8 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [ ] Step 4: Rewind, habits, night sorting, Focus Guardian
 - [ ] Step 5: 3D interface and gestures
 - [ ] Step 6: iPhone, Apple Watch, access away from home
-- [ ] Step 7: Council, Tool Forge, final bug test, 5× measured, release
+- [ ] Step 7: Optimize the UI for the best navigation, looks and ease, then verify it
+- [ ] Step 8: Council, Tool Forge, final bug test, 5× measured, release
 
 ## Final bug test: step 1
 
