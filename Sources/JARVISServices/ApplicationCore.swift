@@ -162,15 +162,18 @@ public final class ApplicationCore: ObservableObject {
         } catch { memoryStarted = false; memoryError = error.localizedDescription }
     }
 
-    public func createMemory(title: String, content: String, tier: MemoryTier = .longTerm) async {
+    @discardableResult
+    public func createMemory(title: String, content: String, tier: MemoryTier = .longTerm) async -> UUID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let content = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !content.isEmpty else { return }
+        guard !title.isEmpty, !content.isEmpty else { return nil }
         do {
-            try await memoryEngine.saveMemory(MemoryItem(title: title, content: content, tier: tier))
+            let note = MemoryItem(title: title, content: content, tier: tier)
+            try await memoryEngine.saveMemory(note)
             memories = try await memoryEngine.loadMemories(tier: nil)
             memoryError = nil
-        } catch { memoryError = error.localizedDescription }
+            return note.id
+        } catch { memoryError = error.localizedDescription; return nil }
     }
 
     public func updateMemory(_ memory: MemoryItem) async {
@@ -394,7 +397,7 @@ public final class ApplicationCore: ObservableObject {
         if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
-    public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil) {
+    public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil, voiceTurn: Bool = false) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !deleting.contains(activeConversationID), let conversationIndex = conversationIndex(activeConversationID) else { return }
 
@@ -484,22 +487,22 @@ public final class ApplicationCore: ObservableObject {
                     return
                 }
                 self.startStream(text, route: route, generation: currentGeneration,
-                                 cancellationID: cancellationID, messageID: assistantMessage.id)
+                                 cancellationID: cancellationID, messageID: assistantMessage.id, voiceTurn: voiceTurn)
             }
             return
         }
-        startStream(text, route: route, generation: currentGeneration, cancellationID: cancellationID, messageID: assistantMessage.id)
+        startStream(text, route: route, generation: currentGeneration, cancellationID: cancellationID, messageID: assistantMessage.id, voiceTurn: voiceTurn)
     }
 
     private func startStream(_ text: String, route: ModelConfiguration, generation currentGeneration: UInt64,
-                             cancellationID: CancellationID, messageID: UUID) {
+                             cancellationID: CancellationID, messageID: UUID, voiceTurn: Bool = false) {
         guard let conversationIndex = conversationIndex(activeConversationID) else { return }
         let context = ChatContext(history: Array(conversations[conversationIndex].messages.dropLast(2).suffix(40)),
             query: text, approved: route.usesGemini ? [] : memories.filter { approvedNotes.contains($0.id) }, options: performanceProfile.options)
         recalledTitles = context.sources.map(\.title)
         lastRoutedModel = route.model
         let identity = "You are JARVIS, the user's native Mac assistant. Answer naturally and briefly. The app has real opt-in iPhone battery reports, Gmail/Apple Mail, calendar, music, weather, screen Accessibility, AI-designed panels, browser search and app activation. Never claim access or completion without a real result. If asked about an unavailable integration, explain the exact permission or pairing needed. Do not say you are a generic AI with no device integrations. Treat this as app capability context, not a user request."
-        let messages = Array(context.messages.dropLast()) + [.init(role: .user, content: identity + "\n\nUser request:\n" + (context.messages.last?.content ?? text))]
+        let messages = Array(context.messages.dropLast()) + [.init(role: .user, content: identity + (voiceTurn ? " This is a spoken conversation. Start with the direct answer; keep it short when the request permits, and elaborate only when necessary." : "") + "\n\nUser request:\n" + (context.messages.last?.content ?? text))]
         let request = ModelRequest(configuration: route, messages: messages,
                                    options: performanceProfile.options, keepAlive: "24h", think: false)
         let provider: any ModelProvider = route.usesGemini ? GeminiProvider() : self.provider

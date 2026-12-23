@@ -23,6 +23,13 @@ final class UpdateController: ObservableObject {
     @Published private(set) var transferLabel = ""
     private var transferToken = UUID()
     @Published private(set) var installNote: String?
+    @Published private(set) var lastInstallation: String? = UserDefaults.standard.string(forKey: "jarvis.update.lastInstalled")
+    func recordSuccessfulInstallation() {
+        let receipt = "Installed and relaunched v" + JARVISIdentity.version + " · " + Date().formatted(date: .abbreviated, time: .shortened)
+        UserDefaults.standard.set(receipt, forKey: "jarvis.update.lastInstalled")
+        lastInstallation = receipt
+        installNote = receipt
+    }
     @Published var automaticChecks = NativePreferenceStore().automaticUpdateChecks {
         didSet {
             store.saveAutomaticUpdateChecks(automaticChecks)
@@ -335,6 +342,9 @@ struct SoftwareUpdatePanel: View {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
                 Link("Manual installation (if needed)", destination: ReleaseUpdateCatalog.releasesPage)
+            }
+            if let receipt = updater.lastInstallation {
+                Label(receipt, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
             }
             if showPreferences {
                 Divider()

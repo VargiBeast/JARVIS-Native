@@ -190,18 +190,22 @@ public enum NativeUpdateInstaller {
 
     /// The replacement process writes a receipt after the application runtime
     /// starts; the helper keeps the old app until it sees this receipt.
+    @discardableResult
     public static func confirmRelaunch(bundle: URL = Bundle.main.bundleURL,
-                                       arguments: [String] = ProcessInfo.processInfo.arguments) {
+                                       arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         guard let index = arguments.firstIndex(of: "--jarvis-update-token"),
               index + 1 < arguments.count,
               let uuid = UUID(uuidString: arguments[index + 1]),
               arguments[index + 1] == uuid.uuidString,
-              acceptsDestination(bundle, home: FileManager.default.homeDirectoryForCurrentUser) else { return }
+              acceptsDestination(bundle, home: FileManager.default.homeDirectoryForCurrentUser) else { return false }
         let stage = bundle.deletingLastPathComponent().appendingPathComponent(".jarvis-update-\(uuid.uuidString)")
         guard stage.resolvingSymlinksInPath().path == stage.path,
               let expected = try? String(contentsOf: stage.appendingPathComponent("expected-version"), encoding: .utf8),
-              expected == JARVISIdentity.version else { return }
-        try? Data("OK".utf8).write(to: stage.appendingPathComponent("launch-ok"), options: .atomic)
+              expected == JARVISIdentity.version else { return false }
+        do {
+            try Data("OK".utf8).write(to: stage.appendingPathComponent("launch-ok"), options: .atomic)
+            return true
+        } catch { return false }
     }
 
     private static func verifyBundle(_ bundle: URL, version: String) throws -> String {

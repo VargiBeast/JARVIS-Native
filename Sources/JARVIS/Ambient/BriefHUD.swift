@@ -76,7 +76,7 @@ final class BriefHUD: NSObject, NSWindowDelegate {
             pin: { [weak self] in self?.togglePin(topic) },
             expand: { [weak self] in self?.toggleExpand(topic) },
             refresh: { [weak self] in self?.refresh?(topic) },
-            openDetails: [.mail, .calendar].contains(topic) ? { [weak self] in self?.openDetails?(topic) } : nil))
+            openDetails: [.mail, .calendar, .task].contains(topic) ? { [weak self] in self?.openDetails?(topic) } : nil))
         panel.setFrameAutosaveName("jarvis.brief." + topic.rawValue)
         items[topic] = Item(panel: panel, model: model, expiry: nil)
         panel.orderFrontRegardless()

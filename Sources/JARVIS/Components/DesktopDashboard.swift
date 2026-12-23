@@ -108,6 +108,18 @@ private struct DesktopDashboardView: View {
                     Button { runtime.stopAll() } label: { Label("Stop", systemImage: "stop.fill") }
                         .buttonStyle(.bordered).tint(.orange)
                 }
+                if voice.status.phase == .speaking || intelligence.isGenerating {
+                    Button("Interrupt and talk", systemImage: "waveform.badge.mic") { runtime.interruptVoice() }
+                        .buttonStyle(.bordered).tint(.cyan)
+                }
+                HStack {
+                    Button { runtime.submit("show tasks") } label: {
+                        Label("Tasks (\(runtime.pendingWorkCount))", systemImage: "checklist")
+                    }.buttonStyle(.bordered)
+                    Button("Work mode", systemImage: "briefcase") { runtime.submit("start work mode") }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                }
                 if runtime.continuousVoiceActive {
                     Text("Continuous conversation active · ends on lock or sleep").font(.caption).foregroundStyle(.orange)
                 }

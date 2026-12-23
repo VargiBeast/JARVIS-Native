@@ -32,7 +32,11 @@ final class JARVISApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         runtime.start()
-        NativeUpdateInstaller.confirmRelaunch()
+        // A launch receipt is written only after the main run loop remains alive.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if NativeUpdateInstaller.confirmRelaunch() { self?.runtime.updater.recordSuccessfulInstallation() }
+        }
     }
     func applicationDidBecomeActive(_ notification: Notification) { runtime.updater.checkAutomaticallyIfNeeded() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -48,7 +52,8 @@ private struct AmbientMenu: View {
         Text("Voice: " + voice.status.phase.rawValue.capitalized)
         Divider()
         Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.dashboard.show(runtime: runtime); NSApp.activate() }
-        Button("Listen now", systemImage: "mic") { runtime.listen() }
+        Button("Listen now", systemImage: "mic") { runtime.pressVoiceButton() }
+        Button("Background tasks (\(runtime.pendingWorkCount))", systemImage: "checklist") { openWindow(id: "main"); NSApp.activate(); runtime.submit("show tasks") }
         Button(runtime.continuousVoiceActive ? "End continuous mic" : "Continuous mic", systemImage: "mic.fill") { runtime.toggleContinuousVoice() }
         Button(runtime.preferences.wakeEnabled ? "Disable double-clap" : "Enable double-clap") {
             runtime.enableClap(!runtime.preferences.wakeEnabled)

@@ -52,8 +52,9 @@ public struct WorkspaceRow: Codable, Identifiable, Equatable, Sendable {
     public let date: Date?
     public let category: String?
     public let preview: String?
-    public init(id: String, title: String, subtitle: String, detail: String, unread: Bool = false, sender: String? = nil, date: Date? = nil, category: String? = nil, preview: String? = nil) {
+    public let important: Bool?
+    public init(id: String, title: String, subtitle: String, detail: String, unread: Bool = false, sender: String? = nil, date: Date? = nil, category: String? = nil, preview: String? = nil, important: Bool? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.detail = detail; self.unread = unread
-        self.sender = sender; self.date = date; self.category = category; self.preview = preview
+        self.sender = sender; self.date = date; self.category = category; self.preview = preview; self.important = important
     }
 }

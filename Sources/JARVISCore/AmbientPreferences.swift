@@ -21,6 +21,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var proactiveDevice = true
     public var proactiveProvider = true
     public var proactiveCalendar = false
+    public var proactiveMail = false
     public var proactiveTask = true
     public var spokenBriefing = false
     public var briefingMail = false
@@ -51,6 +52,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case proactiveDevice
         case proactiveProvider
         case proactiveCalendar
+        case proactiveMail
         case proactiveTask
         case spokenBriefing
         case briefingMail
@@ -81,6 +83,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         proactive = (try? c.decode(Bool.self, forKey: .proactive)) ?? proactive
         proactiveDevice = (try? c.decode(Bool.self, forKey: .proactiveDevice)) ?? proactiveDevice
         proactiveProvider = (try? c.decode(Bool.self, forKey: .proactiveProvider)) ?? proactiveProvider
+        proactiveMail = (try? c.decode(Bool.self, forKey: .proactiveMail)) ?? proactiveMail
         proactiveCalendar = (try? c.decode(Bool.self, forKey: .proactiveCalendar)) ?? proactiveCalendar
         proactiveTask = (try? c.decode(Bool.self, forKey: .proactiveTask)) ?? proactiveTask
         spokenBriefing = (try? c.decode(Bool.self, forKey: .spokenBriefing)) ?? spokenBriefing

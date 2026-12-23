@@ -107,6 +107,27 @@ public struct DesktopGoalPlan: Codable, Sendable {
         }
         return nil
     }
+    /// Explicit multi-step goals can be validated without waiting for the model.
+    /// All steps must qualify before the first launch; an ambiguous clause falls
+    /// back to the semantic planner instead of running a partial sequence.
+    public static func directSequence(_ goal: String) -> Self? {
+        guard permitsPlanning(goal) else { return nil }
+        let clauses = goal.replacingOccurrences(of: #"(?i)\s+(?:and then|then)\s+"#, with: " | ", options: .regularExpression)
+        let parts = clauses.components(separatedBy: " | ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard (2...5).contains(parts.count) else { return nil }
+        var steps: [Step] = []
+        for part in parts {
+            if let direct = direct(part), direct.steps.count == 1 {
+                steps.append(direct.steps[0]); continue
+            }
+            let intent = IntentClassifier.classify(part)
+            guard intent.intent == .computerControl, intent.isLowRisk, intent.suggestedBundleID != nil,
+                  let app = intent.suggestedAppName else { return nil }
+            steps.append(.init(kind: .openApp, target: app))
+        }
+        let result = Self(steps: steps)
+        return result.valid(for: goal) ? result : nil
+    }
     public static func drawingHTML(_ paths: [DrawingPath]) -> String? {
         guard (1...55).contains(paths.count), paths.allSatisfy(\.valid) else { return nil }
         let shapes = paths.map { "<path d=\"\($0.d)\" fill=\"\($0.fill)\" stroke=\"\($0.stroke)\" stroke-width=\"\($0.width)\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" }.joined()

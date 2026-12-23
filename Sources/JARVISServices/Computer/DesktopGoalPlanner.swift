@@ -5,7 +5,7 @@ import JARVISCore
 /// The model understands the desired outcome, then selects composable, validated tools.
 enum DesktopGoalPlanner {
     static func plan(_ goal: String, configuration: ModelConfiguration, provider: any ModelProvider) async throws -> DesktopGoalPlan {
-        if let direct = DesktopGoalPlan.direct(goal) { return direct }
+        if let direct = DesktopGoalPlan.directSequence(goal) ?? DesktopGoalPlan.direct(goal) { return direct }
         guard DesktopGoalPlan.permitsPlanning(goal), configuration.isLocalEndpoint || configuration.usesGemini else {
             throw ComputerControlError.unsupported("This goal needs a supported provider and a non-consequential action.")
         }

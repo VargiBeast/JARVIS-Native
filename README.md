@@ -4,7 +4,20 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 1.0.6** · [Release notes](docs/RELEASE-1.0.6.md) · [Verification](docs/VERIFICATION.md)
+**JARVIS Native 1.1.0** · [Release notes](docs/RELEASE-1.1.0.md) · [Verification](docs/VERIFICATION.md)
+
+
+### Intelligence 1.1 — try these requests
+
+- **“Remember that I prefer Notes”**, then **“Recall Notes”**: explicit local long-term notes; recall remains approved per conversation.
+- **“Save routine work: open Calendar then open Notes”**, then **“Start work mode”**: saved, revalidated app-launch sequences. Computer control and preview settings still apply.
+- **“Prepare everything for my meeting tomorrow”**: a Calendar-backed agenda and preparation checklist.
+- **“Draft a reply to the email from Alex”**: uses exactly one matching recent authorized message and local Ollama. If ambiguous, choose a sender or subject. Draft only; no mail is sent.
+- **“Remind me in 15 minutes to check the Mac”**, **“Watch Downloads for report.pdf”**, **“Watch this task”**, **“Show tasks”**: local reminders, exact filename watches, and current request completion. Background jobs persist; JARVIS must be running and unlocked to check files or display notices. Cancel by exact task title or cancel all background tasks.
+- **“Organize my Downloads folder”**, then **“Apply Downloads plan”**: up to 100 eligible regular files; native confirmation is required before moving into a new categorized folder. Changed files, folders, symlinks, installers and unknown types are skipped.
+- **“Help with my screen”**: focus the desired app within three seconds. JARVIS reads a bounded Accessibility snapshot and uses local Ollama to suggest next steps. No continuous monitoring.
+
+Enable important/starred unread Gmail alerts in Ambient settings if desired. Notifications are silent, respect quiet hours, and auto-dismiss unless pinned. Use the orb or **Interrupt and talk** in the desktop HUD to interrupt playback; continuous voice remains explicitly activated and does not listen over its own audio.
 
 ## Install the Mac app
 

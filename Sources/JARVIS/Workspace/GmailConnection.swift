@@ -330,7 +330,7 @@ private enum GmailAPI {
         let detail = message.payload?.plainText() ?? preview
         return WorkspaceRow(id: message.id, title: message.payload?.header("subject") ?? "(No subject)",
             subtitle: from, detail: String(detail.prefix(20000)), unread: message.labelIds?.contains("UNREAD") == true,
-            sender: name.isEmpty ? from : name, date: date, category: category, preview: preview)
+            sender: name.isEmpty ? from : name, date: date, category: category, preview: preview, important: message.labelIds?.contains("IMPORTANT") == true || message.labelIds?.contains("STARRED") == true)
     }
 }
 

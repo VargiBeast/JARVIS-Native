@@ -77,6 +77,8 @@ struct AmbientSettings: View {
                     Toggle("Notify if a paired phone stops reporting", isOn: $runtime.preferences.proactiveDevice)
                     Toggle("Notify if the configured AI provider disconnects", isOn: $runtime.preferences.proactiveProvider)
                     Toggle("Remind me about upcoming Calendar events", isOn: $runtime.preferences.proactiveCalendar)
+                    Toggle("Notify about unread Gmail important or starred messages", isOn: $runtime.preferences.proactiveMail)
+                    Text("Uses existing Gmail authorization only. No email contents are sent to an AI model for alerts.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Show completed computer tasks", isOn: $runtime.preferences.proactiveTask)
                     Button("Show briefing now") { runtime.present([.briefing], speak: false) }
                 }

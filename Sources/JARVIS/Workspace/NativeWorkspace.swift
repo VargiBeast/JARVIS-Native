@@ -211,6 +211,12 @@ final class NativeWorkspace: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
+    /// Background mail checks never trigger an Apple Mail permission prompt.
+    func priorityMailRows() async throws -> [WorkspaceRow] {
+        guard gmail.connected, models[.mail]?.useAppleMail != true else { throw WorkspaceFailure("Gmail is not connected.") }
+        return try await gmail.recent()
+    }
+
     func recentMailRows() async throws -> [WorkspaceRow] {
         if gmail.connected && models[.mail]?.useAppleMail != true { return try await gmail.recent() }
         guard models[.mail]?.useAppleMail == true || UserDefaults.standard.bool(forKey: "jarvis.ambient.appleMail") else {
