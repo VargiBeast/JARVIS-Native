@@ -110,6 +110,7 @@ struct SettingsView: View {
                 voice.configuration.fishVoiceID = JARVISVoiceIDs.fishPrimary
             }
             voice.refreshCredentialStatus()
+            Task { await intelligence.refreshLocalModels() }
         }
     }
 
@@ -231,6 +232,16 @@ struct SettingsView: View {
                 Text(intelligence.performanceProfile.description)
                     .font(.system(size: 11))
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
+                Picker("Short requests", selection: $intelligence.fastModel) {
+                    Text("Use primary model").tag("")
+                    ForEach(intelligence.providerAvailability.installedModels.filter { !$0.lowercased().contains("cloud") }, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+                .disabled(intelligence.isGenerating || intelligence.configuration.usesGemini)
+                Text("Turbo and Fast can route short prompts to a second installed chat model. Complex requests use the primary model.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 Button {
                     isWarming = true
                     Task {
@@ -508,7 +519,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .sound: "music volume bass audio speaker wav preview mute click playback"
         case .voice: "continuous transcription listen speak fish kokoro whisper stt tts"
         case .provider: "api key host model local gemini ollama"
-        case .performance: "warm model latency fast"
+        case .performance: "warm model latency fast short requests secondary model"
         case .phone: "linphone sip sms text number phone"
         case .ambient: "hud float login clap sensitivity"
         case .devices: "battery pairing wifi network"
