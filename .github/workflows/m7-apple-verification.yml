@@ -41,9 +41,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   kokoro:
-    # Intel wheels stop at torch 2.2, and Kokoro needs torch 2.6 or newer.
-    runs-on: macos-26
-    timeout-minutes: 35
+    # Apple Silicon runners are not being assigned. Intel starts, and setup
+    # installs the last macOS x86_64 torch wheel there.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
