@@ -1,6 +1,6 @@
 # JARVIS Native 2.0.0 — Awareness
 
-The newest public version before this one was 1.2.1. Versions 1.2.2 and 1.3.0 were prepared but never published, so 2.0.0 includes their work too.
+This release includes everything prepared for 1.2.2 and 1.3.0.
 
 ## New
 

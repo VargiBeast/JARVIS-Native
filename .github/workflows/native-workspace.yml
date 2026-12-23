@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   swift-tests:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
@@ -33,7 +33,7 @@ jobs:
         run: bash scripts/package-mac.sh
       - run: plutil -lint Packaging/Info.plist
   iphone:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1

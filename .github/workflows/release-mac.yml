@@ -15,7 +15,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mac-release
+  # One group per commit so a later main push cannot cancel an in-flight publish.
+  group: mac-release-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   sip:

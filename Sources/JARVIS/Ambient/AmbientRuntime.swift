@@ -970,9 +970,9 @@ final class AmbientRuntime: ObservableObject {
         while Date() < deadline {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { break }
             if contextualBusy || voiceSubmissionPending || switchingToTarget || camera.busy || intelligence.isGenerating { continue }
-            if let turn = toolTurns.last, turn.id != turnBefore, turn.state != .running { return turn.response }
+            if let turn = toolTurns.last, turn.id != turnBefore, turn.state != .running, !turn.response.isEmpty { return turn.response }
             if let message = intelligence.activeConversation?.messages.last, message.id != messageBefore,
-               message.role == .assistant, message.status != .streaming { return message.content }
+               message.role == .assistant, message.status != .streaming, !message.content.isEmpty { return message.content }
         }
         return "Still working on that. The answer will be on the Mac."
     }
