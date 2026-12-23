@@ -7,11 +7,26 @@ out="${1:-$PWD/jarvis-signing}"
 mkdir -p "$out"
 chmod 700 "$out"
 password="$(openssl rand -hex 24)"
+# LibreSSL on macOS does not accept -addext, so the extension lives in a config.
+cat > "$out/openssl.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = JARVIS Native Signing
+O = JARVIS Native
+C = NO
+[ext]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = codeSigning
+EOF
 openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
-  -subj "/CN=JARVIS Native Signing/O=JARVIS Native/C=NO" \
-  -addext "extendedKeyUsage=codeSigning" \
+  -config "$out/openssl.cnf" \
   -keyout "$out/jarvis-signing.key" \
   -out "$out/jarvis-signing.crt"
+rm -f "$out/openssl.cnf"
 openssl pkcs12 -export -inkey "$out/jarvis-signing.key" -in "$out/jarvis-signing.crt" \
   -out "$out/jarvis-signing.p12" -passout "pass:$password"
 chmod 600 "$out/jarvis-signing.key" "$out/jarvis-signing.p12"
