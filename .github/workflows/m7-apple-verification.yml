@@ -41,8 +41,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   kokoro:
-    # Intel pool is separate from the congested arm64 hosted runner pool.
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
