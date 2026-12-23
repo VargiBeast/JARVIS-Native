@@ -162,6 +162,15 @@ public struct AgentRunState: Codable, Equatable, Sendable {
     public var plannedReply: String
     public var wakeAt: Date?
 
+    /// Identifies the step that waits for a yes, so an old yes can't approve a newer step.
+    public var stepToken: String? {
+        guard status == .needsApproval, let step = queue.first else { return nil }
+        let text = step.tool.rawValue + "|" + step.arguments.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "|") + "|\(rounds)|\(log.count)"
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        return id.uuidString + "-" + String(hash, radix: 16)
+    }
+
     public init(request: String, prompt: String) {
         id = UUID(); self.request = request
         messages = [.init(fromUser: true, content: prompt)]

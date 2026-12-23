@@ -85,7 +85,7 @@ final class AmbientRuntime: ObservableObject {
     let everywhere = EverywhereLink()
     private let macAgent: MacAgentService
     let observer: ScreenObserver
-    private var waitingRun: AgentRunState? { didSet { if waitingRun == nil { ghost.hide() } } }
+    @Published private var waitingRun: AgentRunState? { didSet { if waitingRun == nil { ghost.hide() } } }
     private let ghost = GhostOverlay()
     let missions = MissionCenter()
     @Published var showMissions = false
@@ -342,6 +342,9 @@ final class AmbientRuntime: ObservableObject {
         configureAwareness()
         everywhere.onTranscript = { [weak self] text in
             await self?.remoteReply(to: text) ?? "JARVIS is not ready on the Mac."
+        }
+        everywhere.onRequest = { [weak self] request, enrolled in
+            await self?.remote(request, enrolled: enrolled) ?? RemoteState(text: "JARVIS is not ready on the Mac.")
         }
         if preferences.everywhereEnabled { everywhere.start(registrations: battery) }
         generatedWindows.refresh = { [weak self] document in self?.refreshDocument(document, float: true) }
@@ -1519,6 +1522,67 @@ final class AmbientRuntime: ObservableObject {
     }
 
     /// Runs one request from the paired iPhone and waits for its real answer.
+    // MARK: iPhone and Apple Watch
+
+    private func remote(_ request: RemoteRequest, enrolled: Bool) async -> RemoteState {
+        func state(_ text: String = "") -> RemoteState { remoteState(text) }
+        if request.action == .status { return state() }
+        // Stopping is always allowed, also from a device that can do nothing else.
+        if request.action == .stopAll { stopAll(); return state("Stopped.") }
+        if request.action == .stop, let id = request.target { missions.stop(id); return state() }
+        guard enrolled else { return state("This iPhone is not enrolled yet. Open the app at home once so the Mac can recognize it.") }
+        switch request.action {
+        case .ask:
+            let words = String(request.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+            guard !words.isEmpty else { return state() }
+            // A typed yes must not approve a step the phone is not allowed to approve.
+            if ConfirmationSpeech.isYes(words), waitingRun != nil || pendingNaturalTurn != nil { return state("Open the step in Missions to approve it.") }
+            return state(await remoteReply(to: words))
+        case .start:
+            guard let id = request.target, missions.mission(id)?.status == .proposed else { return state("That mission can't be started any more.") }
+            if proposedMission == id { proposedMission = nil }
+            missions.start(id)
+            return state()
+        case .answer:
+            guard let id = request.target, missions.mission(id)?.status == .asking else { return state("That question was already answered.") }
+            missions.answer(id, request.text)
+            return state()
+        case .deny:
+            if let waiting = waitingRun, waiting.id == request.target { waitingRun = nil; personalReply("From iPhone", "Okay, I stopped there.", speak: false) }
+            else if let id = request.target { missions.stop(id) }
+            return state()
+        case .approve:
+            guard preferences.remoteApprovals else { return state("Approving from iPhone is off. Turn it on in Settings on the Mac.") }
+            guard let id = request.target, let token = request.token else { return state("That step has changed. Look again.") }
+            if let waiting = waitingRun, waiting.id == id {
+                guard waiting.stepToken == token else { return state("That step has changed. Look again.") }
+                waitingRun = nil
+                runAgent(waiting, approved: true, voiceTurn: false)
+                return state("Approved.")
+            }
+            guard let mission = missions.mission(id), mission.state.stepToken == token else { return state("That step has changed. Look again.") }
+            missions.approve(id)
+            return state("Approved.")
+        case .status, .stop, .stopAll: return state()
+        }
+    }
+
+    private func remoteState(_ text: String) -> RemoteState {
+        var items: [RemoteItem] = []
+        if let run = waitingRun, let step = run.queue.first {
+            items.append(.init(id: run.id, title: String(run.request.prefix(200)), status: "needsApproval", step: String(AgentStepText.describe(step).prefix(400)), token: run.stepToken))
+        }
+        let open = missions.missions.filter { !$0.isFinished }, recent = missions.missions.filter(\.isFinished).prefix(8)
+        for mission in open.prefix(12) + recent {
+            let waits = mission.status == .needsApproval
+            items.append(.init(id: mission.id, title: String(mission.goal.prefix(200)), status: mission.status.rawValue,
+                               detail: String((mission.status == .proposed ? mission.plan : mission.state.reply).prefix(1500)),
+                               step: waits ? mission.state.queue.first.map { String(AgentStepText.describe($0).prefix(400)) } : nil,
+                               token: waits ? mission.state.stepToken : nil))
+        }
+        return RemoteState(text: String(text.prefix(4000)), items: items, canApprove: preferences.remoteApprovals, stopped: intelligence.emergencyStopped)
+    }
+
     private func remoteReply(to text: String) async -> String {
         guard !suspended else { return "The Mac is locked or asleep." }
         let turnBefore = toolTurns.last?.id

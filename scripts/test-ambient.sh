@@ -155,5 +155,5 @@ check("audio observation command cannot intercept unrelated actions", LiveSoundS
 SWIFT
 # Platform-neutral core files are compiled here; Keychain-dependent voice preferences
 # are exercised by the full Swift package tests on macOS.
-swiftc -swift-version 6 $(find Sources/JARVISCore -name '*.swift' ! -name DeviceCrypto.swift ! -name EverywhereProtocol.swift ! -name VoiceTypes.swift ! -name NativePreferenceStore.swift | sort) "$work/main.swift" -o "$work/test-ambient"
+swiftc -swift-version 6 $(find Sources/JARVISCore -name '*.swift' ! -name DeviceCrypto.swift ! -name EverywhereProtocol.swift ! -name RemoteWire.swift ! -name VoiceTypes.swift ! -name NativePreferenceStore.swift | sort) "$work/main.swift" -o "$work/test-ambient"
 "$work/test-ambient"

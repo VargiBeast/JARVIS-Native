@@ -64,8 +64,8 @@ public enum DevicePairing {
     }
 }
 public enum PairingError: LocalizedError {
-    case crypto, stale, storage
+    case crypto, stale, storage, closed
     public var errorDescription: String? {
-        switch self { case .crypto: "Invalid pairing or authenticated message."; case .stale: "Expired battery report."; case .storage: "Could not save pairing to Keychain." }
+        switch self { case .crypto: "Invalid pairing or authenticated message."; case .stale: "Expired battery report."; case .storage: "Could not save pairing to Keychain."; case .closed: "The connection closed." }
     }
 }

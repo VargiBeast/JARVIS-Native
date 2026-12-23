@@ -39,7 +39,10 @@ struct AmbientSettings: View {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Connected devices", systemImage: "iphone").font(.headline)
                     Toggle("Accept encrypted iPhone battery reports on local network", isOn: $runtime.preferences.phoneSharing)
-                    Toggle("JARVIS Everywhere: accept paired iPhone voice requests", isOn: $runtime.preferences.everywhereEnabled)
+                    Toggle("JARVIS Everywhere: missions and questions from the paired iPhone", isOn: $runtime.preferences.everywhereEnabled)
+                    Toggle("Let the enrolled iPhone and Apple Watch approve steps", isOn: $runtime.preferences.remoteApprovals)
+                        .disabled(!runtime.preferences.everywhereEnabled)
+                    Text("The iPhone asks for Face ID before every yes. Away from home, install Tailscale on this Mac and the iPhone, then enter this Mac's Tailscale name in the iPhone app. Never open port \(String(RemoteWire.port)) to the internet.").font(.caption).foregroundStyle(.secondary)
                     BatterySettings(link: runtime.battery, enabled: runtime.preferences.phoneSharing, revoke: {
                         runtime.preferences.phoneSharing = false; runtime.battery.revoke()
                     })

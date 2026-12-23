@@ -46,8 +46,8 @@ public enum EverywhereProtocol {
         try JSONDecoder().decode(EverywhereReply.self, from: open(payload, challenge: challenge, secret: secret, tag: replyTag))
     }
 
-    private static func seal(_ payload: Data, challenge: Data, secret: String, tag: Data) throws -> Data {
-        guard challenge.count == 32, let key = Data(base64Encoded: secret), key.count == 32, payload.count <= 8_000 else {
+    static func seal(_ payload: Data, challenge: Data, secret: String, tag: Data, limit: Int = 8_000) throws -> Data {
+        guard challenge.count == 32, let key = Data(base64Encoded: secret), key.count == 32, payload.count <= limit else {
             throw PairingError.crypto
         }
         let box = try AES.GCM.seal(payload, using: SymmetricKey(data: key), authenticating: challenge + tag)
@@ -55,8 +55,28 @@ public enum EverywhereProtocol {
         return combined
     }
 
-    private static func open(_ payload: Data, challenge: Data, secret: String, tag: Data) throws -> Data {
+    static func open(_ payload: Data, challenge: Data, secret: String, tag: Data) throws -> Data {
         guard challenge.count == 32, let key = Data(base64Encoded: secret), key.count == 32 else { throw PairingError.crypto }
         return try AES.GCM.open(AES.GCM.SealedBox(combined: payload), using: SymmetricKey(data: key), authenticating: challenge + tag)
+    }
+}
+
+/// Missions, approvals and questions from a paired device. Separate tags keep these
+/// messages from being mistaken for battery reports or the older voice requests.
+public enum RemoteCrypto {
+    private static let requestTag = Data("JARVIS-REMOTE-REQ-3".utf8)
+    private static let stateTag = Data("JARVIS-REMOTE-STATE-3".utf8)
+
+    public static func sealRequest(_ request: RemoteRequest, challenge: Data, secret: String) throws -> Data {
+        try EverywhereProtocol.seal(JSONEncoder().encode(request), challenge: challenge, secret: secret, tag: requestTag)
+    }
+    public static func openRequest(_ payload: Data, challenge: Data, secret: String) throws -> RemoteRequest {
+        try JSONDecoder().decode(RemoteRequest.self, from: EverywhereProtocol.open(payload, challenge: challenge, secret: secret, tag: requestTag))
+    }
+    public static func sealState(_ state: RemoteState, challenge: Data, secret: String) throws -> Data {
+        try EverywhereProtocol.seal(JSONEncoder().encode(state), challenge: challenge, secret: secret, tag: stateTag, limit: 60_000)
+    }
+    public static func openState(_ payload: Data, challenge: Data, secret: String) throws -> RemoteState {
+        try JSONDecoder().decode(RemoteState.self, from: EverywhereProtocol.open(payload, challenge: challenge, secret: secret, tag: stateTag))
     }
 }

@@ -59,6 +59,8 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var interruptByTalking = true
     /// Lets a cloud model see screen notes and personal results while it works.
     public var cloudPersonalContext = false
+    /// Lets the enrolled iPhone and its Apple Watch say yes to a step.
+    public var remoteApprovals = false
 
     public init() {}
 
@@ -113,6 +115,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case cloudAudio
         case interruptByTalking
         case cloudPersonalContext
+        case remoteApprovals
     }
 
     public init(from decoder: Decoder) throws {
@@ -153,6 +156,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         awarenessPhone = (try? c.decode(Bool.self, forKey: .awarenessPhone)) ?? awarenessPhone
         awarenessActivity = (try? c.decode(Bool.self, forKey: .awarenessActivity)) ?? awarenessActivity
         automaticMemory = (try? c.decode(Bool.self, forKey: .automaticMemory)) ?? automaticMemory
+        remoteApprovals = (try? c.decode(Bool.self, forKey: .remoteApprovals)) ?? remoteApprovals
         everywhereEnabled = (try? c.decode(Bool.self, forKey: .everywhereEnabled)) ?? everywhereEnabled
         observerEnabled = (try? c.decode(Bool.self, forKey: .observerEnabled)) ?? observerEnabled
         observerModel = (try? c.decode(String.self, forKey: .observerModel)) ?? observerModel

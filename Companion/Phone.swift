@@ -6,18 +6,20 @@ import BackgroundTasks
 @main
 struct JARVISPhoneApp: App {
     @StateObject private var link = PhoneLink()
+    @StateObject private var remote = MissionRemote()
     @Environment(\.scenePhase) private var scene
     var body: some Scene {
         WindowGroup {
-            PhoneScreen(link: link)
+            PhoneTabs(link: link, remote: remote)
                 .preferredColorScheme(.dark)
                 .onChange(of: scene) { _, state in
-                    if state == .active { link.enterForeground() }
-                    else if state == .background { link.enterBackground() }
+                    if state == .active { link.enterForeground(); remote.start() }
+                    else if state == .background { link.enterBackground(); remote.pause() }
                 }
-                .onAppear { if scene == .active { link.enterForeground() } }
+                .onAppear { remote.connectWatch(); if scene == .active { link.enterForeground(); remote.start() } }
         }
-        .backgroundTask(.appRefresh(PhoneLink.refreshIdentifier)) { [link] in
+        .backgroundTask(.appRefresh(PhoneLink.refreshIdentifier)) { [link, remote] in
+            await remote.checkInBackground()
             await link.backgroundRefresh()
         }
     }
@@ -33,8 +35,6 @@ final class PhoneLink: ObservableObject {
         didSet { if oldValue != selectedHost, selectedHost != nil { nextAttempt = .distantPast; sendBattery() } }
     }
     @Published private(set) var lastConfirmed: Date? = UserDefaults.standard.object(forKey: "jarvis.phone.lastConfirmed") as? Date
-    @Published var remoteText = ""
-    @Published private(set) var remoteReply = ""
     @Published var backgroundSharing = UserDefaults.standard.object(forKey: "jarvis.phone.background") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(backgroundSharing, forKey: "jarvis.phone.background")
@@ -49,9 +49,6 @@ final class PhoneLink: ObservableObject {
     private var heartbeat: Task<Void, Never>?
     private var transitionTask: Task<Void, Never>?
     private var connection: NWConnection?
-    private var remoteBrowser: NWBrowser?
-    private var remoteTimeout: Task<Void, Never>?
-    private var remoteToken = UUID()
     private var deadline: Task<Void, Never>?
     private var retry = BatteryRetry()
     private var nextAttempt = Date.distantPast
@@ -61,11 +58,11 @@ final class PhoneLink: ObservableObject {
     private var refreshRequestedThisLaunch = false
     private var backgroundWork = false
     private var shortTask = UIBackgroundTaskIdentifier.invalid
-    private let deviceID: UUID = {
+    static let deviceID: UUID = {
         if let raw = UserDefaults.standard.string(forKey: "jarvis.device.id"), let id = UUID(uuidString: raw) { return id }
         let id = UUID(); UserDefaults.standard.set(id.uuidString, forKey: "jarvis.device.id"); return id
     }()
-    private var paired: Bool { DevicePairing.loadSecret(account: "phone") != nil }
+    var paired: Bool { DevicePairing.loadSecret(account: "phone") != nil }
 
     func pair() {
         do {
@@ -225,59 +222,6 @@ final class PhoneLink: ObservableObject {
         UIDevice.current.isBatteryMonitoringEnabled = false
         if paired && !foreground && !backgroundWork { status = "Background updates depend on iOS scheduling" }
     }
-    func sendRemoteRequest() {
-        let transcript = remoteText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard paired, !transcript.isEmpty, let key = DevicePairing.loadSecret(account: "phone") else { return }
-        remoteReply = "Sending to the Mac…"
-        let token = UUID()
-        remoteToken = token
-        remoteTimeout?.cancel()
-        remoteTimeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(95)) } catch { return }
-            guard let self, self.remoteToken == token else { return }
-            self.remoteBrowser?.cancel()
-            self.remoteReply = "No answer from the Mac. Check that JARVIS is running there, Everywhere is on, and both devices share a network."
-        }
-        let parameters = NWParameters.tcp
-        remoteBrowser?.cancel()
-        let browser = NWBrowser(for: .bonjour(type: EverywhereProtocol.bonjourType, domain: "local."), using: parameters)
-        remoteBrowser = browser
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            guard let endpoint = results.first?.endpoint else { return }
-            browser.cancel()
-            let connection = NWConnection(to: endpoint, using: parameters)
-            connection.start(queue: .global(qos: .utility))
-            connection.receive(minimumIncompleteLength: 32, maximumLength: 32) { challenge, _, _, error in
-                guard error == nil, let challenge, challenge.count == 32,
-                      let request = try? EverywhereProtocol.sealRequest(.init(deviceID: UUID(), transcript: transcript), challenge: challenge, secret: key) else {
-                    Task { @MainActor in self?.finishRemote(token, "The Mac did not accept the voice request.") }
-                    connection.cancel(); return
-                }
-                let length = UInt32(request.count)
-                let prefix = Data([UInt8((length >> 24) & 255), UInt8((length >> 16) & 255), UInt8((length >> 8) & 255), UInt8(length & 255)])
-                connection.send(content: prefix + request, completion: .contentProcessed { error in
-                    guard error == nil else { connection.cancel(); return }
-                    connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { header, _, _, error in
-                        guard error == nil, let header, header.count == 4 else { connection.cancel(); return }
-                        let size = header.reduce(0) { ($0 << 8) | Int($1) }
-                        guard (28...12_000).contains(size) else { connection.cancel(); return }
-                        connection.receive(minimumIncompleteLength: size, maximumLength: size) { payload, _, _, error in
-                            let reply = payload.flatMap { try? EverywhereProtocol.openReply($0, challenge: challenge, secret: key) }
-                            Task { @MainActor in self?.finishRemote(token, reply?.text ?? "No authenticated reply from the Mac.") }
-                            connection.cancel()
-                        }
-                    }
-                })
-            }
-        }
-        browser.start(queue: .global(qos: .utility))
-    }
-
-    private func finishRemote(_ token: UUID, _ text: String) {
-        guard remoteToken == token else { return }
-        remoteTimeout?.cancel(); remoteReply = text
-    }
-
     func sendBattery(force: Bool = true) {
         guard paired, foreground || backgroundWork, browser != nil, connection == nil,
               force || Date() >= nextAttempt, Date().timeIntervalSince(lastAttempt) >= 2,
@@ -285,7 +229,7 @@ final class PhoneLink: ObservableObject {
         let battery = UIDevice.current.batteryLevel, state = UIDevice.current.batteryState
         guard battery >= 0, state != .unknown else { status = "Waiting for battery sensor"; return }
         let p = Int((battery * 100).rounded()); percent = p
-        let report = PhoneBatterySnapshot(deviceID: deviceID, deviceName: UIDevice.current.name, percent: p, charging: state == .charging || state == .full)
+        let report = PhoneBatterySnapshot(deviceID: Self.deviceID, deviceName: UIDevice.current.name, percent: p, charging: state == .charging || state == .full)
         lastAttempt = .now
         let parameters = NWParameters.tcp; parameters.requiredInterfaceType = .wifi
         let conn = NWConnection(to: endpoint, using: parameters); connection = conn
@@ -326,11 +270,12 @@ final class PhoneLink: ObservableObject {
 
 struct PhoneScreen: View {
     @ObservedObject var link: PhoneLink
+    @ObservedObject var remote: MissionRemote
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack { Image(systemName: "waveform.circle").font(.system(size: 32)); Text("J.A.R.V.I.S.").font(.title2.weight(.semibold)) }.foregroundStyle(.cyan)
-                Text("Connected devices").font(.largeTitle.weight(.semibold))
+                HStack { Image(systemName: "waveform.circle").font(.system(size: 32)); Text("J.A.R.V.I.S.").font(.title2.weight(.semibold)) }.foregroundStyle(.orange)
+                Text("Your Mac").font(.largeTitle.weight(.semibold))
                 VStack(alignment: .leading, spacing: 14) {
                     Label("iPhone battery", systemImage: "battery.100percent").font(.headline)
                     Text(link.percent.map { "\($0)%" } ?? "—").font(.system(size: 56, weight: .light)).monospacedDigit()
@@ -338,10 +283,11 @@ struct PhoneScreen: View {
                     Text(link.status).font(.caption).foregroundStyle(.secondary)
                     if let date = link.lastConfirmed { Text("Last confirmed: " + date.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
                 }.padding(22).frame(maxWidth: .infinity, alignment: .leading).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 25))
+                AwaySettings(remote: remote)
                 VStack(alignment: .leading, spacing: 15) {
                     Text("Secure pairing").font(.headline)
                     SecureField("Pairing key displayed on your Mac", text: $link.secret).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                    Button("Save pairing key") { link.pair() }.buttonStyle(.borderedProminent).tint(.cyan)
+                    Button("Save pairing key") { link.pair() }.buttonStyle(.borderedProminent).tint(.orange)
                     Toggle("Automatic background refresh", isOn: $link.backgroundSharing)
                         Text(link.backgroundStatus).font(.caption).foregroundStyle(.secondary)
                     if !link.hosts.isEmpty {
@@ -353,11 +299,6 @@ struct PhoneScreen: View {
                     }
                     Button("Remove pairing", role: .destructive) { link.revoke() }
                     Text("Open Settings on your Mac, enable battery sharing, reveal and copy the one-device enrollment key. Paste it here, save, and select your Mac. Reports are automatic while active and opportunistically when iOS grants background time. A suspended or force-quit app cannot guarantee updates. No email, contacts or location are collected.").font(.footnote).foregroundStyle(.secondary)
-                    Text("JARVIS Everywhere").font(.headline)
-                    TextField("Ask the Mac from this iPhone", text: $link.remoteText, axis: .vertical)
-                    Button("Send to Mac") { link.sendRemoteRequest() }.buttonStyle(.borderedProminent).tint(.cyan)
-                    if !link.remoteReply.isEmpty { Text(link.remoteReply).font(.callout) }
-                    Text("Uses the same pairing key. AirPods and Apple Watch speech stay on the iPhone; this app sends the transcript to the Mac. Remote networks need a user-provided path such as Tailscale. See the Mac docs.").font(.footnote).foregroundStyle(.secondary)
                 }.padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 25))
             }.padding(24)
         }.background(LinearGradient(colors: [.black, Color(red: 0.02, green: 0.12, blue: 0.20)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
