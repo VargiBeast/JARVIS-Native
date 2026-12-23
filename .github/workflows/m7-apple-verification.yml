@@ -41,9 +41,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   kokoro:
-    # Apple Silicon runners have been cancelled before a machine was assigned.
-    runs-on: macos-26-intel
-    timeout-minutes: 60
+    # Intel wheels stop at torch 2.2, and Kokoro needs torch 2.6 or newer.
+    runs-on: macos-26
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
         with:
