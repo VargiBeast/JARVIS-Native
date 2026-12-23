@@ -26,7 +26,6 @@ cp Packaging/install-update.sh "$app/Contents/Resources/install-update.sh"
 chmod 700 "$app/Contents/Resources/install-update.sh"
 bash -n "$app/Contents/Resources/install-update.sh"
 ditto "$bin/JARVIS_JARVIS.bundle" "$app/Contents/Resources/JARVIS_JARVIS.bundle"
-find "$app/Contents/Resources" -name earth-day.jpg | grep -q .
 python3 scripts/test-soundscape.py "$app/Contents/Resources/JARVIS_JARVIS.bundle"
 # Verify Apple's actual audio decoder recognizes every packaged master.
 while IFS= read -r asset; do afinfo "$asset" >/dev/null; done < <(find "$app/Contents/Resources/JARVIS_JARVIS.bundle" -name '*.wav')

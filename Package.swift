@@ -25,7 +25,6 @@ let package = Package(
             name: "JARVIS",
             dependencies: ["JARVISCore", "JARVISServices"],
             path: "Sources/JARVIS",
-            exclude: ["Resources/Earth/earth-day-original.jpg"],
             resources: [.process("Resources")]
         ),
         .testTarget(
