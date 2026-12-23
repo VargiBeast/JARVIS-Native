@@ -104,7 +104,8 @@ public enum SpaceCore: String, CaseIterable, Identifiable, Sendable {
     }
     public static func spread(width: Double, above: Double, below: Double, unit: Double) -> (across: Double, down: Double) {
         guard unit > 0 else { return (1, 1) }
-        let across = (width / 2 - 85) / unit / 4.4, down = (min(above, below) - 70) / unit / 1.85
+        let edge = max(85, unit * 0.72 + 14)
+        let across = (width / 2 - edge) / unit / 4.64, down = (min(above, below) - 70) / unit / 1.85
         return (min(1.4, max(0.5, across)), min(1.15, max(0.55, down)))
     }
 }
