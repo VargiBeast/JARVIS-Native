@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Install original mastered music and render existing feedback effects.
-Music masters are checked-in lossless stereo PCM; output uses 24-bit WAV.
+"""Generate cinematic soundscape for JARVIS Native.
+Startup is synced to orb explosion at 2.82s with big orchestral bass impact.
+All sounds are clear, stereo, ear-friendly.
 """
-import gzip
-import io
 import math
 import random
 import sys
@@ -18,82 +17,137 @@ LOOP = 24.0
 CUES = {"click": .115, "navigate": .27, "send": .32, "complete": .7,
         "notice": .55, "warning": .53, "dismiss": .23}
 
-def smooth(x):
-    x = max(0., min(1., x))
-    return x*x*(3-2*x)
-
-def gate(t, start, end, attack, release):
-    return smooth((t-start)/attack)*smooth((end-t)/release)
-
-def bell(t, start, f, decay=.32):
-    d=t-start
-    if d < 0 or d > decay*7: return 0.
-    return smooth(d/.012)*math.exp(-d/decay)*(math.sin(TAU*f*d)+.21*math.sin(TAU*f*2.01*d)+.08*math.sin(TAU*f*3.005*d))
-
 def soft_limit(x):
-    # Rounded saturation instead of hard digital clipping.
-    return math.tanh(x*1.23)*.83
+    return math.tanh(x * 1.15) * 0.82
 
-def install_master(output, name, seconds):
-    source = Path(__file__).resolve().parents[1] / "AudioMasters" / (name + ".wav.gz")
-    with wave.open(io.BytesIO(gzip.decompress(source.read_bytes())), "rb") as audio:
-        assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate(), audio.getnframes()) == (2, 2, RATE, round(seconds * RATE)), name
-        with wave.open(str(output / (name + ".wav")), "wb") as w:
-            w.setparams((2, 3, RATE, 0, "NONE", "not compressed"))
-            while raw := audio.readframes(4096):
-                # Exact PCM16-to-PCM24 expansion; no additional quantization.
-                data = bytearray(len(raw) // 2 * 3)
-                data[1::3] = raw[0::2]
-                data[2::3] = raw[1::2]
-                w.writeframesraw(data)
-    print(f"{name}: installed lossless mastered soundtrack ({seconds:.2f}s)", flush=True)
+def generate_stereo(duration, synth):
+    n = round(duration * RATE)
+    left = [0.0] * n
+    right = [0.0] * n
+    rng = random.Random(0xA710)
+    for i in range(n):
+        t = i / RATE
+        l, r = synth(t, duration, rng)
+        left[i] = soft_limit(l)
+        right[i] = soft_limit(r)
+    return left, right
 
-def cue(name,t,duration):
-    end=smooth((duration-t)/min(.06,duration*.42))
-    attack=smooth(t/.007)
-    if name=="click":
-        # A soft, short detent with no raw square waves.
-        mono=(.22*math.sin(TAU*790*t)+.13*math.sin(TAU*1317*t)+.21*math.sin(TAU*220*t))*math.exp(-t*34)
-    elif name=="navigate":
-        mono=.24*bell(t,0,392,.065)+.18*bell(t,.066,587.33,.085)
-    elif name=="send":
-        mono=.19*bell(t,0,440,.085)+.21*bell(t,.075,659.25,.10)
-    elif name=="complete":
-        mono=.17*bell(t,0,392,.15)+.17*bell(t,.09,587.33,.17)+.19*bell(t,.18,783.99,.19)
-    elif name=="notice":
-        mono=.23*bell(t,0,493.88,.135)+.13*bell(t,.12,739.99,.145)
-    elif name=="warning":
-        mono=.21*bell(t,0,261.63,.13)+.20*bell(t,.15,207.65,.13)
-    else:
-        mono=.22*bell(t,0,440,.075)+.13*bell(t,.07,293.66,.065)
-    # A restrained tactile low-mid transient and wide, filtered tail.
-    mono+=.055*math.sin(TAU*130*t)*math.exp(-t*19)
-    mono*=1.24
-    stereo=.11*mono*math.sin(TAU*2.5*t)
-    return soft_limit((mono+stereo)*attack*end),soft_limit((mono-stereo)*attack*end)
+def write_wav(path, left, right, bits=24):
+    n = len(left)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(3 if bits == 24 else 2)
+        w.setframerate(RATE)
+        frames = bytearray()
+        scale = 8388607 if bits == 24 else 32767
+        for a, b in zip(left, right):
+            for s in (a, b):
+                val = round(max(-1, min(1, s)) * scale)
+                if bits == 24:
+                    frames.extend(val.to_bytes(3, "little", signed=True))
+                else:
+                    frames.extend(val.to_bytes(2, "little", signed=True))
+        w.writeframes(frames)
 
-def render(output, name, seconds):
-    rng=random.Random(0xA710)
-    peak=0.
-    with wave.open(str(output/(name+".wav")), "wb") as w:
-        w.setparams((2,3,RATE,0,"NONE","not compressed"))
-        for offset in range(0,round(seconds*RATE),4096):
-            block=bytearray()
-            for sample in range(offset,min(offset+4096,round(seconds*RATE))):
-                t=sample/RATE
-                l,r=cue(name,t,seconds)
-                peak=max(peak,abs(l),abs(r))
-                for s in (l,r):
-                    # Triangular one-LSB dither at 24-bit precision.
-                    n=round(s*8388607+rng.random()-rng.random())
-                    block.extend(n.to_bytes(3,"little",signed=True))
-            w.writeframesraw(block)
-    print(f"{name}: {seconds:.2f}s, peak {20*math.log10(max(peak,1e-8)):.1f} dBFS",flush=True)
+def startup_synth(t, duration, rng):
+    # Build-up: rising tension pads + filtered noise
+    build = max(0.0, min(1.0, (t - 0.2) / 2.6))
+    # Orchestral string pad (multiple harmonics, slight detune)
+    pad = (0.07 * math.sin(TAU * 196 * t) +
+           0.05 * math.sin(TAU * 294 * t * 1.002) +
+           0.04 * math.sin(TAU * 392 * t * 0.998) +
+           0.03 * math.sin(TAU * 587 * t)) * build * build
+    # Subtle rising high
+    rise = 0.04 * math.sin(TAU * (440 + 80 * build) * t) * build
+    # Noise bed
+    noise = (rng.random() * 2 - 1) * 0.025 * build * (0.5 + 0.5 * math.sin(TAU * 0.4 * t))
+    # Stereo movement
+    pan = 0.12 * math.sin(TAU * 0.25 * t)
+    base_l = pad + rise + noise + pan * 0.05
+    base_r = pad + rise + noise - pan * 0.05
 
-if __name__=="__main__":
-    output=Path(sys.argv[1] if len(sys.argv)>1 else "Sources/JARVIS/Resources/Soundscape")
-    output.mkdir(parents=True,exist_ok=True)
-    install_master(output,"startup",BOOT_DURATION)
-    install_master(output,"ambient",LOOP)
-    for name,duration in CUES.items():
-        render(output,name,duration)
+    # Big impact at orb explosion
+    impact_l = impact_r = 0.0
+    if BURST <= t < BURST + 1.2:
+        d = t - BURST
+        env = math.exp(-d * 2.8)
+        # Deep sub bass
+        sub = 0.62 * math.sin(TAU * 42 * d) * env
+        # Low mid body
+        body = 0.28 * math.sin(TAU * 85 * d) * math.exp(-d * 3.5)
+        # Orchestral hit (brass-like)
+        hit = (0.18 * math.sin(TAU * 130 * d) +
+               0.12 * math.sin(TAU * 195 * d) +
+               0.08 * math.sin(TAU * 260 * d)) * math.exp(-d * 4.2)
+        # Explosion noise
+        nse = (rng.random() * 2 - 1) * 0.38 * math.exp(-d * 7.5)
+        # Stereo widen on impact
+        widen = 0.15 * math.sin(TAU * 8 * d)
+        impact = sub + body + hit + nse
+        impact_l = impact + widen
+        impact_r = impact - widen
+
+    # Tail fade
+    fade = 1.0 if t < 4.4 else max(0.0, (duration - t) / 0.7)
+    return (base_l + impact_l) * fade, (base_r + impact_r) * fade
+
+def ambient_synth(t, duration, rng):
+    # Evolving soft pads, seamless loop
+    # Slow evolving chords
+    c1 = 0.06 * math.sin(TAU * 110 * t) * (0.6 + 0.4 * math.sin(TAU * 0.08 * t))
+    c2 = 0.05 * math.sin(TAU * 165 * t * 1.001) * (0.7 + 0.3 * math.sin(TAU * 0.05 * t + 1))
+    c3 = 0.04 * math.sin(TAU * 220 * t * 0.999)
+    # Soft bass
+    bass = 0.08 * math.sin(TAU * 55 * t) * (0.5 + 0.5 * math.sin(TAU * 0.03 * t))
+    # Subtle stereo shimmer
+    shimmer = 0.015 * math.sin(TAU * 880 * t) * math.sin(TAU * 0.2 * t)
+    pan = 0.08 * math.sin(TAU * 0.15 * t)
+    l = c1 + c2 + c3 + bass + shimmer + pan
+    r = c1 + c2 + c3 + bass + shimmer - pan
+    # Soft loop crossfade at ends
+    edge = min(t / 0.8, (duration - t) / 0.8, 1.0)
+    return l * edge, r * edge
+
+def cue_synth(name, t, duration, rng):
+    end = max(0.0, min(1.0, (duration - t) / min(0.06, duration * 0.4)))
+    attack = min(1.0, t / 0.008)
+    if name == "click":
+        mono = (0.28 * math.sin(TAU * 820 * t) + 0.12 * math.sin(TAU * 1230 * t)) * math.exp(-t * 42)
+    elif name == "navigate":
+        mono = 0.26 * math.sin(TAU * 392 * t) * math.exp(-t * 12) + 0.18 * math.sin(TAU * 587 * (t - 0.06)) * math.exp(-(t - 0.06) * 10) if t > 0.06 else 0.26 * math.sin(TAU * 392 * t) * math.exp(-t * 12)
+    elif name == "send":
+        mono = 0.22 * math.sin(TAU * 440 * t) * math.exp(-t * 9) + 0.16 * math.sin(TAU * 660 * t) * math.exp(-t * 8)
+    elif name == "complete":
+        mono = (0.18 * math.sin(TAU * 392 * t) * math.exp(-t * 6) +
+                0.16 * math.sin(TAU * 587 * (t - 0.08)) * math.exp(-(t - 0.08) * 5) +
+                0.14 * math.sin(TAU * 784 * (t - 0.16)) * math.exp(-(t - 0.16) * 4.5))
+    elif name == "notice":
+        mono = 0.24 * math.sin(TAU * 523 * t) * math.exp(-t * 7) + 0.12 * math.sin(TAU * 784 * (t - 0.1)) * math.exp(-(t - 0.1) * 6)
+    elif name == "warning":
+        mono = 0.22 * math.sin(TAU * 247 * t) * math.exp(-t * 8) + 0.18 * math.sin(TAU * 196 * (t - 0.12)) * math.exp(-(t - 0.12) * 7)
+    else:  # dismiss
+        mono = 0.2 * math.sin(TAU * 349 * t) * math.exp(-t * 14) + 0.1 * math.sin(TAU * 262 * (t - 0.05)) * math.exp(-(t - 0.05) * 12)
+    mono *= 1.15
+    stereo = 0.08 * mono * math.sin(TAU * 3 * t)
+    return mono + stereo, mono - stereo
+
+def render_all(output: Path):
+    output.mkdir(parents=True, exist_ok=True)
+    # Startup
+    print("Generating startup...", flush=True)
+    l, r = generate_stereo(BOOT_DURATION, startup_synth)
+    write_wav(output / "startup.wav", l, r, bits=24)
+    # Ambient
+    print("Generating ambient...", flush=True)
+    l, r = generate_stereo(LOOP, ambient_synth)
+    write_wav(output / "ambient.wav", l, r, bits=24)
+    # Cues
+    for name, dur in CUES.items():
+        print(f"Generating {name}...", flush=True)
+        l, r = generate_stereo(dur, lambda t, d, rng: cue_synth(name, t, d, rng))
+        write_wav(output / f"{name}.wav", l, r, bits=24)
+    print("Done.", flush=True)
+
+if __name__ == "__main__":
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "Sources/JARVIS/Resources/Soundscape")
+    render_all(out)
