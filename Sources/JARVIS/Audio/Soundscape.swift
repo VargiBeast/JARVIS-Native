@@ -135,14 +135,32 @@ final class Soundscape: ObservableObject {
         guard settings.masterVolume > 0 else { playbackStatus = "Master volume is zero."; return }
         let gain = name == "startup" ? settings.startupVolume : name == "ambient" ? settings.ambienceVolume : settings.effectsVolume
         guard gain > 0 else { playbackStatus = "Raise this sound's volume before previewing."; return }
-        guard let player = makePlayer(name) else { return }
+        let player: AVAudioPlayer?
+        if name == "startup" {
+            if startup == nil { startup = makePlayer("startup") }
+            player = startup
+        } else if name == "ambient" {
+            if ambience == nil { ambience = makePlayer("ambient") }
+            player = ambience
+        } else if let cue = InterfaceSoundCue(rawValue: name) {
+            if effects[cue] == nil { effects[cue] = makePlayer(cue.rawValue) }
+            player = effects[cue]
+        } else {
+            player = makePlayer(name)
+        }
+        guard let player else { return }
         clearPreview()
         pauseTask?.cancel(); pauseTask = nil
         ambience?.pause()
         startup?.stop()
         currentEffect.flatMap { effects[$0] }?.stop()
+        player.currentTime = 0
+        if name == "ambient" { player.numberOfLoops = 0 }
         player.volume = Float(settings.masterVolume * gain)
-        guard start(player, name: name) else { return }
+        guard start(player, name: name) else {
+            if name == "ambient" { player.numberOfLoops = -1 }
+            return
+        }
         preview = player; previewName = name; activePreview = name
         let duration = min(player.duration, name == "ambient" ? 12 : player.duration)
         previewTask = Task { @MainActor [weak self] in
@@ -160,6 +178,7 @@ final class Soundscape: ObservableObject {
 
     private func clearPreview() {
         previewTask?.cancel(); previewTask = nil
+        if previewName == "ambient" { ambience?.numberOfLoops = -1 }
         preview?.stop(); preview = nil; previewName = nil; activePreview = nil
     }
 
@@ -194,8 +213,9 @@ final class Soundscape: ObservableObject {
         }
         if context.allowsAmbience && p.ambienceEnabled && p.ambienceVolume > 0 {
             pauseTask?.cancel(); pauseTask = nil
-            if ambience == nil { ambience = makePlayer("ambient"); ambience?.numberOfLoops = -1 }
+            if ambience == nil { ambience = makePlayer("ambient") }
             guard let player = ambience else { return }
+            player.numberOfLoops = -1
             if !player.isPlaying {
                 player.volume = 0
                 guard start(player, name: "ambient") else { return }
