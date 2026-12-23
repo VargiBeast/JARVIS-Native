@@ -1,0 +1,34 @@
+# JARVIS v3 checklist
+
+A tick means the code is written on the `v3` branch. Nothing here is proven until the final bug test on a real Mac.
+
+## Step 1: Understanding and the Observer
+
+- [x] Meaning first: the main AI reads a request before command lists
+- [x] Remembers the conversation and what JARVIS just did
+- [x] Works step by step and checks the result
+- [x] Draws on its own canvas
+- [x] Asks before risky steps, also halfway through a task
+- [x] Reads the text in the active window
+- [x] Observer with a selectable local model
+- [x] Observer light and one-tap pause in the menu bar
+- [x] Blocked apps, and chats only when allowed
+- [x] Fixed 3-second waits removed
+- [x] Response times recorded (2.0.1 has no timer, so its baseline must be timed by hand)
+
+## Next
+
+- [ ] Step 2: Missions, mission list, reading the web, Ghost Mode
+- [ ] Step 3: True listening and interruptible voice
+- [ ] Step 4: Rewind, habits, night sorting, Focus Guardian
+- [ ] Step 5: 3D interface and gestures
+- [ ] Step 6: iPhone, Apple Watch, access away from home
+- [ ] Step 7: Council, Tool Forge, final bug test, 5× measured, release
+
+## Final bug test: step 1
+
+- [ ] "Open chrome and draw a dog" ends with a drawn dog
+- [ ] "What did I just do" gives the right answer
+- [ ] Private windows in Safari, Chrome and a password manager turn the eye to its private symbol
+- [ ] Pressing Send or Delete always asks first
+- [ ] The emergency stop halts a running task

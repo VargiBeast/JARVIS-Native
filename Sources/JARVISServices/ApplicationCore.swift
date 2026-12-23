@@ -62,6 +62,52 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
+    /// One round of the agent loop. Stops reading early when the model answers "chat".
+    public func agentDecision(_ messages: [AgentMessage]) async throws -> String {
+        let route = configuration
+        guard route.isLocalEndpoint || route.usesGemini else { throw EngineError.unavailable(engine: "Local Ollama") }
+        let active: any ModelProvider = route.usesGemini ? GeminiProvider() : provider
+        let request = ModelRequest(configuration: route,
+            messages: messages.map { .init(role: $0.fromUser ? .user : .assistant, content: $0.content) },
+            options: .init(temperature: 0.2, numPredict: 5000, numContext: 12_288), keepAlive: "30m", think: false, outputFormat: .json)
+        return try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask {
+                var text = ""
+                for try await chunk in await active.streamChat(request) {
+                    try Task.checkCancellation()
+                    text += chunk.content
+                    if chunk.isFinal || text.count < 80 && AgentDecision.isEarlyChat(text) || text.utf8.count > 64_000 { break }
+                }
+                return text
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(75))
+                throw EngineError.operationFailed(engine: "AI model", reason: "It took too long to answer.")
+            }
+            defer { group.cancelAll() }
+            guard let text = try await group.next() else { throw EngineError.unavailable(engine: "AI model") }
+            return text
+        }
+    }
+
+    /// Validated vector paths only. Unusable shapes are dropped instead of failing the picture.
+    public func openDrawing(subject: String, pathsJSON: String) async -> AgentOutcome {
+        guard pathsJSON.utf8.count <= 64_000,
+              let raw = try? JSONSerialization.jsonObject(with: Data(pathsJSON.utf8)) as? [[String: Any]] else {
+            return .init("The drawing had no usable shapes. Send paths as an array.", succeeded: false)
+        }
+        let paths = raw.prefix(55).compactMap { item -> DesktopGoalPlan.DrawingPath? in
+            guard let data = try? JSONSerialization.data(withJSONObject: item),
+                  let path = try? JSONDecoder().decode(DesktopGoalPlan.DrawingPath.self, from: data), path.valid else { return nil }
+            return path
+        }
+        guard paths.count >= 3 else { return .init("Only \(paths.count) shapes were valid. Use SVG path geometry and six-digit hex colors, with fill, stroke and width on each.", succeeded: false) }
+        do {
+            try await DesktopGoalPlanner.open(.init(kind: .draw, target: subject, paths: paths), goal: subject)
+            return .init("Drew \(subject) with \(paths.count) shapes and opened it in the browser.")
+        } catch { return .init(error.localizedDescription, succeeded: false) }
+    }
+
     public func interpretTurn(_ text: String, focus: ConversationFocus) async -> NaturalTurn {
         let active: any ModelProvider = configuration.usesGemini ? GeminiProvider() : provider
         return await NaturalTurnPlanner.plan(text, focus: focus, configuration: configuration, provider: active)
@@ -402,7 +448,7 @@ public final class ApplicationCore: ObservableObject {
         if assistantState == .error { transitionAssistantState(to: .idle) }
     }
 
-    public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil, voiceTurn: Bool = false) {
+    public func sendMessage(_ rawText: String, computerPreview: Bool? = nil, approvalID: UUID? = nil, voiceTurn: Bool = false, forceChat: Bool = false) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !deleting.contains(activeConversationID), let conversationIndex = conversationIndex(activeConversationID) else { return }
 
@@ -411,7 +457,7 @@ public final class ApplicationCore: ObservableObject {
             Task { await emergencyStopComputerControl() }
             return
         }
-        if computerPreview == nil, approvalID == nil, nativeCommandHandler?(text) == true {
+        if !forceChat, computerPreview == nil, approvalID == nil, nativeCommandHandler?(text) == true {
             return
         }
         if let approvalID {
@@ -457,7 +503,7 @@ public final class ApplicationCore: ObservableObject {
             return
         }
 
-        if computerPreview != nil || classified.intent == .computerControl || classified.intent == .screenObservation {
+        if !forceChat && (computerPreview != nil || classified.intent == .computerControl || classified.intent == .screenObservation) {
             generationTask = Task { [weak self] in
                 await self?.runComputerCapability(text: text, preview: computerPreview == true, intent: classified, generation: currentGeneration, cancellationID: cancellationID, assistantMessageID: assistantMessage.id)
             }

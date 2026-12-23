@@ -16,7 +16,7 @@ public extension AgentTool {
     /// preview mode and the emergency stop.
     var controlsMac: Bool {
         switch self {
-        case .openApp, .files, .shell, .appleScript, .shortcut, .axClick, .axType, .browser, .skillReplay, .undo: return true
+        case .openApp, .files, .shell, .appleScript, .shortcut, .axClick, .axType, .browser, .skillReplay, .undo, .key, .draw: return true
         default: return false
         }
     }

@@ -91,6 +91,22 @@ struct AmbientSettings: View {
                     Text("Uses existing Gmail authorization only. No email contents are sent to an AI model for alerts.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Show completed computer tasks", isOn: $runtime.preferences.proactiveTask)
                     Divider()
+                    Toggle("Observer: let a local AI follow what is on screen", isOn: $runtime.preferences.observerEnabled)
+                    Picker("Observer model", selection: $runtime.preferences.observerModel) {
+                        Text("None, app and window names only").tag("")
+                        ForEach(runtime.intelligence.localModels, id: \.self) { Text($0).tag($0) }
+                        if !runtime.preferences.observerModel.isEmpty, !runtime.intelligence.localModels.contains(runtime.preferences.observerModel) {
+                            Text(runtime.preferences.observerModel + " (not found)").tag(runtime.preferences.observerModel)
+                        }
+                    }
+                    Toggle("Observer may read chats and mail windows", isOn: $runtime.preferences.observerReadsChats)
+                    Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes stay in memory on this Mac and disappear when JARVIS closes. Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Let Gemini use screen notes and personal results", isOn: $runtime.preferences.cloudPersonalContext)
+                    Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.caption).foregroundStyle(.secondary)
+                    ForEach(runtime.speed.samples.keys.sorted(), id: \.self) { name in
+                        if let value = runtime.speed.median(name) { Text("\(name): \(value / 1000, specifier: "%.2f") s median").font(.caption.monospacedDigit()) }
+                    }
+                    Divider()
                     Toggle("Awareness: speak up when something needs you", isOn: $runtime.preferences.awarenessEnabled)
                     Toggle("Calendar and meetings", isOn: $runtime.preferences.awarenessCalendar)
                     Toggle("Important mail", isOn: $runtime.preferences.awarenessMail)

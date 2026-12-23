@@ -39,6 +39,12 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var awarenessActivity = true
     public var automaticMemory = true
     public var everywhereEnabled = false
+    public var observerEnabled = false
+    /// Empty means notes from app and window names only.
+    public var observerModel = ""
+    public var observerReadsChats = false
+    /// Lets a cloud model see screen notes and personal results while it works.
+    public var cloudPersonalContext = false
 
     public init() {}
 
@@ -79,6 +85,10 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case awarenessActivity
         case automaticMemory
         case everywhereEnabled
+        case observerEnabled
+        case observerModel
+        case observerReadsChats
+        case cloudPersonalContext
     }
 
     public init(from decoder: Decoder) throws {
@@ -120,6 +130,10 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         awarenessActivity = (try? c.decode(Bool.self, forKey: .awarenessActivity)) ?? awarenessActivity
         automaticMemory = (try? c.decode(Bool.self, forKey: .automaticMemory)) ?? automaticMemory
         everywhereEnabled = (try? c.decode(Bool.self, forKey: .everywhereEnabled)) ?? everywhereEnabled
+        observerEnabled = (try? c.decode(Bool.self, forKey: .observerEnabled)) ?? observerEnabled
+        observerModel = (try? c.decode(String.self, forKey: .observerModel)) ?? observerModel
+        observerReadsChats = (try? c.decode(Bool.self, forKey: .observerReadsChats)) ?? observerReadsChats
+        cloudPersonalContext = (try? c.decode(Bool.self, forKey: .cloudPersonalContext)) ?? cloudPersonalContext
         sensitivity = sensitivity.isFinite ? min(1, max(0.2, sensitivity)) : 0.65
         clapGap = clapGap.isFinite ? min(1.2, max(0.35, clapGap)) : 0.75
         quietStart = min(23, max(0, quietStart)); quietEnd = min(23, max(0, quietEnd))

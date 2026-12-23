@@ -29,6 +29,8 @@ public enum AgentTool: String, Codable, Sendable, CaseIterable {
     case undo
     case catchUp
     case clipboard
+    case key
+    case draw
     case chat
 }
 
@@ -68,7 +70,10 @@ public struct NaturalTurn: Equatable, Sendable {
         let lower = " " + normalized.lowercased() + " "
         guard ![" and ", " og ", " then ", " så ", " after ", " etter ", ","].contains(where: { lower.contains($0) }) else { return false }
         switch step.tool {
-        case .calendar, .mail, .weather, .music, .phoneBattery, .system, .teachStart, .teachStop, .skillList, .undo, .catchUp, .clipboard:
+        case .calendar, .mail, .weather, .music, .phoneBattery, .system, .clipboard:
+            // A longer sentence may only mention the word, so the model reads it.
+            return normalized.split(separator: " ").count <= 6
+        case .teachStart, .teachStop, .skillList, .undo, .catchUp:
             return true
         case .openApp:
             let words = (step.arguments["app"] ?? "").split(separator: " ").map(String.init)

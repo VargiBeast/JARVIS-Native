@@ -36,7 +36,9 @@ public actor MacAgentService {
         case .browser:
             return browse(step.arguments["target"] ?? "")
         case .observe:
-            return .init(observe())
+            return observe()
+        case .key:
+            return pressKey(step.arguments["key"] ?? "")
         default:
             return .init("That step is handled by the conversation runtime.", succeeded: false)
         }
@@ -181,12 +183,98 @@ public actor MacAgentService {
         #endif
     }
 
-    private func observe() -> String {
+    /// Reads visible labels and text from the front window. Password fields are never read.
+    public func readScreen() -> ScreenContext? {
         #if os(macOS)
-        let app = NSWorkspace.shared.frontmostApplication
-        return "Frontmost app: \(app?.localizedName ?? "unknown")."
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        var context = ScreenContext(appName: app.localizedName ?? "Unknown app", bundleID: app.bundleIdentifier ?? "")
+        guard AXIsProcessTrusted() else { return context }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        // Chromium builds its accessibility tree only when asked.
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetMessagingTimeout(root, 1)
+        var focused: AnyObject?
+        AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focused)
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return context }
+        let window = focused as! AXUIElement
+        context.windowTitle = text(window, kAXTitleAttribute) ?? ""
+        guard ObserverPolicy.access(bundleID: context.bundleID, title: context.windowTitle) != .blocked else { return context }
+        var visited = 0
+        let deadline = Date().addingTimeInterval(1.2)
+        collect(window, depth: 0, visited: &visited, deadline: deadline, into: &context.lines)
+        return context
         #else
-        return "Observation requires macOS."
+        return nil
+        #endif
+    }
+
+    /// App and window name only, cheap enough to poll.
+    public func frontWindow() -> ScreenContext? {
+        #if os(macOS)
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        var context = ScreenContext(appName: app.localizedName ?? "Unknown app", bundleID: app.bundleIdentifier ?? "")
+        guard AXIsProcessTrusted() else { return context }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        var focused: AnyObject?
+        AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focused)
+        if let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() { context.windowTitle = text(focused as! AXUIElement, kAXTitleAttribute) ?? "" }
+        return context
+        #else
+        return nil
+        #endif
+    }
+
+    #if os(macOS)
+    private func text(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: AnyObject?
+        AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return String(text.replacingOccurrences(of: "\n", with: " ").prefix(160))
+    }
+
+    private func collect(_ element: AXUIElement, depth: Int, visited: inout Int, deadline: Date, into lines: inout [String]) {
+        guard depth < 45, visited < 3000, lines.count < 160, Date() < deadline else { return }
+        visited += 1
+        let role = text(element, kAXRoleAttribute) ?? ""
+        if text(element, kAXSubroleAttribute) == "AXSecureTextField" { return }
+        let label = text(element, kAXTitleAttribute) ?? text(element, kAXDescriptionAttribute)
+        switch role {
+        case "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXTab":
+            if let label { lines.append("[\(role.dropFirst(2))] \(label)") }
+        case "AXTextField", "AXTextArea", "AXComboBox":
+            // The field's name, not what the user typed in it.
+            lines.append("[Field] \(label ?? "unnamed")")
+        case "AXStaticText", "AXHeading":
+            if let content = text(element, kAXValueAttribute) ?? label, lines.last != content { lines.append(content) }
+        default: break
+        }
+        var children: AnyObject?
+        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+        for child in (children as? [AXUIElement]) ?? [] { collect(child, depth: depth + 1, visited: &visited, deadline: deadline, into: &lines) }
+    }
+    #endif
+
+    private func observe() -> AgentOutcome {
+        guard let screen = readScreen() else { return failure("I could not read the front window.") }
+        if ObserverPolicy.access(bundleID: screen.bundleID, title: screen.windowTitle) == .blocked {
+            return failure("That window looks private, so I don't read it.")
+        }
+        if screen.lines.isEmpty && screen.windowTitle.isEmpty { return failure("\(screen.appName) is in front, but I can't read it. Accessibility permission may be missing.") }
+        return .init(screen.summary())
+    }
+
+    private func pressKey(_ name: String) -> AgentOutcome {
+        #if os(macOS)
+        let codes: [String: CGKeyCode] = ["return": 36, "enter": 36, "tab": 48, "space": 49, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126]
+        guard let code = codes[name.lowercased()] else { return failure("I can't press the key \(name).") }
+        guard AXIsProcessTrusted() else { return failure("Accessibility permission is required to press keys.") }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return failure("The key press failed.") }
+        down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
+        return .init("Pressed \(name).")
+        #else
+        return failure("Key presses require macOS.")
         #endif
     }
 
@@ -230,7 +318,7 @@ public actor MacAgentService {
 
     #if os(macOS)
     private func findElement(label: String, in element: AXUIElement, depth: Int, visited: inout Int, partial: inout [AXUIElement]) -> AXUIElement? {
-        guard depth < 12, visited < 4000 else { return nil }
+        guard depth < 45, visited < 5000 else { return nil }
         visited += 1
         for attribute in [kAXTitleAttribute, kAXDescriptionAttribute] {
             var value: AnyObject?
