@@ -41,8 +41,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   kokoro:
-    runs-on: macos-26
-    timeout-minutes: 35
+    # Apple Silicon runners have been cancelled before a machine was assigned.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:

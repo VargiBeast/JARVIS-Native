@@ -3,11 +3,23 @@
 set -euo pipefail
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS required" >&2; exit 1; }
 command -v brew >/dev/null || { echo "Install Homebrew first, or provision Python 3.12 and espeak-ng yourself." >&2; exit 1; }
-# Homebrew can build the formula and still exit 1 when python3.12 is already
-# linked from python.org. The keg binary is enough for the virtualenv below.
-brew install python@3.12 espeak-ng || true
-python="$(brew --prefix python@3.12)/bin/python3.12"
-[[ -x "$python" ]] || { echo "python@3.12 was not installed." >&2; exit 1; }
+# Prefer an interpreter that is already on the machine. Intel Homebrew no longer
+# ships a Python bottle, and a source build can exceed the job timeout.
+python=""
+for candidate in \
+  "$(brew --prefix python@3.12 2>/dev/null)/bin/python3.12" \
+  /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 \
+  "$(command -v python3.12 || true)"; do
+  if [[ -n "$candidate" && -x "$candidate" ]]; then python="$candidate"; break; fi
+done
+if [[ -z "$python" ]]; then
+  brew install python@3.12 || true
+  python="$(brew --prefix python@3.12)/bin/python3.12"
+fi
+[[ -x "$python" ]] || { echo "Python 3.12 was not installed." >&2; exit 1; }
+if ! command -v espeak-ng >/dev/null; then
+  brew install espeak-ng || true
+fi
 command -v espeak-ng >/dev/null || { echo "espeak-ng was not installed." >&2; exit 1; }
 venv="${JARVIS_KOKORO_VENV:-$HOME/.venv/jarvis-kokoro}"
 "$python" -m venv "$venv"
