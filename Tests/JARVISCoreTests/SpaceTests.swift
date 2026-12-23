@@ -1,0 +1,77 @@
+import Foundation
+import Metal
+import Testing
+@testable import JARVISCore
+
+@Test func theCoreStaysWhereTheIntroLeftIt() throws {
+    let camera = SpaceCamera()
+    let center = try #require(camera.project(.zero)), side = try #require(camera.project(SpaceVector(1, 0, 0))), below = try #require(camera.project(SpaceVector(0, 1, 0)))
+    #expect(center.x == 0 && center.y == 0 && center.scale == 1)
+    #expect(abs(side.x - 1) < 1e-9 && abs(below.y - 1) < 1e-9)
+    #expect(camera.project(SpaceVector(0, 0, -7)) == nil)
+    let angles = SpaceRings.angles(movieTime: SpaceRings.handoff)
+    #expect(abs(angles.x - 36 * .pi / 180) < 1e-9 && abs(angles.y - 29 * .pi / 180) < 1e-9)
+}
+
+@Test func theCameraFliesToAMissionAndBack() throws {
+    var motion = SpaceMotion()
+    motion.orbit(x: 9, y: -9)
+    #expect(motion.goal.yaw == 1.35 && motion.goal.pitch == -0.8)
+    let place = SpaceOrbit.position(index: 1, count: 3, time: 4)
+    motion.goal.target = place; motion.goal.distance = 2.4
+    for _ in 0..<240 { motion.step(1.0 / 60) }
+    let seen = try #require(motion.camera.project(place))
+    #expect(abs(seen.x) < 0.01 && abs(seen.y) < 0.01 && seen.scale > 2.3)
+    motion.reset(); motion.step(0, instantly: true)
+    #expect(motion.camera == SpaceCamera())
+}
+
+@Test func missionsThatNeedYouAreAlwaysShown() {
+    let now = Date()
+    func mission(_ goal: String, _ status: Mission.Status, age: Double) -> Mission {
+        Mission(goal: goal, plan: "", state: AgentRunState(request: goal, prompt: ""), status: status, now: now.addingTimeInterval(-age))
+    }
+    var all = (0..<8).map { mission("run \($0)", .running, age: Double($0)) }
+    all.append(mission("ask", .needsApproval, age: 9000))
+    all.append(mission("old", .done, age: 200_000))
+    let shown = SpaceOrbit.visible(all, now: now).map(\.goal)
+    #expect(shown.count == SpaceOrbit.limit && shown.contains("ask") && !shown.contains("old"))
+}
+
+private func hand(_ x: Double, _ y: Double, gap: Double, fingers: Int = 0) -> HandReading {
+    HandReading(thumb: SIMD2(x - gap * 0.05, y), index: SIMD2(x + gap * 0.05, y), wrist: SIMD2(x, y + 0.2), knuckle: SIMD2(x, y + 0.1), openFingers: fingers)
+}
+
+@Test func handsClickDragZoomAndStop() {
+    var hands = HandGestures()
+    _ = hands.update([hand(0.5, 0.5, gap: 1)], at: 0)
+    _ = hands.update([hand(0.5, 0.5, gap: 0.1)], at: 0.1)
+    let click = hands.update([hand(0.5, 0.5, gap: 1)], at: 0.3)
+    #expect(click.contains { if case .tap = $0 { true } else { false } })
+
+    _ = hands.update([hand(0.5, 0.5, gap: 0.1)], at: 1)
+    var dragged = 0.0
+    for step in 1...10 {
+        for case .drag(let move) in hands.update([hand(0.5 + Double(step) * 0.02, 0.5, gap: 0.1)], at: 1 + Double(step) * 0.05) { dragged += move.x }
+    }
+    let end = hands.update([hand(0.7, 0.5, gap: 1)], at: 1.6)
+    #expect(dragged > 0.1 && !end.contains { if case .tap = $0 { true } else { false } })
+
+    _ = hands.update([hand(0.4, 0.5, gap: 0.1), hand(0.6, 0.5, gap: 0.1)], at: 2)
+    let zoom = hands.update([hand(0.38, 0.5, gap: 0.1), hand(0.62, 0.5, gap: 0.1)], at: 2.05)
+    #expect(zoom.contains { if case .zoom(let factor) = $0 { factor > 1.1 } else { false } })
+
+    hands = HandGestures()
+    var palms = 0
+    for step in 0..<40 { palms += hands.update([hand(0.5, 0.5, gap: 1, fingers: 4)], at: 3 + Double(step) * 0.05).filter { $0 == .palm }.count }
+    #expect(palms == 1)
+    var gone: [HandEvent] = []
+    for step in 0..<6 { gone += hands.update([], at: 6 + Double(step) * 0.05) }
+    #expect(gone == [.cursor(nil)])
+}
+
+@Test func theSpaceShaderCompiles() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { return }
+    let library = try device.makeLibrary(source: SpaceShader.source, options: nil)
+    for name in ["spaceCore", "spaceRing", "spaceStar", "spaceMission", "spaceLight"] { #expect(library.makeFunction(name: name) != nil) }
+}

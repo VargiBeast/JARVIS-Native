@@ -24,6 +24,16 @@ struct CommandDeck<Popup: View>: View {
     var awaitingLaunch = false
     let popup: () -> Popup
     @State private var samples: [SystemMetrics] = []
+    @AppStorage("jarvis.space3d") private var space3D = true
+    @State private var spaceFailed = false
+    @State private var focused = false
+    @State private var viewMoved = false
+    @State private var zoomed = 1.0
+    private var usesSpace: Bool { space3D && !spaceFailed }
+    private var level: Double {
+        guard voice.status.phase == .listening || voice.status.phase == .speaking else { return 0 }
+        return Double(VoiceAudio.meter(voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel))
+    }
 
     private var phase: VoicePhase {
         if voice.status.phase != .idle { return voice.status.phase }
@@ -75,7 +85,27 @@ struct CommandDeck<Popup: View>: View {
                 }
             }
             .scrollIndicators(.automatic)
+            .opacity(focused ? 0 : 1)
+            .allowsHitTesting(!focused)
+            .accessibilityHidden(focused)
         }
+        .backgroundPreferenceValue(DeckCoreBounds.self) { anchor in
+            if usesSpace && animationEnabled {
+                GeometryReader { geometry in
+                    SpaceStage(model: runtime.space, core: anchor.map { geometry[$0] }, level: level, busy: phase == .processing,
+                               failed: phase == .error, showsMissions: showsMissions, unavailable: { spaceFailed = true })
+                }
+            }
+        }
+        .overlay { if usesSpace && !awaitingLaunch { SpaceOverlay(model: runtime.space, center: runtime.missions, showsMissions: showsMissions) } }
+        .onReceive(runtime.space.$focused) { id in
+            if reduced { focused = id != nil } else { withAnimation(.easeOut(duration: 0.3)) { focused = id != nil } }
+        }
+        .onReceive(runtime.space.$viewMoved) { viewMoved = $0 }
+        // Anything new to read or approve brings the deck back.
+        .onChange(of: popupKind) { _, kind in if kind != nil { runtime.space.leave() } }
+        .onChange(of: usesSpace) { _, on in if !on { runtime.space.leave(); runtime.space.stopHands() } }
+        .onDisappear { runtime.space.leave(); runtime.space.stopHands() }
         .animation(reduced ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: popupKind)
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -90,6 +120,8 @@ struct CommandDeck<Popup: View>: View {
         }
     }
 
+    private var showsMissions: Bool { popupKind == nil && !awaitingLaunch }
+
     private var panelTransition: AnyTransition { reduced ? .identity : .opacity.combined(with: .scale(scale: 0.98)) }
 
     private func centerStage(coreSize: CGFloat, compact: Bool) -> some View {
@@ -100,15 +132,21 @@ struct CommandDeck<Popup: View>: View {
                     .font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.5)
             }
             .foregroundStyle(CommandPalette.gold)
+            .overlay(alignment: .trailing) {
+                if usesSpace && viewMoved {
+                    Button("Reset view") { runtime.space.leave() }.buttonStyle(.plain).font(.caption).fixedSize()
+                        .foregroundStyle(CommandPalette.muted).offset(x: 80)
+                }
+            }
             Button {
                 runtime.pressVoiceButton()
             } label: {
                 ZStack {
-                    if animationEnabled {
+                    if animationEnabled && !usesSpace {
                         CommandCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel,
                                     phase: phase)
                     } else {
-                        Color.clear // Don't render a second core behind the intro.
+                        Color.clear // The space draws the core, or the intro still does.
                     }
                 }
                 .aspectRatio(1, contentMode: .fit)
@@ -117,6 +155,11 @@ struct CommandDeck<Popup: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // A drag turns the space and must not also press the button.
+            .highPriorityGesture(SpaceLook.drag(runtime.space), including: usesSpace ? .all : .subviews)
+            .simultaneousGesture(MagnifyGesture().onChanged { value in
+                runtime.space.zoom(value.magnification / zoomed); zoomed = value.magnification
+            }.onEnded { _ in zoomed = 1 }, including: usesSpace ? .all : .subviews)
             .accessibilityLabel(runtime.continuousVoiceActive ? "End continuous conversation" : voice.status.phase == .listening ? "Finish listening" : "Talk to JARVIS")
             .accessibilityValue(phase.rawValue)
             .disabled(!runtime.continuousVoiceActive && (voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone))

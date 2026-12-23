@@ -90,6 +90,7 @@ final class AmbientRuntime: ObservableObject {
     let missions = MissionCenter()
     @Published var showMissions = false
     let rewind = RewindCenter()
+    let space = SpaceModel()
     @Published var showRewind = false
     @Published private(set) var focus: FocusSession?
     private var focusTask: Task<Void, Never>?
@@ -271,6 +272,18 @@ final class AmbientRuntime: ObservableObject {
             self?.lastExternalApp = app
         }.store(in: &subscriptions)
         configureObserver(); configureMissions(); configureEars(); configureMemory()
+        space.onPalm = { [weak self] in self?.voice.stopSpeaking() }
+        // The camera is only on while JARVIS is in front.
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink { [weak self] _ in
+            Task { @MainActor in self?.space.stopHands() }
+        }.store(in: &subscriptions)
+        camera.$phase.sink { [weak self] phase in
+            guard phase == .starting else { return }
+            Task { @MainActor in self?.space.stopHands() }
+        }.store(in: &subscriptions)
+        space.$handProblem.compactMap { $0 }.sink { [weak self] problem in
+            Task { @MainActor in self?.personalReply("Hand gestures", "Hand gestures stopped. " + problem, succeeded: false) }
+        }.store(in: &subscriptions)
         DiagnosticLog.shared.record(.applicationStarted)
         voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
@@ -456,7 +469,7 @@ final class AmbientRuntime: ObservableObject {
     private func suspend() {
         guard !suspended else { return }
         DiagnosticLog.shared.record(.applicationSuspended)
-        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; memoryTask?.cancel(); memoryTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); stopEars(); hearingLight.show(.off); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; memoryTask?.cancel(); memoryTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); stopEars(); hearingLight.show(.off); space.stopHands(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         // Sleep stops running work. Only a stop the user asked for stays latched on wake.
         stoppedBySuspend = !intelligence.emergencyStopped
@@ -791,6 +804,11 @@ final class AmbientRuntime: ObservableObject {
         }
         if ["rewind", "show rewind", "open rewind", "vis rewind", "åpne rewind", "spol tilbake"].contains(voiceCommand) {
             showRewind = true; voice.markProcessingComplete(); return
+        }
+        if ["hand gestures", "start hand gestures", "turn on hand gestures", "stop hand gestures", "turn off hand gestures", "håndbevegelser"].contains(voiceCommand) {
+            let off = voiceCommand.hasPrefix("stop") || voiceCommand.contains("off")
+            if off == space.handsOn { toggleHands() }
+            voice.markProcessingComplete(); return
         }
         if ["stop focus", "end focus", "stop focus mode", "stopp fokus", "avslutt fokus"].contains(voiceCommand) {
             personalReply(text, endFocus() ?? "No focus session is running."); return
@@ -1140,6 +1158,14 @@ final class AmbientRuntime: ObservableObject {
         observer.interrupted = { [weak self] in self?.rewind.flush() }
         if !preferences.rewindEnabled { rewind.flush() }
         observer.start()
+    }
+
+    func toggleHands() {
+        if space.handsOn { space.stopHands(); return }
+        guard !suspended, camera.phase == .off || camera.phase == .paused else {
+            personalReply("Hand gestures", "Close Camera Mode first. Both can't use the camera at once.", succeeded: false); return
+        }
+        space.startHands()
     }
 
     // MARK: Memory and focus
@@ -1508,7 +1534,7 @@ final class AmbientRuntime: ObservableObject {
     func stopAll() {
         sounds.play(.dismiss)
         if preferences.earsEnabled || preferences.macSoundEnabled { setEarsPaused(true) }
-        endFocus()
+        endFocus(); space.stopHands()
         missions.stopAll()
         cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl() }

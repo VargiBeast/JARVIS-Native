@@ -21,7 +21,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Show a live preview and capture stills for questions or drawings when you start Camera Mode.</string>
+	<string>Show a live preview and capture stills when you start Camera Mode, and follow your hands when you turn on hand gestures.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record voice requests and, only when you enable them, listen for a double-clap or sounds in the room. Sound stays on this Mac unless you let Gemini hear it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

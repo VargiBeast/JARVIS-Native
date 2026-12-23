@@ -10,6 +10,7 @@ struct AuroraLaunch: View {
     let target: CGRect?
     @Binding var coreReady: Bool
     let finish: () -> Void
+    @AppStorage("jarvis.space3d") private var space3D = true
     @State private var player: AVPlayer?
     @State private var docking = false
     @State private var revealing = false
@@ -20,7 +21,8 @@ struct AuroraLaunch: View {
             if let player {
                 GeometryReader { geometry in
                     let size = geometry.size
-                    let pose = AuroraDock.pose(viewport: size, target: target)
+                    let pose = AuroraDock.pose(viewport: size, target: target,
+                                               shellShare: space3D ? SpaceModel.shell : 0.62)
                     MovieSurface(player: player)
                         .frame(width: size.width, height: size.height)
                         .scaleEffect(docking ? pose.scale : 1)
@@ -69,6 +71,7 @@ struct AuroraLaunch: View {
             let time = movie.currentTime().seconds
             if time > last {
                 last = time
+                runtime.space.movieEpoch = ProcessInfo.processInfo.systemUptime - time
                 progress = .now
             }
             if movie.currentItem?.status == .failed || progress.duration(to: .now) > .seconds(3) {

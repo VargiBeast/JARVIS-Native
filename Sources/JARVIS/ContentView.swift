@@ -13,6 +13,7 @@ struct ContentView: View {
     @EnvironmentObject private var updater: UpdateController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("jarvis.auroraMovie") private var auroraMovie = true
+    @AppStorage("jarvis.space3d") private var space3D = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @State private var showDeck = true
     @State private var coreReady = false
@@ -489,6 +490,9 @@ struct ContentView: View {
                 Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.sounds.play(.navigate); runtime.dashboard.show(runtime: runtime) }
                 Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { runtime.sounds.play(.click); updater.check() }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
+                Toggle("3D space", isOn: $space3D)
+                Button("Hand gestures (uses camera)", systemImage: "hand.raised") { showDeck = true; runtime.toggleHands() }
+                    .disabled(!space3D)
                 Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)
                 Button("Replay startup", systemImage: "play.circle") {
                     showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false

@@ -1,0 +1,240 @@
+import Foundation
+
+public typealias SpaceVector = SIMD3<Double>
+
+/// Where the viewer is. One unit is the radius of the core.
+public struct SpaceCamera: Equatable, Sendable {
+    /// At this distance one unit fills exactly the core's on-screen radius.
+    public static let home = 6.0
+    public var yaw = 0.0
+    public var pitch = 0.0
+    public var distance = SpaceCamera.home
+    public var target = SpaceVector.zero
+    public init() {}
+
+    public var right: SpaceVector { SpaceVector(cos(yaw), 0, -sin(yaw)) }
+    /// Points from the viewer into the scene.
+    public var forward: SpaceVector { SpaceVector(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) }
+    /// Screen coordinates grow downward.
+    public var down: SpaceVector { SpaceVector(-sin(yaw) * sin(pitch), cos(pitch), -cos(yaw) * sin(pitch)) }
+
+    /// Position relative to the screen center, in units of the core's radius at home. Nil behind the viewer.
+    public func project(_ point: SpaceVector) -> (x: Double, y: Double, scale: Double)? {
+        let offset = point - target
+        let depth = Self.dot(offset, forward) + distance
+        guard depth > 0.2 else { return nil }
+        let scale = Self.home / depth
+        return (Self.dot(offset, right) * scale, Self.dot(offset, down) * scale, scale)
+    }
+    static func dot(_ a: SpaceVector, _ b: SpaceVector) -> Double { a.x * b.x + a.y * b.y + a.z * b.z }
+}
+
+/// Moves the camera smoothly toward where it should be.
+public struct SpaceMotion: Equatable, Sendable {
+    public private(set) var camera = SpaceCamera()
+    public var goal = SpaceCamera()
+    public init() {}
+
+    public mutating func orbit(x: Double, y: Double) {
+        guard x.isFinite, y.isFinite else { return }
+        goal.yaw = min(1.35, max(-1.35, goal.yaw + x))
+        goal.pitch = min(0.8, max(-0.8, goal.pitch + y))
+    }
+    public mutating func zoom(_ factor: Double) {
+        guard factor.isFinite, factor > 0 else { return }
+        goal.distance = min(14, max(3.2, goal.distance / factor))
+    }
+    public mutating func reset() { goal = SpaceCamera() }
+    public mutating func step(_ seconds: Double, instantly: Bool = false) {
+        if instantly { camera = goal; return }
+        let share = 1 - exp(-max(0, min(0.1, seconds)) * 5.5)
+        camera.yaw += (goal.yaw - camera.yaw) * share
+        camera.pitch += (goal.pitch - camera.pitch) * share
+        camera.distance += (goal.distance - camera.distance) * share
+        camera.target += (goal.target - camera.target) * share
+    }
+}
+
+/// Missions circle the core on slightly different paths.
+public enum SpaceOrbit {
+    public static let limit = 6
+    public static func position(index: Int, count: Int, time: Double) -> SpaceVector {
+        let total = Double(max(1, count))
+        // The first one starts in front and to the right.
+        let angle = -0.55 + Double(index) / total * 2 * .pi + time * 0.05
+        let radius = 2.5 + 0.16 * Double(index % 3)
+        let tilt = 0.24
+        let flat = SpaceVector(radius * cos(angle), 0, radius * sin(angle))
+        return SpaceVector(flat.x, -flat.z * sin(tilt) + 0.10 * Double(index % 3 - 1), flat.z * cos(tilt))
+    }
+
+    /// Missions that need the user first, then running ones, then recent results.
+    public static func visible(_ missions: [Mission], now: Date = .now) -> [Mission] {
+        func rank(_ mission: Mission) -> Int {
+            switch mission.status {
+            case .needsApproval, .asking: return 0
+            case .running: return 1
+            case .waiting, .proposed: return 2
+            case .done, .failed, .stopped: return 3
+            }
+        }
+        let shown = missions.filter { !$0.isFinished || ($0.status != .stopped && now.timeIntervalSince($0.updatedAt) < 86_400) }
+        let chosen = shown.sorted { left, right in
+            let a = rank(left), b = rank(right)
+            return a == b ? left.updatedAt > right.updatedAt : a < b
+        }.prefix(limit)
+        // Places stay put when a status changes.
+        return chosen.sorted { left, right in left.createdAt == right.createdAt ? left.id.uuidString < right.id.uuidString : left.createdAt < right.createdAt }
+    }
+}
+
+/// The rings pick up the exact angle and speed they have in the last second of the intro, then settle.
+public enum SpaceRings {
+    /// Seconds into the movie where the angles were measured.
+    public static let handoff = 14.4
+    public static func angles(movieTime: Double) -> SIMD3<Double> {
+        let t = movieTime - handoff
+        func turn(_ start: Double, _ fast: Double, _ slow: Double) -> Double {
+            let settle = 1.1
+            let extra = t <= 0.4 ? t : 0.4 + settle * (1 - exp(-(t - 0.4) / settle))
+            let degrees = start + slow * t + (fast - slow) * extra
+            return degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
+        }
+        return SIMD3(turn(36, 76, 7), turn(29, -100, -9), turn(37, 77, 5))
+    }
+}
+
+public enum SpaceShader {
+    public static let corePoints = 15_000
+    public static let ringPoints = 6 * 3 * 170 + 3 * 260 + 240 + 24 * 14
+    public static let starPoints = 2_400
+    public static let missionPoints = 520
+
+    /// Everything is computed on the graphics chip from the point's number, so there is no particle memory.
+    public static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Space {
+        float4 clock;    // time, sound level, pixels per point, work
+        float4 screen;   // half width, half height, center x, center y (pixels)
+        float4 lens;     // unit in pixels, home distance, distance, error
+        float4 right;    // xyz, target x
+        float4 down;     // xyz, target y
+        float4 forward;  // xyz, target z
+        float4 rings;    // three angles, brightness
+    };
+    struct Dot { float4 position [[position]]; float size [[point_size]]; float4 tint; float soft; };
+    static uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+    static float rnd(uint x) { return float(hash(x) & 0x00ffffffu) / 16777215.0; }
+
+    static Dot place(float3 p, float size, float3 color, float alpha, float soft, constant Space &s) {
+        float3 o = p - float3(s.right.w, s.down.w, s.forward.w);
+        float depth = dot(o, s.forward.xyz) + s.lens.z;
+        Dot d;
+        d.soft = soft;
+        if (depth < 0.25 || alpha <= 0.001) { d.position = float4(4, 4, 0, 1); d.size = 1; d.tint = float4(0); return d; }
+        float k = s.lens.y / depth;
+        float2 px = float2(dot(o, s.right.xyz), dot(o, s.down.xyz)) * k * s.lens.x + s.screen.zw;
+        d.position = float4(px.x / s.screen.x - 1.0, 1.0 - px.y / s.screen.y, 0, 1);
+        float wanted = size * k;
+        // Points smaller than a pixel get dimmer instead of flickering.
+        d.size = clamp(wanted, 1.0, 500.0);
+        float fade = min(1.0, wanted) * smoothstep(0.25, 1.0, depth);
+        d.tint = float4(color, alpha * fade);
+        return d;
+    }
+
+    vertex Dot spaceCore(uint id [[vertex_id]], constant Space &s [[buffer(0)]]) {
+        float t = s.clock.x, amp = s.clock.y, scale = s.clock.z;
+        if (id == 0) {
+            float3 glow = mix(float3(1.0, 0.62, 0.26), float3(1.0, 0.32, 0.16), s.lens.w);
+            return place(float3(0), s.lens.x * (2.6 + amp * 0.5), glow, 0.30 + 0.20 * amp + 0.06 * s.clock.w, 1.0, s);
+        }
+        float a = rnd(id * 5u + 1u) * 6.2831853, y = rnd(id * 5u + 2u) * 2.0 - 1.0, q = rnd(id * 5u + 3u), c = rnd(id * 5u + 4u), w = rnd(id * 5u + 5u);
+        bool shell = q < 0.72;
+        float r = shell ? 0.90 + 0.10 * q / 0.72 : 0.10 + 0.85 * pow((q - 0.72) / 0.28, 1.3);
+        float turn = a + t * (shell ? 0.16 : 0.30) + s.clock.w * sin(t * 0.9 + y * 3.0) * 0.10;
+        float side = sqrt(max(0.0, 1.0 - y * y));
+        float3 n = float3(side * cos(turn), y, side * sin(turn));
+        float wave = 0.012 * sin(t * 1.7 + w * 6.28) + amp * (0.10 * sin(t * 8.0 - y * 7.0 + a) + 0.09);
+        float front = 0.5 - 0.5 * dot(n, s.forward.xyz);
+        float3 color = c < 0.46 ? float3(1.0, 0.60, 0.24) : c < 0.70 ? float3(1.0, 0.88, 0.70) : c < 0.93 ? float3(0.36, 0.62, 1.0) : float3(1.0);
+        color = mix(color, float3(1.0, 0.36, 0.18), s.lens.w * 0.75);
+        float shine = 0.65 + 0.35 * sin(t * (1.0 + 2.0 * w) + w * 40.0);
+        float size = scale * (shell ? 1.7 + 2.6 * w * w : 1.3 + 1.2 * w);
+        return place(n * r * (1.0 + wave), size, color, (0.16 + 0.62 * front) * shine * (shell ? 0.85 : 0.75), 0.0, s);
+    }
+
+    vertex Dot spaceRing(uint id [[vertex_id]], constant Space &s [[buffer(0)]]) {
+        const uint arcs = 6u * 3u * 170u, dots = 3u * 260u, ticks = 240u;
+        float scale = s.clock.z, light = s.rings.w;
+        float3 orange = mix(float3(1.0, 0.60, 0.24), float3(1.0, 0.32, 0.16), s.lens.w), blue = float3(0.30, 0.58, 1.0);
+        float angle, radius, size = 2.1 * scale, alpha = 0.55, soft = 0.0; float3 color = orange;
+        if (id < arcs) {
+            uint ring = id / (6u * 170u), rest = id % (6u * 170u), arc = rest / 170u, step = rest % 170u;
+            float along = float(step) / 169.0, base = ring == 0u ? s.rings.x : ring == 1u ? s.rings.y : s.rings.z;
+            float length = ring == 1u ? 0.735 : 0.72;
+            angle = base + float(arc) * 1.0471976 + along * length;
+            radius = ring == 0u ? 1.415 : ring == 1u ? 1.585 : 1.75;
+            color = ring == 1u ? blue : orange;
+            alpha = 0.50 * (1.0 - 0.45 * along);
+            if (step == 0u) { size = 5.0 * scale; color = float3(1.0, 0.95, 0.88); alpha = 0.95; }
+            if (step == 1u) { size = 24.0 * scale; alpha = 0.22; soft = 1.0; }
+        } else if (id < arcs + dots) {
+            uint rest = id - arcs, ring = rest / 260u;
+            angle = float(rest % 260u) / 260.0 * 6.2831853;
+            radius = ring == 0u ? 1.44 : ring == 1u ? 1.62 : 1.80;
+            size = 1.1 * scale; alpha = 0.20; color = ring == 1u ? blue : orange;
+        } else if (id < arcs + dots + ticks) {
+            angle = float(id - arcs - dots) / 240.0 * 6.2831853 - s.clock.x * 0.02;
+            radius = 1.955; size = 1.7 * scale; alpha = 0.50;
+        } else {
+            uint rest = id - arcs - dots - ticks;
+            angle = float(rest / 14u) / 24.0 * 6.2831853 - s.clock.x * 0.02;
+            radius = 1.95 - 0.115 * float(rest % 14u) / 13.0; size = 1.4 * scale; alpha = 0.50;
+        }
+        // Moving points keep their distance from each other when the camera is near.
+        return place(float3(cos(angle), sin(angle), 0.0) * radius, size, color, alpha * light, soft, s);
+    }
+
+    vertex Dot spaceStar(uint id [[vertex_id]], constant Space &s [[buffer(0)]]) {
+        float a = rnd(id * 3u + 91u) * 6.2831853, y = rnd(id * 3u + 92u) * 2.0 - 1.0, q = rnd(id * 3u + 93u), side = sqrt(max(0.0, 1.0 - y * y));
+        float3 p = float3(side * cos(a), y, side * sin(a)) * (9.0 + 22.0 * q);
+        float3 color = q < 0.35 ? float3(1.0, 0.74, 0.46) : q < 0.6 ? float3(0.52, 0.70, 1.0) : float3(0.9);
+        float shine = 0.6 + 0.4 * sin(s.clock.x * (0.4 + q) + q * 90.0);
+        return place(p, s.clock.z * (3.0 + 7.0 * fract(q * 37.0)), color, 0.30 * shine, 0.0, s);
+    }
+
+    vertex Dot spaceMission(uint id [[vertex_id]], uint which [[instance_id]], constant Space &s [[buffer(0)]], constant float4 *orbs [[buffer(1)]]) {
+        float4 orb = orbs[which * 2u], look = orbs[which * 2u + 1u];
+        float t = s.clock.x, scale = s.clock.z;
+        float3 color = look.xyz;
+        float active = look.w;
+        if (id == 0u) return place(orb.xyz, s.lens.x * 0.62, color, 0.20 + 0.10 * active * sin(t * 2.6), 1.0, s);
+        float a = rnd(id * 5u + which * 977u) * 6.2831853, y = rnd(id * 5u + which * 977u + 1u) * 2.0 - 1.0, w = rnd(id * 5u + which * 977u + 2u);
+        float3 p; float size = scale * (1.3 + 1.1 * w), alpha = 0.55;
+        if (id < 380u) {
+            float side = sqrt(max(0.0, 1.0 - y * y)), turn = a + t * (0.3 + 0.9 * active);
+            p = float3(side * cos(turn), y, side * sin(turn)) * 0.165 * (0.55 + 0.45 * sqrt(w));
+            color = mix(color, float3(1.0), 0.35 * w);
+        } else {
+            // Closed when finished. While working a part of it travels around.
+            float along = float(id - 380u) / 139.0;
+            float turn = along * 6.2831853 - 1.5707963 + t * 1.4 * active;
+            p = float3(cos(turn), sin(turn), 0.0) * 0.25;
+            alpha = along <= orb.w ? 0.85 : 0.13;
+        }
+        return place(orb.xyz + p, size, color, alpha, 0.0, s);
+    }
+
+    fragment float4 spaceLight(Dot in [[stage_in]], float2 uv [[point_coord]]) {
+        float2 p = uv * 2.0 - 1.0;
+        float d = dot(p, p);
+        if (d > 1.0) discard_fragment();
+        float shape = in.soft > 0.5 ? pow(1.0 - d, 3.0) : 1.0 - smoothstep(0.35, 1.0, d);
+        float a = in.tint.a * shape;
+        // Additive light. A little coverage keeps bright parts visible on a light desktop.
+        return float4(in.tint.rgb * a, a * 0.55);
+    }
+    """
+}

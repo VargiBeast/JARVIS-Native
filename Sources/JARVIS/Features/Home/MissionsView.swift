@@ -21,7 +21,7 @@ private struct MissionList: View {
     }
 }
 
-private struct MissionRow: View {
+struct MissionRow: View {
     let mission: Mission
     let center: MissionCenter
     @State private var answer = ""
