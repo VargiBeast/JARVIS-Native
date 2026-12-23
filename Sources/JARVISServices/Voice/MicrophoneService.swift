@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 import JARVISCore
@@ -21,12 +22,14 @@ public protocol MicrophoneCapturing: AnyObject, Sendable {
     func configureSoundAwareness(_ enabled: Bool) async
     func soundScene() async -> LiveSoundScene?
     func retainIdlePreRoll() async -> Bool
+    func peekRecording() async -> Data?
 }
 public extension MicrophoneCapturing {
     func health() async -> MicrophoneHealth? { nil }
     func configureSoundAwareness(_ enabled: Bool) async {}
     func soundScene() async -> LiveSoundScene? { nil }
     func retainIdlePreRoll() async -> Bool { false }
+    func peekRecording() async -> Data? { nil }
 }
 
 /// Each capture owns its own buffer store; a late callback can never write into a new session.
@@ -69,7 +72,11 @@ final class PCMBufferStore: @unchecked Sendable {
                 mono[f] = sum / Float(channels)
             }
         } else { return } // no invalid/unknown PCM is accepted
-        let rms = sqrt(mono.reduce(Float(0)) { $0 + $1 * $1 } / Float(frames))
+        var rms: Float = 0
+        mono.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            vDSP_rmsqv(base, 1, &rms, vDSP_Length(frames))
+        }
         lock.lock()
         guard active else { lock.unlock(); return }
         let remaining = max(0, maxFrames - samples.count)
@@ -93,6 +100,10 @@ final class PCMBufferStore: @unchecked Sendable {
     func finish() -> [Float] {
         lock.lock(); defer { lock.unlock() }
         active = false; let result = samples; samples = []; return result
+    }
+    func copySamples() -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        return samples
     }
 }
 
@@ -207,6 +218,13 @@ public actor MicrophoneService: MicrophoneCapturing {
         revision = UUID(); starting = false
         _ = store?.finish(); cleanup()
         DiagnosticLog.shared.record(.microphoneStopped)
+    }
+
+    public func peekRecording() async -> Data? {
+        guard let store, let format, engine != nil else { return nil }
+        let samples = store.copySamples()
+        guard samples.count >= Int(format.sampleRate * 0.25) else { return nil }
+        return try? Self.convert(samples, sampleRate: format.sampleRate)
     }
 
     public func stopRecording() async throws -> Data {
