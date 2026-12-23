@@ -271,7 +271,7 @@ private struct WorkspacePanel: View {
                 Spacer()
                 Button("Refresh", systemImage: "arrow.clockwise", action: refresh).disabled(model.loading)
                 Button("Close", systemImage: "xmark", action: close).labelStyle(.iconOnly)
-            }.foregroundStyle(.cyan)
+            }.foregroundStyle(CommandPalette.gold)
             if model.kind == .mail {
                 Toggle("Unread only", isOn: $model.unreadOnly).toggleStyle(.switch)
                     .onChange(of: model.unreadOnly) { _, value in
@@ -289,7 +289,7 @@ private struct WorkspacePanel: View {
                         ForEach(model.visibleRows) { row in
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
-                                    if row.unread { Circle().fill(.cyan).frame(width: 6, height: 6) }
+                                    if row.unread { Circle().fill(CommandPalette.gold).frame(width: 6, height: 6) }
                                     Text(row.title).font(.headline).lineLimit(2)
                                 }
                                 Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -310,7 +310,7 @@ private struct WorkspacePanel: View {
             }
         }
         .padding(20)
-        .background(DesktopGlass()).jarvisGlass(cornerRadius: 20, tint: .cyan.opacity(0.20), glowIntensity: 0.6)
+        .background(DesktopGlass()).jarvisGlass(cornerRadius: 20, tint: CommandPalette.gold.opacity(0.20), glowIntensity: 0.6)
         .preferredColorScheme(.dark)
     }
 }

@@ -39,8 +39,8 @@ private struct GhostView: View {
                 .foregroundStyle(.white)
                 .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
             if hasTarget {
-                RoundedRectangle(cornerRadius: 8).fill(.cyan.opacity(0.16))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.cyan, style: .init(lineWidth: 2, dash: [7, 4])))
+                RoundedRectangle(cornerRadius: 8).fill(CommandPalette.gold.opacity(0.16))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(CommandPalette.gold, style: .init(lineWidth: 2, dash: [7, 4])))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasTarget ? .topLeading : .center)
     }

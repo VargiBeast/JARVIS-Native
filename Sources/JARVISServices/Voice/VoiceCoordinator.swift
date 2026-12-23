@@ -35,6 +35,9 @@ public final class VoiceCoordinator: ObservableObject {
     private var vadTask: Task<Void, Never>?
     private var captureTask: Task<String?, Never>?
     private var interactionStarted: ContinuousClock.Instant?
+    private var speechEnded: ContinuousClock.Instant?
+    /// From the user's last word to the first word of the answer.
+    @Published public private(set) var firstWordMs: Double?
     /// The sound of the last spoken request, for a model that can hear. Memory only.
     public private(set) var lastUtterance: Data?
     private var sentenceFeed = SentenceFeed()
@@ -305,6 +308,7 @@ public final class VoiceCoordinator: ObservableObject {
                 }
                 if speech >= minimum && (silence >= silenceLimit || finished) || elapsed >= maximum {
                     self.vadTask = nil
+                    self.speechEnded = ContinuousClock.now - .milliseconds(silence)
                     let prepared = silence > 0 ? early : nil
                     early = nil
                     let text = await self.finishCaptureAndTranscribe(continuous: continuous, prepared: prepared)
@@ -423,6 +427,14 @@ public final class VoiceCoordinator: ObservableObject {
         DiagnosticLog.shared.record(.orbError, .error)
     }
 
+    private func noteFirstWord() {
+        guard let speechEnded else { return }
+        self.speechEnded = nil
+        let passed = elapsedMs(since: speechEnded)
+        // Something said much later is not the answer to that question.
+        if passed < 60_000 { firstWordMs = passed }
+    }
+
     private func speakWithEngine(_ engine: TTSEngineKind, text: String, configuration: VoiceConfiguration,
                                  allowFish: Bool, start: ContinuousClock.Instant) async throws {
         switch engine {
@@ -436,6 +448,7 @@ public final class VoiceCoordinator: ObservableObject {
             let playStart: ContinuousClock.Instant
             if engine == .system {
                 playStart = .now
+                noteFirstWord()
                 DiagnosticLog.shared.record(.orbSpeaking)
                 let rate = configuration.speechRate.isFinite ? min(1.5, max(0.65, configuration.speechRate)) : 1
                 try await playback.playSystemSpeech(part, rate: Float(0.5 * rate))
@@ -450,6 +463,7 @@ public final class VoiceCoordinator: ObservableObject {
                 status.metrics.speechGenerationMs = elapsedMs(since: start)
                 DiagnosticLog.shared.record(.orbSpeaking)
                 playStart = .now
+                noteFirstWord()
                 try await playback.play(data: audio.0, mimeType: audio.1)
             }
             try Task.checkCancellation()

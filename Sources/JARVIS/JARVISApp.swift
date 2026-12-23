@@ -3,7 +3,15 @@ import SwiftUI
 import JARVISCore
 import JARVISServices
 
+/// The same program doubles as the closed-off worker that runs forged tools.
 @main
+@MainActor
+enum JARVISMain {
+    static func main() {
+        if CommandLine.arguments.contains(ForgeRunner.flag) { ForgeRunner.serve() } else { JARVISApp.main() }
+    }
+}
+
 struct JARVISApp: App {
     @NSApplicationDelegateAdaptor(JARVISApplicationDelegate.self) private var applicationDelegate
     private var runtime: AmbientRuntime { applicationDelegate.runtime }

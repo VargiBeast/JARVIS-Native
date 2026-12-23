@@ -43,11 +43,24 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] 3D space that continues from the intro (same core, rings, angles and speed), with missions you fly into
 - [x] Hand gestures (off until turned on, never approve anything)
 
-## Next
+## Step 6: iPhone and Watch
 
-- [ ] Step 6: iPhone, Apple Watch, access away from home
-- [ ] Step 7: Optimize the UI for the best navigation, looks and ease, then verify it
-- [ ] Step 8: Council, Tool Forge, final bug test, 5× measured, release
+- [x] Missions and approvals on iPhone (Face ID before every yes, off by default)
+- [x] Apple Watch app (goes through the iPhone)
+- [x] Access away from home through Tailscale
+
+## Step 7: Optimize the UI
+
+- [x] Space, Chat, Missions and Rewind one click away, ⌘K for everything else, one set of colors, Allow buttons, clearer Settings
+- [ ] Verify on the real Mac
+
+## Step 8: Finish
+
+- [x] Council
+- [x] Tool Forge (text in, text out, in a closed-off process)
+- [ ] Final bug test on the Mac
+- [ ] 5× speed measured (Settings → Performance shows v3 times; type in your 2.0.1 times to compare)
+- [ ] Release
 
 ## Final bug test: step 1
 
@@ -95,3 +108,22 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [ ] Pinch, drag, two-hand zoom and palm work in normal room light
 - [ ] The camera light goes off when gestures stop, Stop is pressed or JARVIS is not in front
 - [ ] The Mac stays cool and quiet with the space open
+
+## Final bug test: step 6
+
+- [ ] The iPhone app and Watch app install, and the old pairing still works
+- [ ] Approving asks for Face ID, runs exactly the step shown, and an old step is refused
+- [ ] Missions work on mobile data with Tailscale on, and stop working with it off
+- [ ] Stop everything works from the iPhone and the Watch
+
+## Final bug test: step 7
+
+- [ ] Settings is never cut off, also in a small window
+- [ ] ⌘1 to ⌘4, ⌘K and ⌘, work, and typing in Missions shows the answer
+- [ ] Text is easy to read everywhere in the new colors
+
+## Final bug test: step 8
+
+- [ ] "Ask the council" with two local models gives one answer, and Stop ends it
+- [ ] A forged tool passes its tests, can be kept, used, turned off and deleted
+- [ ] A tool with an endless loop is ended after a few seconds

@@ -132,7 +132,7 @@ private struct HUDCard: View {
             HStack(spacing: 11) {
                 Image(systemName: p.topic.symbol)
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(CommandPalette.gold)
                     .frame(width: 36, height: 36)
                     .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
                 VStack(alignment: .leading, spacing: 3) {
@@ -153,12 +153,12 @@ private struct HUDCard: View {
             HStack {
                 Text("Snapshot · \(p.observedAt.formatted(date: .omitted, time: .shortened))").font(.caption2).foregroundStyle(.secondary)
                 Spacer()
-                if let openDetails { Button("Open details", action: openDetails).buttonStyle(.plain).font(.caption).foregroundStyle(.cyan) }
+                if let openDetails { Button("Open details", action: openDetails).buttonStyle(.plain).font(.caption).foregroundStyle(CommandPalette.gold) }
             }
         }
         .padding(17)
         .background(DesktopGlass().clipShape(RoundedRectangle(cornerRadius: 24)))
-        .jarvisGlass(cornerRadius: 24, tint: .cyan.opacity(0.22), glowIntensity: 0.6)
+        .jarvisGlass(cornerRadius: 24, tint: CommandPalette.gold.opacity(0.22), glowIntensity: 0.6)
         .padding(1)
         .preferredColorScheme(.dark)
         .onChange(of: p.id) { _, _ in selectedID = nil }

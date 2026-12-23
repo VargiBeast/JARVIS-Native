@@ -246,7 +246,7 @@ private struct UpdatePromptView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 40, weight: .light)).foregroundStyle(.cyan)
+                    .font(.system(size: 40, weight: .light)).foregroundStyle(CommandPalette.gold)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(updater.availableVersion == nil ? "Software Update" : "A newer JARVIS is available")
                         .font(.title2.weight(.semibold))
@@ -299,7 +299,7 @@ struct SoftwareUpdatePanel: View {
                     .font(.callout).foregroundStyle(.green)
             case .available(let update):
                 Label("Version \(update.version.description) available\(update.isPreview ? " · Preview" : "")", systemImage: "arrow.down.circle")
-                    .font(.callout.weight(.medium)).foregroundStyle(.cyan)
+                    .font(.callout.weight(.medium)).foregroundStyle(CommandPalette.gold)
                 Text(updater.canAutoInstall ? "Install in place and restart. Your documents, settings and Keychain entries stay where they are." : "This copy cannot install itself. Download the verified installer to update manually.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
@@ -316,10 +316,10 @@ struct SoftwareUpdatePanel: View {
                     Spacer()
                     Text("\(Int(updater.progress * 100))%").monospacedDigit().font(.callout.weight(.medium))
                 }
-                ProgressView(value: updater.progress).tint(.cyan)
+                ProgressView(value: updater.progress).tint(CommandPalette.gold)
                 Text(updater.installNote ?? "Verifying downloaded files before installation.").font(.caption).foregroundStyle(.secondary)
             case .preparing(let update):
-                ProgressView(value: 1.0).tint(.cyan)
+                ProgressView(value: 1.0).tint(CommandPalette.gold)
                 ProgressView("Verifying and preparing \(update.version.description)…").controlSize(.small)
                 Text("Download complete. Please keep JARVIS open.").font(.caption).foregroundStyle(.secondary)
             case .restarting(let update):

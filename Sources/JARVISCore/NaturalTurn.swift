@@ -36,6 +36,9 @@ public enum AgentTool: String, Codable, Sendable, CaseIterable {
     case listen
     case recall
     case focus
+    case council
+    case forge
+    case useTool
     case chat
 }
 

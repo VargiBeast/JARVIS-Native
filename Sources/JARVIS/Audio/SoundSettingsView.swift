@@ -49,7 +49,7 @@ struct SoundSettingsView: View {
                 }
                 if let active = sounds.activePreview {
                     Label("Preview: " + active.capitalized, systemImage: "waveform")
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(CommandPalette.gold)
                 }
                 Text(sounds.playbackStatus).font(.callout).textSelection(.enabled)
                 if let reason = sounds.previewBlockedReason {

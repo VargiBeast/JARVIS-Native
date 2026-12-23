@@ -7,6 +7,7 @@ struct SettingsView: View {
     @EnvironmentObject private var intelligence: ApplicationCore
     @EnvironmentObject private var voice: VoiceCoordinator
     @AppStorage("jarvis.auroraMovie") private var auroraMovie = true
+    @AppStorage("jarvis.space3d") private var space3D = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @AppStorage("jarvis.particleQuality") private var particleQuality = LaunchParticleQuality.adaptive
     @AppStorage("jarvis.particleTrails") private var particleTrails = true
@@ -37,7 +38,7 @@ struct SettingsView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.width >= 760 {
+            if geometry.size.width >= 640 {
                 HStack(spacing: 0) {
                     sidebar
                     Divider()
@@ -63,7 +64,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .frame(idealWidth: 820, idealHeight: 580)
+        .frame(idealWidth: 920, idealHeight: 620)
         .onChange(of: query) { _, _ in
             if !results.contains(category), let first = results.first { category = first }
         }
@@ -107,12 +108,12 @@ struct SettingsView: View {
                                 Image(systemName: item.icon)
                                     .font(.system(size: 14, weight: .medium))
                                     .frame(width: 20)
-                                    .foregroundStyle(category == item ? Color.cyan : Color.secondary)
+                                    .foregroundStyle(category == item ? CommandPalette.gold : Color.secondary)
                                 Text(item.title).font(.system(size: 13, weight: category == item ? .semibold : .regular))
                                 Spacer(minLength: 0)
                             }
                             .padding(.vertical, 9).padding(.horizontal, 10)
-                            .background(category == item ? Color.cyan.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                            .background(category == item ? CommandPalette.gold.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -155,12 +156,16 @@ struct SettingsView: View {
         case .sound: soundPage
         case .voice: voicePage
         case .provider: providerPage
-        case .performance: performancePage
+        case .performance: performancePage; speedPage
         case .phone: phonePage
         case .ambient: AmbientSettings(section: .availability)
         case .devices: AmbientSettings(section: .devices)
         case .privacy: AmbientSettings(section: .privacy)
         case .briefing: AmbientSettings(section: .briefing)
+        case .observer: AmbientSettings(section: .observer)
+        case .hearing: AmbientSettings(section: .hearing)
+        case .control: AmbientSettings(section: .control)
+        case .council: AmbientSettings(section: .council)
         case .updates: updatesPage
         case .diagnostics: diagnosticsPage
         }
@@ -189,6 +194,7 @@ struct SettingsView: View {
     @ViewBuilder private var interfacePage: some View {
         GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
             VStack(alignment: .leading, spacing: 12) {
+                Toggle("3D space", isOn: $space3D)
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
                 Toggle("Aurora movie · 4K / 120 fps", isOn: $auroraMovie)
                     .disabled(!cinematicStartup)
@@ -294,6 +300,10 @@ struct SettingsView: View {
                 .disabled(isWarming || intelligence.configuration.usesGemini)
             }
         }
+    }
+
+    @ViewBuilder private var speedPage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) { SpeedPanel(speed: runtime.speed) }
     }
 
     @ViewBuilder private var voicePage: some View {
@@ -502,7 +512,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsCategory: String, CaseIterable, Identifiable {
-    case interface, sound, voice, provider, performance, phone, ambient, devices, privacy, briefing, updates, diagnostics
+    case interface, observer, hearing, control, council, voice, sound, provider, performance, briefing, privacy, devices, phone, ambient, updates, diagnostics
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -517,6 +527,10 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .privacy: "Privacy & Data"
         case .briefing: "Briefing & Alerts"
         case .updates: "Software Update"
+        case .observer: "Observer & Memory"
+        case .hearing: "Listening"
+        case .control: "Control & Approvals"
+        case .council: "Council & Tools"
         case .diagnostics: "Diagnostics"
         }
     }
@@ -533,6 +547,10 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .privacy: "lock.shield"
         case .briefing: "bell"
         case .updates: "arrow.down.circle"
+        case .observer: "eye"
+        case .hearing: "ear"
+        case .control: "hand.raised"
+        case .council: "person.3"
         case .diagnostics: "stethoscope"
         }
     }
@@ -549,6 +567,10 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .privacy: "Control which connected data and services JARVIS can access."
         case .briefing: "Configure the daily briefing, reminders and quiet hours."
         case .updates: "Check and install new releases in place."
+        case .observer: "What JARVIS may see, save and learn from."
+        case .hearing: "What JARVIS may hear, and who gets the sound."
+        case .control: "When JARVIS asks first, and what Gemini may see."
+        case .council: "Models that debate, and tools JARVIS wrote."
         case .diagnostics: "Investigate issues using the local event log."
         }
     }
@@ -565,6 +587,10 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .privacy: "mail calendar music weather consent permissions"
         case .briefing: "alerts morning task notification"
         case .updates: "version download install release restart"
+        case .observer: "rewind habits history screen focus night summary"
+        case .hearing: "ear room sound mac audio interrupt gemma"
+        case .control: "ghost mode approve gemini personal"
+        case .council: "debate models forge javascript"
         case .diagnostics: "debug log error health troubleshoot"
         }
     }

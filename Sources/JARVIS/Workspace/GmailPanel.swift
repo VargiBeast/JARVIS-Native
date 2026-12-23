@@ -26,7 +26,7 @@ struct GmailPanel: View {
                 }
             }
         }
-        .jarvisGlass(cornerRadius: 22, tint: .cyan.opacity(0.22), glowIntensity: 0.6)
+        .jarvisGlass(cornerRadius: 22, tint: CommandPalette.gold.opacity(0.22), glowIntensity: 0.6)
         .preferredColorScheme(.dark)
         .confirmationDialog("Disconnect Gmail from JARVIS?", isPresented: $confirmDisconnect) {
             Button("Disconnect", role: .destructive) {

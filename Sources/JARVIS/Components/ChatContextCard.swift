@@ -11,14 +11,14 @@ struct ChatContextCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 11) {
-                Image(systemName: p.topic.symbol).font(.system(size: 19, weight: .medium)).foregroundStyle(.cyan)
+                Image(systemName: p.topic.symbol).font(.system(size: 19, weight: .medium)).foregroundStyle(CommandPalette.gold)
                     .frame(width: 37, height: 37).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(p.topic.title).font(.system(size: 16, weight: .semibold))
                     Text(p.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
-                if let details { Button("Details", action: details).buttonStyle(.plain).font(.caption).foregroundStyle(.cyan) }
+                if let details { Button("Details", action: details).buttonStyle(.plain).font(.caption).foregroundStyle(CommandPalette.gold) }
                 if let float {
                     Button(action: float) { Image(systemName: "macwindow.on.rectangle").frame(width: 30, height: 28) }
                         .buttonStyle(.plain).help("Float on desktop").accessibilityLabel("Float on desktop")
@@ -30,7 +30,7 @@ struct ChatContextCard: View {
         }
         .padding(17)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .jarvisGlass(cornerRadius: 24, tint: .cyan.opacity(0.26), glowIntensity: 0.73)
+        .jarvisGlass(cornerRadius: 24, tint: CommandPalette.gold.opacity(0.26), glowIntensity: 0.73)
     }
 }
 
@@ -46,7 +46,7 @@ struct ContextCardBody: View {
             } else {
                 if p.topic == .phoneBattery, let battery = p.metrics.first {
                     HStack(spacing: 17) {
-                        Image(systemName: "iphone").font(.system(size: 54, weight: .ultraLight)).foregroundStyle(.cyan)
+                        Image(systemName: "iphone").font(.system(size: 54, weight: .ultraLight)).foregroundStyle(CommandPalette.gold)
                         VStack(alignment: .leading, spacing: 7) {
                             Text(battery.value).font(.system(size: 43, weight: .light, design: .rounded)).monospacedDigit()
                             if let fraction = battery.fraction {
@@ -62,7 +62,7 @@ struct ContextCardBody: View {
                             Text(p.metrics.first(where: { $0.label == "Conditions" })?.value ?? "").foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: weatherSymbol).font(.system(size: 44, weight: .ultraLight)).foregroundStyle(.cyan)
+                        Image(systemName: weatherSymbol).font(.system(size: 44, weight: .ultraLight)).foregroundStyle(CommandPalette.gold)
                     }
                     metricGrid(p.metrics.filter { !["Temperature", "Conditions"].contains($0.label) })
                 } else if !p.metrics.isEmpty { metricGrid(p.metrics) }
@@ -72,7 +72,7 @@ struct ContextCardBody: View {
                             expanded = expanded == entry.id ? nil : entry.id
                         } label: {
                             HStack(alignment: .center, spacing: 10) {
-                                RoundedRectangle(cornerRadius: 2).fill(p.topic == .calendar ? Color.indigo : .cyan)
+                                RoundedRectangle(cornerRadius: 2).fill(p.topic == .calendar ? Color.indigo : CommandPalette.gold)
                                     .frame(width: 3, height: 34)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(entry.title).font(.callout.weight(.semibold)).lineLimit(2)
@@ -110,7 +110,7 @@ struct ContextCardBody: View {
                     Text(metric.label).font(.caption).foregroundStyle(.secondary)
                     Text(metric.value).font(.system(size: 23, weight: .medium, design: .rounded))
                         .monospacedDigit().lineLimit(2).minimumScaleFactor(0.65)
-                    if let value = metric.fraction { meter(value, tint: value > 0.9 ? .orange : .cyan) }
+                    if let value = metric.fraction { meter(value, tint: value > 0.9 ? .orange : CommandPalette.gold) }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.08)))
@@ -142,7 +142,7 @@ struct InlineActionReview: View {
             HStack {
                 Label("Computer action", systemImage: "cursorarrow.rays").font(.headline)
                 Spacer()
-                Text(progress.phase.rawValue.capitalized).font(.caption.weight(.medium)).foregroundStyle(current ? .orange : .cyan)
+                Text(progress.phase.rawValue.capitalized).font(.caption.weight(.medium)).foregroundStyle(current ? .orange : CommandPalette.gold)
             }
             Text(progress.statusMessage).font(.callout)
             if let app = progress.perception?.frontmostAppName {
@@ -175,6 +175,6 @@ struct InlineActionReview: View {
                 }
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .jarvisGlass(cornerRadius: 20, tint: .cyan.opacity(0.20), glowIntensity: 0.65)
+            .jarvisGlass(cornerRadius: 20, tint: CommandPalette.gold.opacity(0.20), glowIntensity: 0.65)
     }
 }

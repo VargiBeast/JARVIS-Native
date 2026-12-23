@@ -61,6 +61,8 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var cloudPersonalContext = false
     /// Lets the enrolled iPhone and its Apple Watch say yes to a step.
     public var remoteApprovals = false
+    /// Models that debate. Empty means the installed local ones.
+    public var councilModels: [String] = []
 
     public init() {}
 
@@ -116,6 +118,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case interruptByTalking
         case cloudPersonalContext
         case remoteApprovals
+        case councilModels
     }
 
     public init(from decoder: Decoder) throws {
@@ -157,6 +160,7 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         awarenessActivity = (try? c.decode(Bool.self, forKey: .awarenessActivity)) ?? awarenessActivity
         automaticMemory = (try? c.decode(Bool.self, forKey: .automaticMemory)) ?? automaticMemory
         remoteApprovals = (try? c.decode(Bool.self, forKey: .remoteApprovals)) ?? remoteApprovals
+        councilModels = (try? c.decode([String].self, forKey: .councilModels)) ?? councilModels
         everywhereEnabled = (try? c.decode(Bool.self, forKey: .everywhereEnabled)) ?? everywhereEnabled
         observerEnabled = (try? c.decode(Bool.self, forKey: .observerEnabled)) ?? observerEnabled
         observerModel = (try? c.decode(String.self, forKey: .observerModel)) ?? observerModel

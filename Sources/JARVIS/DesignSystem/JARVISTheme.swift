@@ -7,16 +7,16 @@ enum JARVISTheme {
 
     enum Colors {
         // Deep space midnight navy / obsidian backgrounds
-        static let backgroundPrimary = Color(red: 0.008, green: 0.022, blue: 0.055)
-        static let backgroundSecondary = Color(red: 0.020, green: 0.048, blue: 0.115)
-        static let backgroundElevated = Color(red: 0.040, green: 0.082, blue: 0.175)
-        static let backgroundPanel = Color(red: 0.028, green: 0.068, blue: 0.150).opacity(0.62)
-        static let backgroundPanelDeep = Color(red: 0.015, green: 0.040, blue: 0.095).opacity(0.72)
+        static let backgroundPrimary = Color(red: 0.073, green: 0.076, blue: 0.094)
+        static let backgroundSecondary = Color(red: 0.092, green: 0.095, blue: 0.117)
+        static let backgroundElevated = Color(red: 0.112, green: 0.115, blue: 0.140)
+        static let backgroundPanel = Color(red: 0.100, green: 0.103, blue: 0.126).opacity(0.62)
+        static let backgroundPanelDeep = Color(red: 0.080, green: 0.083, blue: 0.103).opacity(0.72)
 
-        // Accents — vivid electric cyan / sapphire blue
-        static let cyan = Color(red: 0.12, green: 0.85, blue: 1.0)
-        static let cyanBright = Color(red: 0.45, green: 0.94, blue: 1.0)
-        static let cyanDim = Color(red: 0.04, green: 0.58, blue: 0.88)
+        // Accents from the intro: warm gold first, blue second. The old names stay so nothing else has to change.
+        static let cyan = Color(red: 1.00, green: 0.77, blue: 0.35)
+        static let cyanBright = Color(red: 1.00, green: 0.87, blue: 0.60)
+        static let cyanDim = Color(red: 0.86, green: 0.58, blue: 0.22)
         static let blue = Color(red: 0.10, green: 0.48, blue: 1.0)
         static let blueElectric = Color(red: 0.16, green: 0.56, blue: 1.0)
         static let blueDeep = Color(red: 0.03, green: 0.22, blue: 0.58)
@@ -25,18 +25,18 @@ enum JARVISTheme {
 
         // Text
         static let textPrimary = Color.white.opacity(0.96)
-        static let textSecondary = Color(red: 0.72, green: 0.82, blue: 0.96).opacity(0.78)
-        static let textTertiary = Color(red: 0.56, green: 0.69, blue: 0.88).opacity(0.58)
+        static let textSecondary = Color(red: 0.86, green: 0.84, blue: 0.80).opacity(0.80)
+        static let textTertiary = Color(red: 0.76, green: 0.74, blue: 0.70).opacity(0.72)
         static let textAccent = cyanBright
 
         // Borders & Liquid Glass highlights
-        static let borderSubtle = Color(red: 0.38, green: 0.68, blue: 1.0).opacity(0.18)
-        static let borderMedium = Color(red: 0.38, green: 0.76, blue: 1.0).opacity(0.30)
-        static let borderBright = Color(red: 0.52, green: 0.88, blue: 1.0).opacity(0.58)
+        static let borderSubtle = Color.white.opacity(0.11)
+        static let borderMedium = Color.white.opacity(0.18)
+        static let borderBright = Color(red: 1.00, green: 0.87, blue: 0.60).opacity(0.50)
         static let borderAccent = cyan.opacity(0.55)
-        static let glassFill = Color(red: 0.10, green: 0.26, blue: 0.55).opacity(0.16)
-        static let glassStroke = Color(red: 0.46, green: 0.80, blue: 1.0).opacity(0.28)
-        static let windowStroke = Color(red: 0.24, green: 0.64, blue: 1.0).opacity(0.42)
+        static let glassFill = Color.white.opacity(0.05)
+        static let glassStroke = Color.white.opacity(0.16)
+        static let windowStroke = Color.white.opacity(0.20)
 
         // Status
         static let statusOnline = Color(red: 0.18, green: 0.95, blue: 0.46)

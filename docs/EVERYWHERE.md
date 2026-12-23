@@ -8,14 +8,22 @@ The iPhone companion can send a free-speech or typed request to the paired Mac. 
 2. On the Mac, enable **Settings → Devices → JARVIS Everywhere**.
 3. On the iPhone, type or dictate a request and tap **Send to Mac**.
 
-The voice channel uses Bonjour `_jarvis-voice._tcp`. Payloads are AES-GCM sealed with the same pairing secret as battery reports, with a distinct authenticated-data tag so a battery packet cannot be replayed as a command. The Mac listener accepts local connections only.
+The voice channel uses Bonjour `_jarvis-voice._tcp`. Payloads are AES-GCM sealed with the same pairing secret as battery reports, with a distinct authenticated-data tag so a battery packet cannot be replayed as a command.
 
-## Remote path
+## Away from home
 
-No new cloud service is added. For use away from home, put the Mac and iPhone on the same user-provided overlay network, such as Tailscale or another WireGuard mesh the owner already runs. Bonjour may not cross that overlay; in that case enter the Mac's overlay address in a later companion build, or keep both devices on the home LAN through the overlay's subnet route. Do not expose the voice port to the public internet.
+1. Install Tailscale on the Mac and the iPhone and sign in to the same account.
+2. In the iPhone app, open **Mac** and enter the Mac's Tailscale name or its 100.x address.
+3. JARVIS tries the home network first and then Tailscale.
+
+The Mac listens on TCP port 47811. Every connection gets a one-use challenge, and anything that is not sealed with the pairing key is dropped. Never forward this port to the public internet.
+
+## Missions and approvals
+
+Turn on **Let the enrolled iPhone and Apple Watch approve steps** under Settings → Devices. A yes names the exact step that was shown, and the Mac refuses it if the step has changed. The iPhone asks for Face ID or the passcode first. The Watch holds no key; it goes through the iPhone.
 
 ## Limits
 
-- The iPhone app must be in the foreground to send a request.
+- Without a push server, iOS decides how often the app may check for a mission that needs you.
 - A suspended Mac app cannot answer.
 - Hardware speech, Watch and AirPods routing need a real-device check.

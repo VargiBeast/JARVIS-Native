@@ -37,7 +37,7 @@ struct DiagnosticLogView: View {
                     ForEach(visible) { event in
                         HStack(alignment: .top, spacing: 10) {
                             Text(event.timestamp.formatted(date: .abbreviated, time: .standard)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 145, alignment: .leading)
-                            Text(event.severity.rawValue.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(event.severity == .error ? .red : event.severity == .warning ? .orange : .cyan).frame(width: 63, alignment: .leading)
+                            Text(event.severity.rawValue.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(event.severity == .error ? .red : event.severity == .warning ? .orange : CommandPalette.gold).frame(width: 63, alignment: .leading)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(event.kind.rawValue).font(.callout.monospaced())
                                 if let value = event.value { Text("Value: \(value)" + (event.secondary.map { " · \($0)" } ?? "")).font(.caption2).foregroundStyle(.secondary) }

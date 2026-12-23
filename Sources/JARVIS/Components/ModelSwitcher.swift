@@ -22,7 +22,7 @@ struct ModelSwitcher: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .jarvisGlass(cornerRadius: JARVISTheme.Radius.pill, tint: .cyan.opacity(0.55))
+            .jarvisGlass(cornerRadius: JARVISTheme.Radius.pill, tint: CommandPalette.gold.opacity(0.55))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Model, \(core.configuration.displayName), \(status)")
@@ -96,7 +96,7 @@ struct ModelSwitcher: View {
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                if model == core.configuration { Image(systemName: "checkmark").foregroundStyle(.cyan) }
+                if model == core.configuration { Image(systemName: "checkmark").foregroundStyle(CommandPalette.gold) }
             }
             .padding(7)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -116,7 +116,7 @@ struct ModelSwitcher: View {
 
     private var statusColor: Color {
         if core.backendStatus.isConnected && core.modelAvailability == .installed { return .green }
-        if core.backendStatus == .connecting || core.backendStatus == .notConfigured { return .cyan }
+        if core.backendStatus == .connecting || core.backendStatus == .notConfigured { return CommandPalette.gold }
         return .orange
     }
 }

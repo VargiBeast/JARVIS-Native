@@ -113,7 +113,7 @@ struct LiveViewPanel: View {
             if intelligence.liveViewStatus.state == .inactive {
                 Button { Task { await start() } } label: {
                     VStack(spacing: 8) {
-                        Image(systemName: "display").font(.system(size: 26, weight: .light)).foregroundStyle(.cyan)
+                        Image(systemName: "display").font(.system(size: 26, weight: .light)).foregroundStyle(CommandPalette.gold)
                         Text("Choose screen or window").font(.callout)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }.buttonStyle(.plain).disabled(isBusy)

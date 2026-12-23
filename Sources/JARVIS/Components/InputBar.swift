@@ -26,8 +26,21 @@ struct InputBar: View {
                     Button("Detach screen", systemImage: "xmark") { runtime.sounds.play(.dismiss); runtime.screenOpen = false }
                         .buttonStyle(.plain).font(.caption)
                     LiveViewPanel().frame(maxHeight: 225)
-                }.padding(12).jarvisGlass(cornerRadius: 19, tint: .cyan.opacity(0.18), glowIntensity: 0.6)
+                }.padding(12).jarvisGlass(cornerRadius: 19, tint: CommandPalette.gold.opacity(0.18), glowIntensity: 0.6)
             }
+            if let question = runtime.pendingQuestion {
+                HStack(spacing: 10) {
+                    Image(systemName: "hand.raised").foregroundStyle(.orange)
+                    Text("JARVIS wants to: " + question).lineLimit(3).textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Button("Don't allow") { runtime.answerPending(false) }
+                    Button("Allow") { runtime.answerPending(true) }.buttonStyle(.borderedProminent).tint(.orange)
+                }
+                .font(.callout).padding(12)
+                .background(CommandPalette.elevated, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.orange.opacity(0.5)))
+            }
+            ForgeProposalBar(forge: runtime.forge)
             if busy || runtime.continuousVoiceActive || voice.status.phase != .idle || intelligence.emergencyStopped || intelligence.autonomyProgress?.needsApproval == true {
                 HStack(spacing: 9) {
                     VoiceStatusChip()
@@ -36,7 +49,7 @@ struct InputBar: View {
                     }
                     Spacer()
                     if intelligence.emergencyStopped {
-                        Button("Reset stop") { Task { await intelligence.resetEmergencyStop() } }.buttonStyle(.plain).foregroundStyle(.cyan)
+                        Button("Reset stop") { Task { await intelligence.resetEmergencyStop() } }.buttonStyle(.plain).foregroundStyle(CommandPalette.gold)
                     }
                     if busy || voice.status.phase != .idle || intelligence.autonomyProgress?.needsApproval == true {
                         Button("Stop", systemImage: "stop.fill") { runtime.stopAll() }
@@ -53,7 +66,7 @@ struct InputBar: View {
             VStack(alignment: .leading, spacing: 12) {
                 if runtime.cameraAttached {
                     Label("Camera attached · questions use the captured frame", systemImage: "camera")
-                        .font(.caption).foregroundStyle(.cyan)
+                        .font(.caption).foregroundStyle(CommandPalette.gold)
                 }
                 TextField("Ask J.A.R.V.I.S. anything…", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: 16)).lineLimit(1...5)
@@ -85,7 +98,7 @@ struct InputBar: View {
                         HStack(spacing: 5) {
                             Image(systemName: "cursorarrow.rays").font(.system(size: 13))
                             Text(!intelligence.computerControlEnabledPreference || runtime.computerPreview ? "Preview" : "Control enabled").font(.caption)
-                        }.foregroundStyle(!intelligence.computerControlEnabledPreference || runtime.computerPreview ? Color.secondary : .cyan)
+                        }.foregroundStyle(!intelligence.computerControlEnabledPreference || runtime.computerPreview ? Color.secondary : CommandPalette.gold)
                             .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(.white.opacity(0.065), in: Capsule())
                     }.menuStyle(.borderlessButton).fixedSize().help("Computer action permissions")
@@ -96,15 +109,15 @@ struct InputBar: View {
                         Label(runtime.continuousVoiceActive ? "End live mic" : "Live mic",
                               systemImage: runtime.continuousVoiceActive ? "stop.circle.fill" : "waveform.circle")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(runtime.continuousVoiceActive ? Color.orange : Color.cyan)
+                            .foregroundStyle(runtime.continuousVoiceActive ? Color.orange : CommandPalette.gold)
                             .padding(.horizontal, 9).padding(.vertical, 7)
-                            .background((runtime.continuousVoiceActive ? Color.orange : Color.cyan).opacity(0.12), in: Capsule())
+                            .background((runtime.continuousVoiceActive ? Color.orange : CommandPalette.gold).opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .help(runtime.continuousVoiceActive ? "End hands-free listening" : "Start live microphone; on-device sound awareness and hands-free conversation")
                     Button { runtime.pressVoiceButton() } label: {
                         Image(systemName: runtime.continuousVoiceActive ? "stop.fill" : voice.status.phase == .listening ? "waveform" : "mic")
-                            .font(.system(size: 18)).foregroundStyle(runtime.continuousVoiceActive ? Color.orange : Color.cyan)
+                            .font(.system(size: 18)).foregroundStyle(runtime.continuousVoiceActive ? Color.orange : CommandPalette.gold)
                             .frame(width: 35, height: 36)
                     }.buttonStyle(.plain)
                         .disabled(!runtime.continuousVoiceActive && (voice.status.phase == .transcribing || voice.status.phase == .requestingMicrophone))
@@ -119,7 +132,7 @@ struct InputBar: View {
                     }.buttonStyle(.plain).disabled(!canSend).help("Send message").accessibilityLabel("Send message")
                 }
             }.padding(.horizontal, 17).padding(.vertical, 13)
-                .jarvisGlass(cornerRadius: 25, tint: .cyan.opacity(0.28), glowIntensity: 0.72)
+                .jarvisGlass(cornerRadius: 25, tint: CommandPalette.gold.opacity(0.28), glowIntensity: 0.72)
             HStack {
                 Text(runtime.wakeStatus).lineLimit(1)
                 Spacer()
@@ -136,6 +149,30 @@ struct InputBar: View {
         draft = ""
         runtime.submit(text)
         focused = true
+    }
+}
+
+/// A new tool is kept only after a yes, and its code can be read first.
+private struct ForgeProposalBar: View {
+    @ObservedObject var forge: ToolForge
+    @State private var showCode = false
+    var body: some View {
+        if let tool = forge.proposal {
+            HStack(spacing: 10) {
+                Image(systemName: "hammer").foregroundStyle(CommandPalette.gold)
+                Text("New tool: \(tool.name). \(tool.purpose)").lineLimit(2)
+                Spacer(minLength: 8)
+                Button("See code") { showCode = true }
+                    .popover(isPresented: $showCode) {
+                        ScrollView { Text(tool.code).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading) }
+                            .frame(width: 520, height: 340)
+                    }
+                Button("Discard") { forge.discard() }
+                Button("Keep") { forge.keep() }.buttonStyle(.borderedProminent)
+            }
+            .font(.callout).padding(12)
+            .background(CommandPalette.elevated, in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 
@@ -177,7 +214,7 @@ private struct ChatCameraAttachment: View {
             }
             if let problem = studio.problem { Text(problem).font(.caption).foregroundStyle(.orange) }
             if studio.busy { ProgressView().controlSize(.small) }
-        }.padding(13).jarvisGlass(cornerRadius: 20, tint: .cyan.opacity(0.20), glowIntensity: 0.58)
+        }.padding(13).jarvisGlass(cornerRadius: 20, tint: CommandPalette.gold.opacity(0.20), glowIntensity: 0.58)
         .task { await refresh() }
         .onDisappear { if runtime.cameraOpen { runtime.detachCamera() } }
     }

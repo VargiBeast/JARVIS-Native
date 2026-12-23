@@ -15,7 +15,15 @@ struct ContentView: View {
     @AppStorage("jarvis.auroraMovie") private var auroraMovie = true
     @AppStorage("jarvis.space3d") private var space3D = true
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
-    @State private var showDeck = true
+    @State private var section = HomeSection.start
+    /// The deck and the conversation keep their old switch. Missions and Rewind are sections of their own.
+    private var showDeck: Bool {
+        get { section == .space }
+        nonmutating set { section = newValue ? .space : .chat }
+    }
+    @State private var palette = false
+    @AppStorage("jarvis.guide.v3") private var guideSeen = false
+    @State private var showGuide = false
     @State private var coreReady = false
     @State private var deckTurnID: UUID?
     @State private var deckSince = Date()
@@ -47,6 +55,10 @@ struct ContentView: View {
                 CommandDeck(battery: runtime.battery, popupKind: showStartup ? nil : deckKind,
                             animationEnabled: !showStartup || coreReady,
                             awaitingLaunch: showStartup, popup: { deckPanel })
+            } else if section == .missions {
+                MissionsView().frame(maxWidth: 860).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if section == .rewind {
+                RewindView().frame(maxWidth: 860).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -61,18 +73,11 @@ struct ContentView: View {
         .background {
             ZStack {
                 DesktopGlass()
-                if showDeck {
-                    CommandPalette.background.opacity(0.96)
-                    RadialGradient(colors: [Color(red: 0.20, green: 0.19, blue: 0.19).opacity(0.40), .clear],
-                                   center: .topLeading, startRadius: 20, endRadius: 740)
-                    RadialGradient(colors: [Color(red: 0.13, green: 0.15, blue: 0.22).opacity(0.42), .clear],
-                                   center: .bottomTrailing, startRadius: 0, endRadius: 550)
-                } else {
-                    Color(red: 0.018, green: 0.033, blue: 0.053).opacity(0.68)
-                    RadialGradient(colors: [Color(red: 0.08, green: 0.37, blue: 0.55).opacity(0.22), .clear],
-                                   center: .topLeading, startRadius: 0, endRadius: 590)
-                    RadialGradient(colors: [.blue.opacity(0.11), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 500)
-                }
+                CommandPalette.background.opacity(0.96)
+                RadialGradient(colors: [Color(red: 0.20, green: 0.19, blue: 0.19).opacity(0.40), .clear],
+                               center: .topLeading, startRadius: 20, endRadius: 740)
+                RadialGradient(colors: [Color(red: 0.13, green: 0.15, blue: 0.22).opacity(0.42), .clear],
+                               center: .bottomTrailing, startRadius: 0, endRadius: 550)
             }.ignoresSafeArea()
         }
         .background(TransparentChatWindow())
@@ -129,6 +134,8 @@ struct ContentView: View {
         }
         .onChange(of: runtime.submissionRevision) { _, _ in
             finishStartup()
+            // An answer must be visible where the user ends up.
+            if section == .missions || section == .rewind { section = .space }
         }
         .onChange(of: latestDeckEvent?.id) { _, _ in
             guard let newest = latestDeckEvent, newest.createdAt >= deckSince else { return }
@@ -177,7 +184,7 @@ struct ContentView: View {
     private var utilitySheets: some View {
         workspaceLifecycle
         .sheet(isPresented: $runtime.showSettings) {
-            utilitySheet("Settings") { SettingsView() } close: { runtime.showSettings = false }
+            utilitySheet("Settings", width: 920) { SettingsView() } close: { runtime.showSettings = false }
         }
         .sheet(isPresented: $memory) {
             utilitySheet("Memory") { MemoryView() } close: { memory = false }
@@ -185,11 +192,17 @@ struct ContentView: View {
         .sheet(isPresented: $showActivity) {
             utilitySheet("Activity") { ActivityView() } close: { showActivity = false }
         }
-        .sheet(isPresented: $runtime.showMissions) {
-            utilitySheet("Missions") { MissionsView() } close: { runtime.showMissions = false }
+        .onChange(of: runtime.showMissions) { _, shown in if shown { runtime.showMissions = false; finishStartup(); section = .missions } }
+        .onChange(of: runtime.showRewind) { _, shown in if shown { runtime.showRewind = false; finishStartup(); section = .rewind } }
+        .sheet(isPresented: $showGuide, onDismiss: { guideSeen = true }) {
+            utilitySheet("New in version 3") { FeatureGuide() } close: { showGuide = false }
         }
-        .sheet(isPresented: $runtime.showRewind) {
-            utilitySheet("Rewind") { RewindView() } close: { runtime.showRewind = false }
+        .onChange(of: appState.hasPresentedLaunch, initial: true) { _, done in
+            if done && !guideSeen { showGuide = true }
+            if done && UserDefaults.standard.bool(forKey: "jarvis.start.settings") { runtime.showSettings = true }
+        }
+        .overlay {
+            if palette { CommandPaletteView(items: paletteItems, ask: { runtime.submit($0) }, close: { palette = false }) }
         }
         .sheet(isPresented: $runtime.showAwareness) {
             utilitySheet("Awareness") { AwarenessView() } close: { runtime.showAwareness = false }
@@ -438,15 +451,10 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 13) {
             Button { runtime.pressVoiceButton() } label: {
-                if showDeck {
-                    Image(systemName: "waveform.circle")
-                        .font(.system(size: 27, weight: .light))
-                        .foregroundStyle(CommandPalette.gold)
-                        .frame(width: 42, height: 42)
-                } else {
-                    AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
-                        .frame(width: 42, height: 42)
-                }
+                Image(systemName: runtime.continuousVoiceActive ? "stop.circle" : "waveform.circle")
+                    .font(.system(size: 27, weight: .light))
+                    .foregroundStyle(CommandPalette.gold)
+                    .frame(width: 42, height: 42)
             }.buttonStyle(.plain).help(runtime.continuousVoiceActive ? "End continuous conversation" : "Talk to JARVIS").accessibilityLabel(runtime.continuousVoiceActive ? "End continuous conversation" : "Talk to JARVIS")
             VStack(alignment: .leading, spacing: 3) {
                 Text("J.A.R.V.I.S.").font(.system(size: 16, weight: .semibold)).tracking(1.7)
@@ -457,28 +465,15 @@ struct ContentView: View {
                 }
             }
             Spacer(minLength: 8)
-            Button {
-                runtime.sounds.play(.navigate); showDeck.toggle()
-            } label: {
-                Label(showDeck ? "Chat" : "Deck", systemImage: showDeck ? "bubble.left.and.bubble.right" : "circle.hexagongrid")
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 9).padding(.vertical, 6)
-                    .jarvisGlass(cornerRadius: 10, tint: (showDeck ? CommandPalette.gold : Color.cyan).opacity(0.16), interactive: true, glowIntensity: 0.4)
-            }
-            .buttonStyle(.plain)
-            .help(showDeck ? "Open conversation" : "Open live command deck")
+            // Names when there is room, icons when there is not.
+            ViewThatFits(in: .horizontal) { sections(names: true); sections(names: false) }
             if let version = updater.availableVersion {
                 Button { runtime.sounds.play(.navigate); updater.presentUpdateWindow() } label: {
-                    Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(.cyan)
+                    Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(CommandPalette.gold)
                 }.buttonStyle(.plain).help("A verified JARVIS update is available")
             }
-            Button { runtime.sounds.play(.navigate); runtime.dashboard.show(runtime: runtime) } label: {
-                Label("Desktop HUD", systemImage: "rectangle.on.rectangle")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.cyan)
-                    .padding(.horizontal, 9).padding(.vertical, 6)
-                    .jarvisGlass(cornerRadius: 10, tint: .cyan.opacity(0.20), interactive: true, glowIntensity: 0.5)
-            }.buttonStyle(.plain).help("Open the floating desktop HUD")
-                .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button { palette = true } label: { Image(systemName: "magnifyingglass").frame(width: 27, height: 29) }
+                .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command).help("Find anything (⌘K)").accessibilityLabel("Find anything")
             ModelSwitcher()
             Button { runtime.sounds.play(.click); history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")
@@ -486,31 +481,90 @@ struct ContentView: View {
             Button { runtime.sounds.play(.navigate); runtime.switchConversation(nil); showDeck = true } label: { Image(systemName: "square.and.pencil").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
             Menu {
-                Button("Settings", systemImage: "gearshape") { runtime.sounds.play(.navigate); runtime.showSettings = true }
-                Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.sounds.play(.navigate); runtime.dashboard.show(runtime: runtime) }
-                Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { runtime.sounds.play(.click); updater.check() }
-                Toggle("Cinematic startup", isOn: $cinematicStartup)
-                Toggle("3D space", isOn: $space3D)
-                Button("Hand gestures (uses camera)", systemImage: "hand.raised") { showDeck = true; runtime.toggleHands() }
-                    .disabled(!space3D)
-                Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)
-                Button("Replay startup", systemImage: "play.circle") {
-                    showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false
-                }.disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
-                Button("Manage memory", systemImage: "brain") { runtime.sounds.play(.navigate); memory = true }
-                Button("Activity log", systemImage: "list.bullet") { runtime.sounds.play(.navigate); showActivity = true }
-                Button("Missions", systemImage: "scope") { runtime.sounds.play(.navigate); runtime.showMissions = true }
-                Button("Rewind", systemImage: "clock.arrow.circlepath") { runtime.sounds.play(.navigate); runtime.showRewind = true }
-                if runtime.focus != nil {
-                    Button("End focus session", systemImage: "moon.zzz") { runtime.submit("stop focus") }
-                } else {
-                    Button("Focus for 45 minutes", systemImage: "moon") { runtime.focusNow() }
+                Button("Settings…", systemImage: "gearshape") { runtime.sounds.play(.navigate); runtime.showSettings = true }
+                    .keyboardShortcut(",", modifiers: .command)
+                Button("What's new", systemImage: "sparkles") { showGuide = true }
+                Section("Now") {
+                    if runtime.focus != nil {
+                        Button("End focus session", systemImage: "moon.zzz") { runtime.submit("stop focus") }
+                    } else {
+                        Button("Focus for 45 minutes", systemImage: "moon") { runtime.focusNow() }
+                    }
+                    Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.sounds.play(.navigate); runtime.dashboard.show(runtime: runtime) }
+                        .keyboardShortcut("h", modifiers: [.command, .shift])
+                    Button("Hand gestures (uses camera)", systemImage: "hand.raised") { showDeck = true; runtime.toggleHands() }
+                        .disabled(!space3D)
                 }
-                Button("Awareness", systemImage: "eye") { runtime.sounds.play(.navigate); runtime.showAwareness = true }
-                Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }
+                Section("Look back") {
+                    Button("Memory", systemImage: "brain") { runtime.sounds.play(.navigate); memory = true }
+                    Button("Activity", systemImage: "list.bullet") { runtime.sounds.play(.navigate); showActivity = true }
+                    Button("Awareness", systemImage: "bell") { runtime.sounds.play(.navigate); runtime.showAwareness = true }
+                }
+                Section("App") {
+                    Button("Replay intro", systemImage: "play.circle", action: replayIntro)
+                        .disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
+                    Button("Check for updates…", systemImage: "arrow.triangle.2.circlepath") { runtime.sounds.play(.click); updater.check() }
+                }
             } label: { Image(systemName: "ellipsis.circle").font(.system(size: 18)).frame(width: 27, height: 29) }
-                .menuStyle(.borderlessButton).fixedSize().help("Assistant preferences")
+                .menuStyle(.borderlessButton).fixedSize().help("More").accessibilityLabel("More")
         }.padding(.horizontal, 24).padding(.top, 25).padding(.bottom, 13)
+    }
+
+    private func replayIntro() {
+        showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false
+    }
+
+    private func sections(names: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(HomeSection.allCases) { item in
+                Button { runtime.sounds.play(.navigate); section = item } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.icon)
+                        if names { Text(item.title).fixedSize() }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(section == item ? CommandPalette.ivory : CommandPalette.muted)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(section == item ? CommandPalette.gold.opacity(0.18) : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(item.key, modifiers: .command)
+                .help(item.title)
+                .accessibilityLabel(item.title).accessibilityAddTraits(section == item ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(.white.opacity(0.06), in: Capsule())
+    }
+
+    private var paletteItems: [PaletteItem] {
+        func flag(_ title: String, _ icon: String, _ words: String, _ path: WritableKeyPath<AmbientPreferences, Bool>) -> PaletteItem {
+            let on = runtime.preferences[keyPath: path]
+            return PaletteItem(title: (on ? "Turn off " : "Turn on ") + title, icon: icon, keywords: words) { runtime.preferences[keyPath: path].toggle() }
+        }
+        return [
+            PaletteItem(title: "Space", icon: HomeSection.space.icon, keywords: "home deck core", keys: "⌘1") { section = .space },
+            PaletteItem(title: "Chat", icon: HomeSection.chat.icon, keywords: "conversation messages", keys: "⌘2") { section = .chat },
+            PaletteItem(title: "Missions", icon: HomeSection.missions.icon, keywords: "goals background oppdrag", keys: "⌘3") { section = .missions },
+            PaletteItem(title: "Rewind", icon: HomeSection.rewind.icon, keywords: "history habits yesterday", keys: "⌘4") { section = .rewind },
+            PaletteItem(title: "New conversation", icon: "square.and.pencil", keywords: "chat start") { runtime.switchConversation(nil); section = .space },
+            PaletteItem(title: "Settings", icon: "gearshape", keywords: "preferences options innstillinger", keys: "⌘,") { runtime.showSettings = true },
+            PaletteItem(title: runtime.focus == nil ? "Focus for 45 minutes" : "End focus session", icon: "moon", keywords: "guardian concentrate") {
+                if runtime.focus == nil { runtime.focusNow() } else { runtime.submit("stop focus") }
+            },
+            PaletteItem(title: "Live mic", icon: "waveform.circle", keywords: "talk voice listen") { runtime.toggleContinuousVoice() },
+            PaletteItem(title: "Stop everything", icon: "stop.circle", keywords: "emergency cancel", keys: "⇧⌘.") { runtime.stopAll() },
+            PaletteItem(title: "Hand gestures", icon: "hand.raised", keywords: "camera") { section = .space; runtime.toggleHands() },
+            PaletteItem(title: "Desktop HUD", icon: "rectangle.on.rectangle", keywords: "float panel", keys: "⇧⌘H") { runtime.dashboard.show(runtime: runtime) },
+            PaletteItem(title: "Memory", icon: "brain", keywords: "notes remember") { memory = true },
+            PaletteItem(title: "Activity", icon: "list.bullet", keywords: "log") { showActivity = true },
+            PaletteItem(title: "What's new", icon: "sparkles", keywords: "guide version 3 setup") { showGuide = true },
+            flag("the Observer", "eye", "screen watch", \.observerEnabled),
+            flag("the room listener", "ear", "sound hear", \.earsEnabled),
+            flag("Ghost Mode", "hand.raised.square", "preview ask", \.ghostMode),
+            PaletteItem(title: "Check for updates", icon: "arrow.triangle.2.circlepath", keywords: "version") { updater.check() }
+        ]
     }
 
     private var statusText: String {
@@ -524,7 +578,7 @@ struct ContentView: View {
         VStack(spacing: 22) {
             Spacer(minLength: 8)
             Button { runtime.pressVoiceButton() } label: {
-                AmbientCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, active: active, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
+CommandCore(level: voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel, phase: intelligence.isGenerating || runtime.contextualBusy ? .processing : voice.status.phase)
                     .frame(width: 150, height: 150)
             }.buttonStyle(.plain).help(runtime.continuousVoiceActive ? "End continuous conversation" : "Start listening")
             VStack(spacing: 8) {
@@ -548,12 +602,12 @@ struct ContentView: View {
     private func suggestion(_ label: String, _ icon: String, _ prompt: String) -> some View {
         Button { runtime.submit(prompt) } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).foregroundStyle(.cyan.opacity(0.85)).frame(width: 23)
+                Image(systemName: icon).foregroundStyle(CommandPalette.gold.opacity(0.85)).frame(width: 23)
                 Text(label).font(.callout).lineLimit(2)
                 Spacer(minLength: 2)
                 Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .jarvisGlass(cornerRadius: 17, tint: .cyan.opacity(0.2), interactive: true, glowIntensity: 0.48)
+                .jarvisGlass(cornerRadius: 17, tint: CommandPalette.gold.opacity(0.2), interactive: true, glowIntensity: 0.48)
         }.buttonStyle(.plain).accessibilityLabel(prompt)
     }
 
@@ -640,10 +694,10 @@ struct ContentView: View {
     private func assistantBlock<Body: View>(@ViewBuilder content: () -> Body) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "waveform")
-                .font(.system(size: 17, weight: .medium)).foregroundStyle(.cyan)
+                .font(.system(size: 17, weight: .medium)).foregroundStyle(CommandPalette.gold)
                 .frame(width: 32, height: 32)
                 .background(.white.opacity(0.07), in: Circle())
-                .overlay(Circle().stroke(.cyan.opacity(0.26)))
+                .overlay(Circle().stroke(CommandPalette.gold.opacity(0.26)))
             VStack(alignment: .leading, spacing: 12) { content() }
                 .font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 5)
@@ -677,7 +731,7 @@ struct ContentView: View {
                                     Text(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if conversation.id == intelligence.activeConversationID { Image(systemName: "checkmark").foregroundStyle(.cyan) }
+                                if conversation.id == intelligence.activeConversationID { Image(systemName: "checkmark").foregroundStyle(CommandPalette.gold) }
                             }.padding(9).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
                         }.buttonStyle(.plain)
                             .contextMenu {
@@ -694,13 +748,13 @@ struct ContentView: View {
                 .font(.caption2).foregroundStyle(.secondary)
         }.padding(16).frame(width: 340)
     }
-    private func utilitySheet<Body: View>(_ title: String, @ViewBuilder content: () -> Body, close: @escaping () -> Void) -> some View {
+    private func utilitySheet<Body: View>(_ title: String, width: CGFloat = 780, @ViewBuilder content: () -> Body, close: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
             HStack { Text(title).font(.title2.weight(.semibold)); Spacer(); Button("Done", action: close).keyboardShortcut(.cancelAction) }
                 .padding(18)
             Divider()
             content()
-        }.frame(minWidth: 600, idealWidth: 780, minHeight: 480, idealHeight: 680)
+        }.frame(minWidth: 640, idealWidth: width, minHeight: 480, idealHeight: 680)
             .background(.regularMaterial)
     }
 }
@@ -712,7 +766,7 @@ private struct EmbeddedWorkspace: View {
         if workspace.embeddedKind != nil {
             workspace.embeddedContent()
                 .frame(height: compact ? nil : workspace.embeddedExpanded ? 580 : 420)
-                .jarvisGlass(cornerRadius: 22, tint: .cyan.opacity(0.15), glowIntensity: 0.6)
+                .jarvisGlass(cornerRadius: 22, tint: CommandPalette.gold.opacity(0.15), glowIntensity: 0.6)
         }
     }
 }

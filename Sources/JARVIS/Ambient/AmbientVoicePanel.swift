@@ -40,8 +40,8 @@ private struct VoiceWakeCard: View {
                 Spacer()
                 Button(action: cancel) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).help("Cancel")
             }
-            ProgressView(value: Double(voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel)).tint(.cyan)
+            ProgressView(value: Double(voice.status.phase == .listening ? voice.status.inputLevel : voice.outputLevel)).tint(CommandPalette.gold)
         }.padding(17).background(DesktopGlass().clipShape(RoundedRectangle(cornerRadius: 21)))
-            .jarvisGlass(cornerRadius: 21, tint: .cyan.opacity(0.28), glowIntensity: 0.6).preferredColorScheme(.dark)
+            .jarvisGlass(cornerRadius: 21, tint: CommandPalette.gold.opacity(0.28), glowIntensity: 0.6).preferredColorScheme(.dark)
     }
 }

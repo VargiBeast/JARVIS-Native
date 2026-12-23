@@ -67,7 +67,7 @@ final class AmbientRuntime: ObservableObject {
     @Published private(set) var switchingToTarget = false
     @Published private(set) var actionReviews: [UUID: AutonomyTaskProgress] = [:]
     private var conversationFocus = ConversationFocus()
-    private var pendingNaturalTurn: NaturalTurn?
+    @Published private var pendingNaturalTurn: NaturalTurn?
     private var pendingAwareness: AwarenessOffer?
     private var awarenessTask: Task<Void, Never>?
     private var awarenessLearning = AwarenessLearning()
@@ -91,6 +91,7 @@ final class AmbientRuntime: ObservableObject {
     @Published var showMissions = false
     let rewind = RewindCenter()
     let space = SpaceModel()
+    let forge = ToolForge()
     @Published var showRewind = false
     @Published private(set) var focus: FocusSession?
     private var focusTask: Task<Void, Never>?
@@ -272,6 +273,9 @@ final class AmbientRuntime: ObservableObject {
             self?.lastExternalApp = app
         }.store(in: &subscriptions)
         configureObserver(); configureMissions(); configureEars(); configureMemory()
+        voice.$firstWordMs.compactMap { $0 }.sink { [weak self] value in
+            Task { @MainActor in self?.recordSpeed("First word", milliseconds: value) }
+        }.store(in: &subscriptions)
         space.onPalm = { [weak self] in self?.voice.stopSpeaking() }
         // The camera is only on while JARVIS is in front.
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink { [weak self] _ in
@@ -764,7 +768,7 @@ final class AmbientRuntime: ObservableObject {
            continuousVoiceActive { stopContinuousVoice(); return }
         if ["stop", "cancel", "emergency stop"].contains(voiceCommand) { stopAll(); return }
         if let until = pendingAwarenessUntil, until < Date() { pendingAwareness = nil }
-        if pendingNaturalTurn == nil, pendingAwareness != nil, let reply = AwarenessEngine.reply(from: text) {
+        if pendingNaturalTurn == nil, waitingRun == nil, pendingAwareness != nil, let reply = AwarenessEngine.reply(from: text) {
             let offer = pendingAwareness
             pendingAwareness = nil
             if let offer {
@@ -821,6 +825,11 @@ final class AmbientRuntime: ObservableObject {
             if ConfirmationSpeech.isYes(text) { runAgent(waiting, approved: true, voiceTurn: voiceTurn); return }
             if ConfirmationSpeech.isNo(text) { personalReply(text, "Okay, I stopped there."); return }
             // Anything else is a new request; a later "yes" cannot approve the old one.
+        }
+        if let tool = forge.proposal {
+            if ConfirmationSpeech.isYes(text) { forge.keep(); personalReply(text, "Kept. I'll use \(tool.name) from now on."); return }
+            forge.discard()
+            if ConfirmationSpeech.isNo(text) { personalReply(text, "Okay, I threw it away."); return }
         }
         if pendingNaturalTurn != nil {
             if ConfirmationSpeech.isYes(text) {
@@ -958,7 +967,8 @@ final class AmbientRuntime: ObservableObject {
             recentWork: agentHistory.filter { $0.conversation == conversation }.map(\.text),
             screenNotes: (modelMaySeePersonal ? observer.recent : []) + (mainModelHears || !intelligence.configuration.usesGemini ? soundNotes.notes : []),
             frontApp: modelMaySeePersonal ? lastExternalApp?.localizedName : nil,
-            controlEnabled: intelligence.computerControlEnabledPreference && !intelligence.emergencyStopped)
+            controlEnabled: intelligence.computerControlEnabledPreference && !intelligence.emergencyStopped,
+            ownTools: forge.lines)
     }
 
     private func startAgent(_ text: String, voiceTurn: Bool) {
@@ -1036,6 +1046,9 @@ final class AmbientRuntime: ObservableObject {
                 self.missions.add(mission)
                 if !waiting { self.proposedMission = mission.id }
                 reply = waiting ? "I'll keep going in the background and tell you." : result.reply + "\n\nShould I start?"
+            }
+            if result.status == .done, let tool = self.forge.proposal {
+                reply += "\n\nI wrote a small tool for this, \(tool.name): \(tool.purpose) Should I keep it?"
             }
             if result.status == .needsApproval, let step = result.queue.first {
                 self.waitingRun = result
@@ -1171,6 +1184,65 @@ final class AmbientRuntime: ObservableObject {
         space.startHands()
     }
 
+    // MARK: Questions waiting for a yes
+
+    /// What JARVIS wants to do, when it is waiting for the user.
+    var pendingQuestion: String? {
+        if let step = waitingRun?.queue.first { return AgentStepText.describe(step) }
+        if let turn = pendingNaturalTurn { return turn.steps.map(AgentStepText.describe).joined(separator: ", then ") }
+        return nil
+    }
+    func answerPending(_ yes: Bool) {
+        if let run = waitingRun {
+            waitingRun = nil
+            if yes { runAgent(run, approved: true, voiceTurn: false) } else { personalReply("No", "Okay, I stopped there.") }
+        } else if let turn = pendingNaturalTurn {
+            pendingNaturalTurn = nil
+            if yes { executeNaturalTurn(turn, voiceTurn: false) } else { personalReply("No", "Cancelled.") }
+        }
+    }
+
+    // MARK: Council
+
+    static let geminiMember = "Gemini"
+    /// Gemini joins only when it is already the main model or the user picked it.
+    var councilMembers: [String] {
+        if !preferences.councilModels.isEmpty { return preferences.councilModels }
+        let local = intelligence.localModels.filter { !$0.lowercased().contains("embed") && !$0.lowercased().contains("cloud") }
+        return Array(local.prefix(intelligence.configuration.usesGemini ? 2 : 3)) + (intelligence.configuration.usesGemini ? [Self.geminiMember] : [])
+    }
+    private func council(_ question: String) async -> AgentOutcome {
+        let host = intelligence.localConfiguration.host
+        let chair = intelligence.configuration.usesGemini ? Self.geminiMember : intelligence.configuration.model
+        let engine = CouncilEngine(members: councilMembers, chair: chair) { name, prompt in
+            let configuration = name == Self.geminiMember ? ModelConfiguration.gemini : ModelConfiguration(host: host, model: name)
+            return try await Self.answer(prompt, configuration: configuration)
+        }
+        let turn = contextTurnID
+        do {
+            return .init(try await engine.run(question) { [weak self] note in self?.updateTurn(turn, response: "Council: " + note + "…", state: .running) })
+        } catch { return .init(error.localizedDescription, succeeded: false) }
+    }
+    private nonisolated static func answer(_ prompt: String, configuration: ModelConfiguration) async throws -> String {
+        guard configuration.usesGemini || configuration.isLocalEndpoint else { throw WorkspaceFailure("That model is not on this Mac.") }
+        let request = ModelRequest(configuration: configuration, messages: [.init(role: .user, content: prompt)],
+                                   options: .init(temperature: 0.5, numPredict: 700, numContext: 8192), keepAlive: "5m", think: false)
+        return try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask {
+                let provider: any ModelProvider = configuration.usesGemini ? GeminiProvider() : OllamaProvider()
+                var text = ""
+                for try await chunk in await provider.streamChat(request) {
+                    text += chunk.content
+                    if chunk.isFinal || text.count > 6000 { break }
+                }
+                return text
+            }
+            group.addTask { try await Task.sleep(for: .seconds(90)); throw WorkspaceFailure("It took too long.") }
+            defer { group.cancelAll() }
+            return try await group.next() ?? ""
+        }
+    }
+
     // MARK: Memory and focus
 
     private func configureMemory() {
@@ -1303,8 +1375,9 @@ final class AmbientRuntime: ObservableObject {
     private static func loadSpeed() -> SpeedLog {
         UserDefaults.standard.data(forKey: speedKey).flatMap { try? JSONDecoder().decode(SpeedLog.self, from: $0) } ?? SpeedLog()
     }
-    private func recordSpeed(_ name: String, since start: Date) {
-        speed.record(name, milliseconds: Date().timeIntervalSince(start) * 1000)
+    private func recordSpeed(_ name: String, since start: Date) { recordSpeed(name, milliseconds: Date().timeIntervalSince(start) * 1000) }
+    private func recordSpeed(_ name: String, milliseconds: Double) {
+        speed.record(name, milliseconds: milliseconds)
         if let data = try? JSONEncoder().encode(speed) { UserDefaults.standard.set(data, forKey: Self.speedKey) }
     }
 
@@ -1416,6 +1489,9 @@ final class AmbientRuntime: ObservableObject {
         case .listen: return await listenNow(source: step.arguments["source"] ?? "room", question: request)
         case .recall: return await recall(step, request: request)
         case .focus: return await focusStep(step)
+        case .council: return await council(step.arguments["question"] ?? request)
+        case .forge: return await forge.forge(step.arguments)
+        case .useTool: return await forge.use(step.arguments["name"] ?? "", input: step.arguments["input"] ?? "")
         case .undo:
             guard !undoSteps.isEmpty else { return .init("There is nothing recent I can undo.") }
             let steps = undoSteps

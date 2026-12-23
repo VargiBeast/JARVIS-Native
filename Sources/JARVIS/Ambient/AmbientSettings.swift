@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import JARVISCore
 
-enum AmbientSettingsSection { case availability, devices, privacy, briefing }
+enum AmbientSettingsSection { case availability, devices, privacy, briefing, observer, hearing, control, council }
 
 struct AmbientSettings: View {
     var section: AmbientSettingsSection
@@ -94,6 +94,23 @@ struct AmbientSettings: View {
                     Text("Uses existing Gmail authorization only. No email contents are sent to an AI model for alerts.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Show completed computer tasks", isOn: $runtime.preferences.proactiveTask)
                     Divider()
+                    Toggle("Awareness: speak up when something needs you", isOn: $runtime.preferences.awarenessEnabled)
+                    Toggle("Calendar and meetings", isOn: $runtime.preferences.awarenessCalendar)
+                    Toggle("Important mail", isOn: $runtime.preferences.awarenessMail)
+                    Toggle("Screen and foreground app", isOn: $runtime.preferences.awarenessScreen)
+                    Toggle("Mac memory, disk and load", isOn: $runtime.preferences.awarenessSystem)
+                    Toggle("iPhone companion reports", isOn: $runtime.preferences.awarenessPhone)
+                    Toggle("Repeated task failures", isOn: $runtime.preferences.awarenessActivity)
+                    Text("Awareness stays quiet in calendar meetings, JARVIS screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.caption).foregroundStyle(.secondary)
+                    Button("Reset awareness learning") { runtime.resetAwarenessLearning() }
+                    Button("Show recent awareness") { runtime.showAwareness = true }
+                    Button("Show briefing now") { runtime.present([.briefing], speak: false) }
+                }
+            }
+            case .observer:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Label("Observer & memory", systemImage: "eye").font(.headline)
                     Toggle("Observer: let a local AI follow what is on screen", isOn: $runtime.preferences.observerEnabled)
                     Picker("Observer model", selection: $runtime.preferences.observerModel) {
                         Text("None, app and window names only").tag("")
@@ -113,6 +130,12 @@ struct AmbientSettings: View {
                         Toggle("Notice habits and offer to take them over", isOn: $runtime.preferences.habitsEnabled)
                     }.disabled(!runtime.preferences.observerEnabled)
                     Text("Rewind follows the Observer, including its light, pause and skipped windows. If chats are allowed above, they are saved too. It keeps text, not pictures, encrypted on this Mac and out of backups. Turning it off keeps what is saved until it expires. Delete it any time in Rewind. Habits keep app names and times only, for four weeks. For focus sessions, make two shortcuts named “JARVIS Focus On” and “JARVIS Focus Off” to silence other apps too.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            case .hearing:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Label("Listening", systemImage: "ear").font(.headline)
                     Toggle("Room listener: notice sounds while JARVIS is open", isOn: $runtime.preferences.earsEnabled)
                     Toggle("Hear sound from other apps on this Mac", isOn: $runtime.preferences.macSoundEnabled)
                     Picker("Local listening model", selection: $runtime.preferences.hearingModel) {
@@ -125,28 +148,61 @@ struct AmbientSettings: View {
                     Toggle("Let Gemini hear the sound itself, including your voice", isOn: $runtime.preferences.cloudAudio)
                     Toggle("Interrupt JARVIS by talking during Live mic", isOn: $runtime.preferences.interruptByTalking)
                     Text("The last 20 seconds stay in memory and are overwritten, never saved. macOS shows its microphone or recording indicator while this is on. It can hear other people too, so tell them. Mac sound needs Screen Recording permission. A local listening model must accept sound, for example gemma4:e2b in Ollama.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            case .control:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Label("Control & approvals", systemImage: "hand.raised").font(.headline)
                     Toggle("Ghost Mode: show every action and ask before it happens", isOn: $runtime.preferences.ghostMode)
                     Toggle("Let Gemini use screen notes and personal results", isOn: $runtime.preferences.cloudPersonalContext)
                     Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.caption).foregroundStyle(.secondary)
-                    ForEach(runtime.speed.samples.keys.sorted(), id: \.self) { name in
-                        if let value = runtime.speed.median(name) { Text("\(name): \(value / 1000, specifier: "%.2f") s median").font(.caption.monospacedDigit()) }
-                    }
+                }
+            }
+            case .council:
+                GlassPanel(cornerRadius: 20, padding: 19, glowIntensity: 0.5) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Label("Council & tools", systemImage: "person.3").font(.headline)
+                    Text("Say “ask the council” and these models debate, then give you one answer. Pick two to four.").foregroundStyle(.secondary)
+                    ForEach(runtime.intelligence.localModels, id: \.self) { name in Toggle(name, isOn: member(name)) }
+                    Toggle("Gemini (your question goes to Google)", isOn: member(AmbientRuntime.geminiMember))
+                    Text(runtime.preferences.councilModels.isEmpty ? "None picked. JARVIS uses: " + (runtime.councilMembers.isEmpty ? "no models yet" : runtime.councilMembers.joined(separator: ", ")) + "." : "A local model that is not in memory takes a while to load.").font(.caption).foregroundStyle(.secondary)
                     Divider()
-                    Toggle("Awareness: speak up when something needs you", isOn: $runtime.preferences.awarenessEnabled)
-                    Toggle("Calendar and meetings", isOn: $runtime.preferences.awarenessCalendar)
-                    Toggle("Important mail", isOn: $runtime.preferences.awarenessMail)
-                    Toggle("Screen and foreground app", isOn: $runtime.preferences.awarenessScreen)
-                    Toggle("Mac memory, disk and load", isOn: $runtime.preferences.awarenessSystem)
-                    Toggle("iPhone companion reports", isOn: $runtime.preferences.awarenessPhone)
-                    Toggle("Repeated task failures", isOn: $runtime.preferences.awarenessActivity)
-                    Text("Awareness stays quiet in calendar meetings, JARVIS screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.caption).foregroundStyle(.secondary)
-                    Button("Reset awareness learning") { runtime.resetAwarenessLearning() }
-                    Button("Show recent awareness") { runtime.showAwareness = true }
-                    Button("Show briefing now") { runtime.present([.briefing], speak: false) }
+                    ForgedToolList(forge: runtime.forge)
                 }
             }
             }
         }.onAppear { runtime.updateLoginStatus() }
+    }
+}
+
+private extension AmbientSettings {
+    func member(_ name: String) -> Binding<Bool> {
+        Binding(get: { runtime.preferences.councilModels.contains(name) }, set: { on in
+            var chosen = runtime.preferences.councilModels.filter { $0 != name }
+            if on && chosen.count < 4 { chosen.append(name) }
+            runtime.preferences.councilModels = chosen
+        })
+    }
+}
+
+private struct ForgedToolList: View {
+    @ObservedObject var forge: ToolForge
+    var body: some View {
+        Text("Tools JARVIS wrote").font(.headline)
+        Text("They only turn text into text, without internet, files or control of the Mac. JARVIS asks before it keeps one.").font(.caption).foregroundStyle(.secondary)
+        if forge.tools.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
+        ForEach(forge.tools) { tool in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Toggle(tool.name, isOn: Binding(get: { tool.enabled }, set: { forge.setEnabled(tool.name, $0) }))
+                    Spacer()
+                    Button("Delete", role: .destructive) { forge.remove(tool.name) }
+                }
+                Text(tool.purpose).font(.callout).foregroundStyle(.secondary)
+                DisclosureGroup("Code") { Text(tool.code).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+        }
     }
 }
 
