@@ -98,7 +98,7 @@ struct AmbientSettings: View {
                     Toggle("Mac memory, disk and load", isOn: $runtime.preferences.awarenessSystem)
                     Toggle("iPhone companion reports", isOn: $runtime.preferences.awarenessPhone)
                     Toggle("Repeated task failures", isOn: $runtime.preferences.awarenessActivity)
-                    Text("Awareness stays quiet in meetings, Focus, screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.caption).foregroundStyle(.secondary)
+                    Text("Awareness stays quiet in calendar meetings, JARVIS screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.caption).foregroundStyle(.secondary)
                     Button("Reset awareness learning") { runtime.resetAwarenessLearning() }
                     Button("Show recent awareness") { runtime.showAwareness = true }
                     Button("Show briefing now") { runtime.present([.briefing], speak: false) }

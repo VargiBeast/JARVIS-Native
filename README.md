@@ -4,10 +4,7 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 2.0.0 pre-release** · [Release notes](docs/RELEASE-2.0.0.md) · [Hardware test plan](docs/V2-HARDWARE-TEST-PLAN.md) · [Stable 1.3.0](docs/RELEASE-1.3.0.md)
-
-2.0.0 is a GitHub pre-release. The updater offers it only after **Settings → Software Update → Include pre-releases** is turned on. That switch defaults to off.
-
+**JARVIS Native 2.0.0** · [Release notes](docs/RELEASE-2.0.0.md) · [Hardware test plan](docs/V2-HARDWARE-TEST-PLAN.md)
 
 ### Talk freely — try these
 
@@ -15,8 +12,11 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 - **“Open Safari, no, Chrome”**: mid-sentence repairs are kept; fillers are ignored.
 - **“Open it”**, **“do the same for Thursday”**: references use the current conversation. If two targets are plausible, JARVIS asks one short question.
 - **“Watch what I do”**: Teach Mode records the task, saves a named skill, and later adapts it when you ask in your own words.
-- **“Delete that file”**: irreversible actions wait for a spoken **yes** / **ja**. Everything else runs immediately. Say **stop** to latch the emergency stop.
+- **“Delete that file”**: irreversible actions wait for a spoken **yes** / **ja**. So do shell commands that change anything. Everything else runs immediately. Say **stop** to latch the emergency stop.
 - Awareness can speak first: a meeting starting soon, critical memory pressure, or a repeated failure. Answer **yes**, **no**, or **ikke nå**.
+- **“Catch me up”** / **“hva har jeg gått glipp av”**: the rest of today, important mail and waiting reminders.
+- **“Undo that”** / **“angre”**: reverses the last file change or app launch.
+- **“Summarize my clipboard”**: answered by the local model only.
 - From a paired iPhone, send a request with **JARVIS Everywhere**. The Mac does the work and answers.
 
 Enable important/starred unread Gmail alerts in Ambient settings if desired. Notifications are silent, respect quiet hours, and auto-dismiss unless pinned. Use the orb or **Interrupt and talk** in the desktop HUD to interrupt playback; continuous voice remains explicitly activated and does not listen over its own audio.

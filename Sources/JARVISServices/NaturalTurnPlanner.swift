@@ -12,12 +12,15 @@ enum NaturalTurnPlanner {
         provider: any ModelProvider
     ) async -> NaturalTurn {
         let local = SemanticInterpreter.interpret(raw, focus: focus)
+        // Simple requests start at once instead of waiting for a model.
+        if local.isConfident { return local }
         guard configuration.isLocalEndpoint || configuration.usesGemini else { return local }
         let prompt = """
         You are JARVIS, a Mac assistant. Understand free speech in Norwegian, English or mixed language. Do not require command phrases.
         Resolve references from CONTEXT. Repair self-corrections. If genuinely ambiguous, ask one short question.
         Return JSON only:
-        {"steps":[{"tool":"calendar|mail|weather|music|phoneBattery|system|openApp|files|shell|appleScript|shortcut|axClick|axType|browser|observe|skillReplay|teachStart|teachStop|skillList|skillRename|skillDelete|skillReteach|chat","arguments":{},"irreversible":false}],"clarification":null}
+        {"steps":[{"tool":"calendar|mail|weather|music|phoneBattery|system|openApp|files|shell|appleScript|shortcut|axClick|axType|browser|observe|skillReplay|teachStart|teachStop|skillList|skillRename|skillDelete|skillReteach|undo|catchUp|clipboard|chat","arguments":{},"irreversible":false}],"clarification":null}
+        files arguments: query (exact file name or path), action (find|rename|delete), name (new name). shell: command. openApp: app. browser: target.
         Use irreversible true only for delete/overwrite, sending messages or email, payments, or similar.
         CONTEXT: lastApp=\(focus.lastApp ?? "") lastFile=\(focus.lastFile ?? "") lastSkill=\(focus.lastSkill ?? "") lastDate=\(focus.lastDatePhrase ?? "") lastTopic=\(focus.lastTopic ?? "") candidates=\(focus.candidates.joined(separator: ","))
         USER: \(String(SpeechNormalizer.normalize(raw).prefix(2000)))
@@ -56,8 +59,18 @@ enum NaturalTurnPlanner {
         let rawSteps = object["steps"] as? [[String: Any]] ?? []
         let steps: [AgentStep] = rawSteps.compactMap { item in
             guard let name = item["tool"] as? String, let tool = AgentTool(rawValue: name) else { return nil }
-            let arguments = (item["arguments"] as? [String: String]) ?? [:]
-            let irreversible = item["irreversible"] as? Bool ?? IrreversibleAction.matches(original)
+            // Numbers and booleans are common in model JSON; keep them as text.
+            let arguments = ((item["arguments"] as? [String: Any]) ?? [:]).compactMapValues { value -> String? in
+                if let text = value as? String { return text }
+                return (value as? NSNumber)?.stringValue
+            }
+            // The model may add a confirmation but can never remove one.
+            let irreversible = (item["irreversible"] as? Bool ?? false)
+                || IrreversibleAction.matches(original)
+                || arguments.values.contains { IrreversibleAction.matches($0) }
+                || tool == .appleScript
+                || tool == .shell && !ShellPolicy.isReadOnly(arguments["command"] ?? "")
+                || tool == .files && ["delete", "trash", "remove"].contains(arguments["action"] ?? "")
             return AgentStep(tool: tool, arguments: arguments, irreversible: irreversible && tool != .chat)
         }
         if let clarification, !clarification.isEmpty, steps.isEmpty {

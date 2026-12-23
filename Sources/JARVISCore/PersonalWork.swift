@@ -45,6 +45,17 @@ public enum PersonalWorkIntent: Equatable, Sendable {
                 if seconds <= 2_592_000, !task.isEmpty, task.count <= 300 { return .reminder(seconds, task) }
             }
         }
+        // "minn meg på å ringe mamma om 20 minutter", "minn meg om 20 minutter på å ringe mamma"
+        let units = "(sekund(?:er)?|minutt(?:er)?|min|timer?|dag(?:er)?|seconds?|minutes?|hours?|days?)"
+        let spoken = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!? "))
+        var spokenReminder: (task: String, amount: String, unit: String)?
+        if let m = TextPattern.captures("^minn meg (?:på )?om ([0-9]{1,4}) " + units + " (?:på )?(?:at |å )?(.+)$", in: spoken) {
+            spokenReminder = (m[3], m[1], m[2])
+        } else if let m = TextPattern.captures("^(?:minn meg på (?:at |å )?|remind me to )(.+) (?:om|in) ([0-9]{1,4}) " + units + "$", in: spoken) {
+            spokenReminder = (m[1], m[2], m[3])
+        }
+        if let found = spokenReminder, let seconds = TextPattern.seconds(found.amount, unit: found.unit),
+           seconds <= 2_592_000, found.task.count <= 300 { return .reminder(seconds, found.task) }
         if ["organize my downloads", "organize my downloads folder", "organise my downloads", "organise my downloads folder", "preview downloads organization"].contains(command) { return .organizeDownloads }
         if ["apply downloads plan", "organize downloads now"].contains(command) { return .applyDownloads }
         if ["help with my screen", "help me with what's on my screen", "help me with my screen", "what should i do on this screen"].contains(command) { return .screenHelp }

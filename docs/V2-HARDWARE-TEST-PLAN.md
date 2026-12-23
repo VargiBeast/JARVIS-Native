@@ -4,15 +4,14 @@ CI can compile, run rule tests and package the app. These checks need the Mac St
 
 ## Install and updates
 
-- [ ] Install 1.3.0, then opt into pre-releases and update to 2.0.0.
-- [ ] Confirm a stable-channel Mac does **not** offer 2.0.0 until pre-releases are enabled.
+- [ ] Install 1.2.1, choose **Check for Updates** and update to 2.0.0.
 - [ ] After a signed update, confirm Accessibility, Screen Recording, Microphone and Camera stay granted.
 - [ ] Confirm Gatekeeper does not ask again after an in-place update.
 
 ## Awareness
 
-- [ ] With a meeting 10 minutes away and Safari frontmost, JARVIS offers to open the presentation.
-- [ ] During the meeting, Focus, screen sharing and quiet hours, JARVIS stays quiet.
+- [ ] With a meeting 10 minutes away, JARVIS offers a brief, and yes prepares it.
+- [ ] During the meeting, JARVIS screen sharing and quiet hours, JARVIS stays quiet.
 - [ ] Say **yes**, **no**, and **ikke nå**. Yes runs the action; not now snoozes.
 - [ ] Open Awareness and confirm each row says why JARVIS spoke or stayed quiet.
 - [ ] Reset learning and confirm scores return to defaults.
@@ -31,12 +30,17 @@ CI can compile, run rule tests and package the app. These checks need the Mac St
 
 ## Agent
 
+- [ ] Press the emergency stop, ask JARVIS to open an app, and confirm it refuses until you press Reset stop.
+- [ ] Sleep and wake the Mac, then confirm JARVIS can open an app without a reset.
+- [ ] Rename a test file by voice, say **undo that**, and confirm the old name returns.
+- [ ] Trash a test file by voice, confirm it asks first, then say **undo that**.
+
 - [ ] Run a two-step task, force the second step to fail, and confirm JARVIS reports the failure and undoes the reversible first step.
 - [ ] Open an arbitrary https page and click a labeled control.
 
 ## Everywhere
 
-- [ ] Pair the iPhone, enable Everywhere, send a request on the local network, and hear or read the Mac reply.
+- [ ] Pair the iPhone, enable Everywhere, send a request on the local network, and confirm the iPhone shows the real answer, not only “Working on that”.
 - [ ] Revoke pairing and confirm the Mac rejects the next request.
 - [ ] If using Watch or AirPods, dictate through the iPhone and confirm the Mac still answers.
 - [ ] On a Tailscale or other overlay network, confirm the documented remote path or record that Bonjour did not cross it.

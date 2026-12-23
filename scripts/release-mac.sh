@@ -36,7 +36,11 @@ if [[ -n "${APPLE_CERTIFICATE_BASE64:-}${APPLE_CERTIFICATE_PASSWORD:-}${APPLE_ID
   signing=notarized
   umask 022
 elif [[ -n "${JARVIS_SIGNING_P12_BASE64:-}" && -n "${JARVIS_SIGNING_P12_PASSWORD:-}" ]]; then
-  eval "$(bash scripts/import-signing-identity.sh)"
+  # Assign first: `eval "$(...)"` would hide a failed import and ship an ad-hoc
+  # build labelled as signed.
+  signing_env="$(bash scripts/import-signing-identity.sh)"
+  eval "$signing_env"
+  [[ "${JARVIS_SELFSIGN_IDENTITY:-}" =~ ^[a-fA-F0-9]{40}$ ]] || { echo 'Persistent signing identity was not imported.' >&2; exit 1; }
   export JARVIS_SELFSIGN_IDENTITY JARVIS_SIGNING_KEYCHAIN
   signing=selfsigned
   echo '::notice::Using the persistent JARVIS signing identity so updates keep the same designated requirement.'

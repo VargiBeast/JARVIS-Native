@@ -22,6 +22,7 @@ public final class TeachModeService {
         steps = []
         narration = []
         #if os(macOS)
+        if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
             Task { @MainActor in self?.capture(event) }
         }
@@ -76,7 +77,15 @@ public final class TeachModeService {
                 elementLabel: label,
                 fallbackPoint: ScreenPoint(x: point.x, y: point.y)
             ))
-        } else if event.type == .keyDown, let chars = event.characters, !chars.isEmpty {
+        } else if event.type == .keyDown, let chars = event.characters, !chars.isEmpty,
+                  event.modifierFlags.isDisjoint(with: [.command, .control]) {
+            // Merge a run of keys into one step so replay types the phrase once.
+            if let last = steps.last, last.intent == "type", last.appBundleID == app?.bundleIdentifier {
+                let typed = last.typedText ?? ""
+                steps[steps.count - 1].typedText = chars == "\u{7F}" ? String(typed.dropLast()) : typed + chars
+                return
+            }
+            guard chars != "\u{7F}" else { return }
             steps.append(.init(intent: "type", appBundleID: app?.bundleIdentifier, appName: app?.localizedName, typedText: chars))
         }
     }

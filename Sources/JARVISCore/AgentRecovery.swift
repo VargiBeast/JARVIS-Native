@@ -25,15 +25,21 @@ public enum AgentRecovery {
         }
     }
 
+    /// Used only when this step is what launched the app. Quitting is polite:
+    /// macOS still asks about unsaved work, and windows that were already open
+    /// are never closed.
     public static func undo(for step: AgentStep) -> AgentStep? {
         switch step.tool {
         case .openApp:
-            return AgentStep(tool: .appleScript, arguments: ["source": "tell application \"System Events\" to keystroke \"w\" using command down"])
-        case .browser:
-            return AgentStep(tool: .appleScript, arguments: ["source": "tell application \"System Events\" to keystroke \"[\" using command down"])
+            return AgentStep(tool: .openApp, arguments: ["app": step.arguments["app"] ?? "", "action": "quit"])
         default:
             return nil
         }
+    }
+
+    /// Reversible changes from one request, newest first.
+    public static func undoPlan(outcomes: [AgentOutcome]) -> [AgentStep] {
+        outcomes.reversed().compactMap { $0.succeeded ? $0.undo : nil }
     }
 
     public static func checkpoint(_ step: AgentStep) -> AgentCheckpoint {

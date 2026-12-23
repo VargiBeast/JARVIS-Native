@@ -20,6 +20,17 @@ public enum SemanticInterpreter {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .stop)])
         }
 
+        let command = TextPattern.withoutPoliteness(lower)
+        if ["undo", "undo that", "undo it", "undo the last action", "angre", "angre det", "angre det siste"].contains(command) {
+            return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .undo)])
+        }
+        if ["catch me up", "what did i miss", "what have i missed", "hva har jeg gått glipp av", "hva gikk jeg glipp av", "oppdater meg"].contains(command) {
+            return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .catchUp)])
+        }
+        if lower.contains("clipboard") || lower.contains("utklippstavle") || lower.contains("what i copied") || lower.contains("det jeg kopierte") {
+            return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .clipboard)])
+        }
+
         if let teach = teachTurn(original: original, normalized: normalized, lower: lower, words: words) {
             return teach
         }
@@ -50,17 +61,19 @@ public enum SemanticInterpreter {
             }
             steps.append(.init(tool: .openApp, arguments: ["app": app]))
         }
-        if let file = fileTarget(lower, words, focus: focus) {
+        if let rename = FileReference.rename(in: normalized) {
+            steps.append(.init(tool: .files, arguments: ["query": rename.from, "action": "rename", "name": rename.to]))
+        } else if let file = fileTarget(normalized, lower, focus: focus) {
             let irreversible = IrreversibleAction.matches(lower)
             steps.append(.init(tool: .files, arguments: ["query": file, "action": fileAction(lower)], irreversible: irreversible))
         }
-        if let command = shellCommand(lower) {
-            steps.append(.init(tool: .shell, arguments: ["command": command], irreversible: IrreversibleAction.matches(command)))
+        if let command = shellCommand(normalized) {
+            steps.append(.init(tool: .shell, arguments: ["command": command], irreversible: !ShellPolicy.isReadOnly(command)))
         }
-        if lower.contains("applescript") || lower.contains("kjør script") || lower.hasPrefix("osascript") {
-            steps.append(.init(tool: .appleScript, arguments: ["source": normalized], irreversible: IrreversibleAction.matches(lower)))
+        if let source = appleScriptSource(normalized) {
+            steps.append(.init(tool: .appleScript, arguments: ["source": source], irreversible: true))
         }
-        if let shortcut = shortcutName(lower) {
+        if let shortcut = shortcutName(normalized) {
             steps.append(.init(tool: .shortcut, arguments: ["name": shortcut]))
         }
         if let click = clickTarget(lower, focus: focus) {
@@ -69,7 +82,7 @@ public enum SemanticInterpreter {
         if let typed = typeText(normalized) {
             steps.append(.init(tool: .axType, arguments: ["text": typed], irreversible: IrreversibleAction.matches(typed)))
         }
-        if let site = browserTarget(lower) {
+        if let site = browserTarget(normalized) {
             steps.append(.init(tool: .browser, arguments: ["target": site]))
         }
         if isObserve(lower, words) {
@@ -109,7 +122,8 @@ public enum SemanticInterpreter {
         if ["watch what i do", "watch me", "start teach mode", "teach mode", "se hva jeg gjør", "se hva jeg gjor", "følg med", "folg med"].contains(where: { lower.contains($0) }) {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .teachStart)])
         }
-        if ["stop watching", "that's the skill", "thats the skill", "done teaching", "ferdig", "stopp undervisning"].contains(where: { lower.contains($0) }) {
+        if ["stop watching", "that's the skill", "thats the skill", "done teaching", "stopp undervisning"].contains(where: { lower.contains($0) })
+            || ["ferdig", "jeg er ferdig", "i'm done", "im done"].contains(TextPattern.withoutPoliteness(lower)) {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .teachStop)])
         }
         if ["list skills", "my skills", "learned skills", "hvilke skills", "vis skills", "hva har du lært", "hva har du laert"].contains(where: { lower.contains($0) }) {
@@ -128,8 +142,10 @@ public enum SemanticInterpreter {
     }
 
     private static func isCalendar(_ lower: String, _ words: Set<String>) -> Bool {
-        let calendarWords = ["calendar", "kalender", "agenda", "schedule", "avtale", "avtaler", "møte", "mote", "møter", "meeting", "meetings", "appointment", "appointments", "events", "event"]
-        if calendarWords.contains(where: { words.contains($0) || lower.contains($0) }) { return true }
+        // Word starts cover Norwegian endings without matching "prevent" or "remote".
+        let stems = ["calendar", "kalender", "agenda", "schedule", "avtale", "møte", "meeting", "appointment"]
+        if words.contains(where: { word in stems.contains { word.hasPrefix($0) } }) { return true }
+        if !words.isDisjoint(with: ["event", "events", "mote"]) { return true }
         let time = datePhrase(lower) != nil
         let ask = ["har jeg noe", "hva skjer", "am i free", "er jeg ledig", "er jeg opptatt", "what's on", "whats on", "anything on", "anything", "do i have", "i have", "har jeg", "ledig i", "opptatt i", "free tomorrow", "free today", "noe"]
         return time && ask.contains(where: { lower.contains($0) })
@@ -173,6 +189,7 @@ public enum SemanticInterpreter {
             if ["it", "that", "den", "det", "the other one", "den andre"].contains(target) {
                 return resolveReference(target, focus: focus) ?? "?"
             }
+            if target.hasPrefix("http://") || target.hasPrefix("https://") { return nil }
             if !target.isEmpty && !["inbox", "calendar", "camera", "settings", "kalender"].contains(target) {
                 return target
             }
@@ -186,15 +203,16 @@ public enum SemanticInterpreter {
         return nil
     }
 
-    private static func fileTarget(_ lower: String, _ words: Set<String>, focus: ConversationFocus) -> String? {
+    private static func fileTarget(_ normalized: String, _ lower: String, focus: ConversationFocus) -> String? {
+        let named = FileReference.name(in: normalized)
         if lower.contains("find file") || lower.contains("finn fil") || lower.contains("where is") && lower.contains("file") {
-            return lower
+            return named ?? TextPattern.captures(#"(?:find file|finn fil(?:en)?)(?: named| called| som heter)?\s+(.+)$"#, in: normalized)?[1] ?? lower
         }
-        if IrreversibleAction.matches(lower) && (lower.contains("file") || lower.contains("fil") || lower.contains("folder") || lower.contains("mappe") || focus.lastFile != nil) {
-            return focus.lastFile ?? lower
+        if IrreversibleAction.matches(lower) && (lower.contains("file") || lower.contains("fil") || lower.contains("folder") || lower.contains("mappe") || focus.lastFile != nil || named != nil) {
+            return named ?? focus.lastFile ?? lower
         }
-        if lower.contains("rename") || lower.contains("endre navn") || lower.contains("move ") || lower.contains("flytt ") {
-            return focus.lastFile ?? lower
+        if lower.hasPrefix("rename ") || lower.hasPrefix("endre navn") || lower.hasPrefix("move ") || lower.hasPrefix("flytt ") {
+            return named ?? focus.lastFile ?? lower
         }
         return nil
     }
@@ -206,16 +224,29 @@ public enum SemanticInterpreter {
         return "find"
     }
 
-    private static func shellCommand(_ lower: String) -> String? {
-        for prefix in ["run ", "kjør ", "kjor ", "shell ", "terminal "] where lower.hasPrefix(prefix) {
-            return String(lower.dropFirst(prefix.count))
+    private static func shellCommand(_ text: String) -> String? {
+        for prefix in ["shell ", "terminal ", "run command ", "kjør kommando "] where text.lowercased().hasPrefix(prefix) {
+            return String(text.dropFirst(prefix.count))
+        }
+        // "run ls -la" is a command; "run the backup" and "run my routine" are not.
+        let tools: Set<String> = ["ls", "pwd", "date", "whoami", "uptime", "df", "du", "ps", "git", "brew", "python3", "node", "npm", "swift", "make", "open", "ping", "curl", "rm", "mv", "cp", "mkdir", "touch", "killall", "sudo"]
+        for prefix in ["run ", "kjør "] where text.lowercased().hasPrefix(prefix) {
+            let command = String(text.dropFirst(prefix.count))
+            if let first = command.split(separator: " ").first, tools.contains(first.lowercased()) { return command }
         }
         return nil
     }
 
-    private static func shortcutName(_ lower: String) -> String? {
-        for prefix in ["run shortcut ", "kjør snarvei ", "shortcuts "] where lower.hasPrefix(prefix) {
-            return String(lower.dropFirst(prefix.count))
+    private static func appleScriptSource(_ text: String) -> String? {
+        for prefix in ["run applescript ", "kjør applescript ", "osascript "] where text.lowercased().hasPrefix(prefix) {
+            return String(text.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    private static func shortcutName(_ text: String) -> String? {
+        for prefix in ["run shortcut ", "run the shortcut ", "kjør snarvei ", "kjør snarveien ", "shortcuts "] where text.lowercased().hasPrefix(prefix) {
+            return String(text.dropFirst(prefix.count))
         }
         return nil
     }
@@ -237,14 +268,11 @@ public enum SemanticInterpreter {
         return nil
     }
 
-    private static func browserTarget(_ lower: String) -> String? {
-        if lower.contains("search google") || lower.contains("søk på google") || lower.hasPrefix("google ") {
-            return lower
-        }
-        if lower.hasPrefix("go to ") || lower.hasPrefix("gå til ") || lower.hasPrefix("open https") {
-            return lower
-        }
-        return nil
+    private static func browserTarget(_ text: String) -> String? {
+        let lower = text.lowercased()
+        let search = lower.contains("search google") || lower.contains("søk på google") || lower.hasPrefix("google ")
+        let visit = ["go to ", "gå til ", "open https://", "open http://"].contains { lower.hasPrefix($0) }
+        return search || visit ? text : nil
     }
 
     private static func skillReplayName(_ lower: String, _ words: Set<String>, focus: ConversationFocus) -> String? {

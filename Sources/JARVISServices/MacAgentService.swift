@@ -8,20 +8,27 @@ import ApplicationServices
 /// Executes interpreted Mac tools. Irreversible steps are not run here;
 /// the runtime asks for a spoken or typed confirmation first.
 public actor MacAgentService {
-    public init() {}
+    private let home: URL
+    private let commandTimeout: TimeInterval
 
-    public func run(_ step: AgentStep) async -> String {
+    public init(home: URL? = nil, commandTimeout: TimeInterval = 30) {
+        self.home = home ?? FileManager.default.homeDirectoryForCurrentUser
+        self.commandTimeout = commandTimeout
+    }
+
+    public func run(_ step: AgentStep) async -> AgentOutcome {
         switch step.tool {
         case .openApp:
-            return openApp(step.arguments["app"] ?? "")
+            let name = step.arguments["app"] ?? ""
+            return step.arguments["action"] == "quit" ? quitApp(name) : await openApp(name)
         case .files:
             return files(step)
         case .shell:
-            return shell(step.arguments["command"] ?? "")
+            return await runProcess("/bin/zsh", arguments: ["-lc", step.arguments["command"] ?? ""])
         case .appleScript:
-            return appleScript(step.arguments["source"] ?? "")
+            return await runProcess("/usr/bin/osascript", arguments: ["-e", step.arguments["source"] ?? ""])
         case .shortcut:
-            return shortcut(step.arguments["name"] ?? "")
+            return await runProcess("/usr/bin/shortcuts", arguments: ["run", step.arguments["name"] ?? ""])
         case .axClick:
             return click(step.arguments["label"] ?? "")
         case .axType:
@@ -29,102 +36,148 @@ public actor MacAgentService {
         case .browser:
             return browse(step.arguments["target"] ?? "")
         case .observe:
-            return observe()
+            return .init(observe())
         default:
-            return "That step is handled by the conversation runtime."
+            return .init("That step is handled by the conversation runtime.", succeeded: false)
         }
     }
 
-    private func openApp(_ name: String) -> String {
+    private func failure(_ message: String) -> AgentOutcome { .init(message, succeeded: false) }
+
+    private func openApp(_ name: String) async -> AgentOutcome {
         #if os(macOS)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "No app name was given." }
-        if let record = InstalledApps.resolveInstalled(trimmed) ?? InstalledApps.resolveInstalled(trimmed.capitalized) {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: record.bundleID) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                return "Opened \(record.name)."
+        guard !trimmed.isEmpty else { return failure("No app name was given.") }
+        let record = InstalledApps.resolveInstalled(trimmed)
+        let bundleID = record?.bundleID ?? trimmed
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return failure("I could not find an installed app named \(trimmed).")
+        }
+        let title = record?.name ?? trimmed
+        let wasRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+        // Wait for macOS to confirm the launch so a following step has a target.
+        let launched: Bool = await withCheckedContinuation { continuation in
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+                continuation.resume(returning: app != nil && error == nil)
             }
         }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmed) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            return "Opened \(trimmed)."
-        }
-        return "I could not find an installed app named \(trimmed)."
+        guard launched else { return failure("macOS could not open \(title).") }
+        let undo = wasRunning ? nil : AgentRecovery.undo(for: .init(tool: .openApp, arguments: ["app": bundleID]))
+        return .init("Opened \(title).", undo: undo)
         #else
-        return "App launch requires macOS."
+        return failure("App launch requires macOS.")
         #endif
     }
 
-    private func files(_ step: AgentStep) -> String {
-        let query = step.arguments["query"] ?? ""
-        let action = step.arguments["action"] ?? "find"
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        if action == "find" {
-            let matches = findFiles(query: query, under: home)
-            if matches.isEmpty { return "No matching files found." }
-            return "Found:\n" + matches.prefix(12).joined(separator: "\n")
-        }
-        guard let path = existingPath(query) else { return "I could not resolve that file." }
-        do {
-            if action == "delete" {
-                try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
-                return "Moved \(path) to Trash."
-            }
-            if action == "rename", let newName = step.arguments["name"], !newName.isEmpty {
-                let dest = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent(newName)
-                try FileManager.default.moveItem(at: URL(fileURLWithPath: path), to: dest)
-                return "Renamed to \(dest.path)."
-            }
-            return "File action \(action) is ready for \(path)."
-        } catch {
-            return error.localizedDescription
-        }
-    }
-
-    private func findFiles(query: String, under root: URL) -> [String] {
-        let needle = query.lowercased()
-        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
-        var hits: [String] = []
-        for case let url as URL in enumerator {
-            if hits.count >= 20 { break }
-            if url.lastPathComponent.lowercased().contains(needle) || needle.contains(url.lastPathComponent.lowercased()) {
-                hits.append(url.path)
-            }
-        }
-        return hits
-    }
-
-    private func existingPath(_ query: String) -> String? {
-        if FileManager.default.fileExists(atPath: query) { return query }
-        return findFiles(query: query, under: FileManager.default.homeDirectoryForCurrentUser).first
-    }
-
-    private func shell(_ command: String) -> String {
-        runProcess("/bin/zsh", arguments: ["-lc", command])
-    }
-
-    private func appleScript(_ source: String) -> String {
-        runProcess("/usr/bin/osascript", arguments: ["-e", source])
-    }
-
-    private func shortcut(_ name: String) -> String {
-        runProcess("/usr/bin/shortcuts", arguments: ["run", name])
-    }
-
-    private func browse(_ target: String) -> String {
+    private func quitApp(_ bundleID: String) -> AgentOutcome {
         #if os(macOS)
-        let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? target
-        let url: URL?
-        if target.contains("http") {
-            url = URL(string: target.split(separator: " ").last.map(String.init) ?? target)
-        } else {
-            url = URL(string: "https://www.google.com/search?q=\(encoded)")
-        }
-        guard let url else { return "I could not build that web address." }
-        NSWorkspace.shared.open(url)
-        return "Opened \(url.absoluteString)."
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard let app = running.first else { return .init("That app is already closed.") }
+        let title = app.localizedName ?? bundleID
+        return app.terminate() ? .init("Asked \(title) to quit.") : failure("\(title) did not accept the quit request.")
         #else
-        return "Browser actions require macOS."
+        return failure("App control requires macOS.")
+        #endif
+    }
+
+    // MARK: Files
+
+    private func files(_ step: AgentStep) -> AgentOutcome {
+        let query = (step.arguments["query"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = step.arguments["action"] ?? "find"
+        guard !query.isEmpty else { return failure("No file name was given.") }
+        if action == "find" {
+            let matches = search(limit: 12) { $0.lowercased().contains(query.lowercased()) }.paths
+            return matches.isEmpty ? .init("No matching files found.") : .init("Found:\n" + matches.joined(separator: "\n"))
+        }
+        if action == "restore" { return restore(step) }
+        // Changes need one exact file. A similar name is never good enough.
+        let path: String
+        switch exactFile(query) {
+        case .success(let found): path = found
+        case .failure(let problem): return failure(problem.message)
+        }
+        let source = URL(fileURLWithPath: path)
+        do {
+            switch action {
+            case "delete":
+                var trashed: NSURL?
+                try FileManager.default.trashItem(at: source, resultingItemURL: &trashed)
+                let undo = (trashed?.path).map { AgentStep(tool: .files, arguments: ["query": $0, "action": "restore", "to": path]) }
+                return .init("Moved \(path) to the Trash.", undo: undo)
+            case "rename":
+                guard let newName = step.arguments["name"], PersonalJob.safeFilename(newName) else {
+                    return failure("Say the new name too, for example: rename report.pdf to final.pdf.")
+                }
+                let destination = source.deletingLastPathComponent().appendingPathComponent(newName)
+                guard !FileManager.default.fileExists(atPath: destination.path) else { return failure("\(newName) already exists there. Nothing was changed.") }
+                try FileManager.default.moveItem(at: source, to: destination)
+                return .init("Renamed \(source.lastPathComponent) to \(newName).",
+                             undo: AgentStep(tool: .files, arguments: ["query": destination.path, "action": "restore", "to": path]))
+            default:
+                return failure("I can find, rename or trash files, but not \(action) them.")
+            }
+        } catch {
+            return failure(error.localizedDescription)
+        }
+    }
+
+    private func restore(_ step: AgentStep) -> AgentOutcome {
+        guard let from = step.arguments["query"], let to = step.arguments["to"] else { return failure("Nothing to restore.") }
+        guard !FileManager.default.fileExists(atPath: to) else { return failure("\(to) already exists, so nothing was restored.") }
+        do {
+            try FileManager.default.moveItem(atPath: from, toPath: to)
+            return .init("Restored \(to).")
+        } catch { return failure(error.localizedDescription) }
+    }
+
+    private struct FileProblem: Error { let message: String }
+
+    private func exactFile(_ query: String) -> Result<String, FileProblem> {
+        let expanded = query.hasPrefix("~/") ? home.path + String(query.dropFirst(1)) : query
+        if expanded.hasPrefix("/") {
+            return FileManager.default.fileExists(atPath: expanded) ? .success(expanded) : .failure(.init(message: "There is no file at \(expanded)."))
+        }
+        let result = search(limit: 2) { $0.lowercased() == query.lowercased() }
+        if result.paths.count > 1 {
+            return .failure(.init(message: "Several files are named \(query). Give me the full path:\n" + result.paths.joined(separator: "\n")))
+        }
+        guard let only = result.paths.first else {
+            return .failure(.init(message: "I could not find a file named exactly “\(query)”. Nothing was changed."))
+        }
+        guard result.complete else {
+            return .failure(.init(message: "I could not check every folder, so give me the full path. I found \(only)."))
+        }
+        return .success(only)
+    }
+
+    /// Bounded walk of the visible home folder. Library and app bundles are skipped.
+    private func search(limit: Int, matching: (String) -> Bool) -> (paths: [String], complete: Bool) {
+        guard let enumerator = FileManager.default.enumerator(at: home, includingPropertiesForKeys: nil,
+                                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return ([], false) }
+        let deadline = Date().addingTimeInterval(4)
+        let library = home.appendingPathComponent("Library").path
+        var hits: [String] = [], visited = 0
+        while let url = enumerator.nextObject() as? URL {
+            visited += 1
+            if visited % 256 == 0, Task.isCancelled || Date() > deadline { return (hits, false) }
+            if url.path == library || url.lastPathComponent == "node_modules" { enumerator.skipDescendants(); continue }
+            if matching(url.lastPathComponent) {
+                hits.append(url.path)
+                if hits.count >= limit { return (hits, false) }
+            }
+        }
+        return (hits, true)
+    }
+
+    // MARK: Screen
+
+    private func browse(_ target: String) -> AgentOutcome {
+        #if os(macOS)
+        guard let url = BrowserTarget.url(for: target) else { return failure("I could not build that web address.") }
+        return NSWorkspace.shared.open(url) ? .init("Opened \(url.absoluteString).") : failure("macOS could not open \(url.absoluteString).")
+        #else
+        return failure("Browser actions require macOS.")
         #endif
     }
 
@@ -137,71 +190,91 @@ public actor MacAgentService {
         #endif
     }
 
-    private func click(_ label: String) -> String {
+    private func click(_ label: String) -> AgentOutcome {
         #if os(macOS)
-        guard AXIsProcessTrusted() else { return "Accessibility permission is required to click UI elements." }
-        guard let app = NSWorkspace.shared.frontmostApplication else { return "No frontmost app." }
+        guard !label.isEmpty else { return failure("No control name was given.") }
+        guard AXIsProcessTrusted() else { return failure("Accessibility permission is required to click UI elements.") }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return failure("No frontmost app.") }
+        var partial: [AXUIElement] = [], visited = 0
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        if let element = findElement(label: label, in: root) {
-            let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
-            return result == .success ? "Pressed \(label)." : "Found \(label) but could not press it."
+        let exact = findElement(label: label, in: root, depth: 0, visited: &visited, partial: &partial)
+        // "Save" must not press "Don't Save": a partial match counts only when it is the only one.
+        guard let element = exact ?? (partial.count == 1 ? partial[0] : nil) else {
+            return failure(partial.isEmpty ? "No control labeled \(label)." : "Several controls match \(label). Say the full label.")
         }
-        return "No accessibility element labeled \(label)."
+        return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+            ? .init("Pressed \(label).") : failure("Found \(label) but could not press it.")
         #else
-        return "UI control requires macOS."
+        return failure("UI control requires macOS.")
         #endif
     }
 
-    private func typeText(_ text: String) -> String {
+    private func typeText(_ text: String) -> AgentOutcome {
         #if os(macOS)
-        guard AXIsProcessTrusted() else { return "Accessibility permission is required to type." }
-        for scalar in text.utf16 {
-            var value = scalar
+        guard AXIsProcessTrusted() else { return failure("Accessibility permission is required to type.") }
+        // One event per visible character keeps emoji and accents intact.
+        for character in text {
+            let units = Array(String(character).utf16)
             guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { continue }
-            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &value)
-            up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &value)
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return failure("Typing was interrupted.") }
+            down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
         }
-        return "Typed \(text.count) characters."
+        return .init("Typed \(text.count) characters.")
         #else
-        return "Typing requires macOS."
+        return failure("Typing requires macOS.")
         #endif
     }
 
     #if os(macOS)
-    private func findElement(label: String, in element: AXUIElement, depth: Int = 0) -> AXUIElement? {
-        guard depth < 12 else { return nil }
-        var titleValue: AnyObject?
-        AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleValue)
-        if let title = titleValue as? String, title.localizedCaseInsensitiveContains(label) { return element }
-        var childrenValue: AnyObject?
-        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenValue)
-        for child in (childrenValue as? [AXUIElement]) ?? [] {
-            if let found = findElement(label: label, in: child, depth: depth + 1) { return found }
+    private func findElement(label: String, in element: AXUIElement, depth: Int, visited: inout Int, partial: inout [AXUIElement]) -> AXUIElement? {
+        guard depth < 12, visited < 4000 else { return nil }
+        visited += 1
+        for attribute in [kAXTitleAttribute, kAXDescriptionAttribute] {
+            var value: AnyObject?
+            AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+            guard depth > 0, let text = value as? String, !text.isEmpty else { continue }
+            if text.caseInsensitiveCompare(label) == .orderedSame { return element }
+            if text.localizedCaseInsensitiveContains(label) { partial.append(element); break }
+        }
+        var children: AnyObject?
+        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+        for child in (children as? [AXUIElement]) ?? [] {
+            if let found = findElement(label: label, in: child, depth: depth + 1, visited: &visited, partial: &partial) { return found }
         }
         return nil
     }
     #endif
 
-    private func runProcess(_ launchPath: String, arguments: [String]) -> String {
+    /// Output goes to a private file, so a chatty command cannot fill a pipe and hang.
+    private func runProcess(_ launchPath: String, arguments: [String]) async -> AgentOutcome {
+        guard arguments.last?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return failure("Nothing to run.") }
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis-run-" + UUID().uuidString)
+        guard FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let output = try? FileHandle(forWritingTo: log) else { return failure("Could not prepare the command.") }
+        defer { try? output.close(); try? FileManager.default.removeItem(at: log) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
-        let output = Pipe()
-        let error = Pipe()
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
-        process.standardError = error
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = output.fileHandleForReading.readDataToEndOfFile() + error.fileHandleForReading.readDataToEndOfFile()
-            let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if process.terminationStatus == 0 { return text.isEmpty ? "Done." : String(text.prefix(2000)) }
-            return text.isEmpty ? "Command failed with status \(process.terminationStatus)." : String(text.prefix(2000))
-        } catch {
-            return error.localizedDescription
+        process.standardError = output
+        do { try process.run() } catch { return failure(error.localizedDescription) }
+        let deadline = Date().addingTimeInterval(commandTimeout)
+        while process.isRunning {
+            if Task.isCancelled || Date() > deadline {
+                process.terminate()
+                return failure(Task.isCancelled ? "Stopped." : "Stopped after \(Int(commandTimeout)) seconds.")
+            }
+            try? await Task.sleep(for: .milliseconds(40))
         }
+        let reader = try? FileHandle(forReadingFrom: log)
+        let data = (try? reader?.read(upToCount: 8000)) ?? nil
+        try? reader?.close()
+        let text = String(decoding: data ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if process.terminationStatus == 0 { return .init(text.isEmpty ? "Done." : String(text.prefix(2000))) }
+        return failure(text.isEmpty ? "Command failed with status \(process.terminationStatus)." : String(text.prefix(2000)))
     }
 }

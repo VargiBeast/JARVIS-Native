@@ -50,6 +50,8 @@ final class PhoneLink: ObservableObject {
     private var transitionTask: Task<Void, Never>?
     private var connection: NWConnection?
     private var remoteBrowser: NWBrowser?
+    private var remoteTimeout: Task<Void, Never>?
+    private var remoteToken = UUID()
     private var deadline: Task<Void, Never>?
     private var retry = BatteryRetry()
     private var nextAttempt = Date.distantPast
@@ -227,6 +229,15 @@ final class PhoneLink: ObservableObject {
         let transcript = remoteText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard paired, !transcript.isEmpty, let key = DevicePairing.loadSecret(account: "phone") else { return }
         remoteReply = "Sending to the Mac…"
+        let token = UUID()
+        remoteToken = token
+        remoteTimeout?.cancel()
+        remoteTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(95)) } catch { return }
+            guard let self, self.remoteToken == token else { return }
+            self.remoteBrowser?.cancel()
+            self.remoteReply = "No answer from the Mac. Check that JARVIS is running there, Everywhere is on, and both devices share a network."
+        }
         let parameters = NWParameters.tcp
         remoteBrowser?.cancel()
         let browser = NWBrowser(for: .bonjour(type: EverywhereProtocol.bonjourType, domain: "local."), using: parameters)
@@ -239,7 +250,7 @@ final class PhoneLink: ObservableObject {
             connection.receive(minimumIncompleteLength: 32, maximumLength: 32) { challenge, _, _, error in
                 guard error == nil, let challenge, challenge.count == 32,
                       let request = try? EverywhereProtocol.sealRequest(.init(deviceID: UUID(), transcript: transcript), challenge: challenge, secret: key) else {
-                    Task { @MainActor in self?.remoteReply = "The Mac did not accept the voice request." }
+                    Task { @MainActor in self?.finishRemote(token, "The Mac did not accept the voice request.") }
                     connection.cancel(); return
                 }
                 let length = UInt32(request.count)
@@ -249,11 +260,10 @@ final class PhoneLink: ObservableObject {
                     connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { header, _, _, error in
                         guard error == nil, let header, header.count == 4 else { connection.cancel(); return }
                         let size = header.reduce(0) { ($0 << 8) | Int($1) }
+                        guard (28...12_000).contains(size) else { connection.cancel(); return }
                         connection.receive(minimumIncompleteLength: size, maximumLength: size) { payload, _, _, error in
                             let reply = payload.flatMap { try? EverywhereProtocol.openReply($0, challenge: challenge, secret: key) }
-                            Task { @MainActor in
-                                self?.remoteReply = reply?.text ?? "No authenticated reply from the Mac."
-                            }
+                            Task { @MainActor in self?.finishRemote(token, reply?.text ?? "No authenticated reply from the Mac.") }
                             connection.cancel()
                         }
                     }
@@ -261,6 +271,11 @@ final class PhoneLink: ObservableObject {
             }
         }
         browser.start(queue: .global(qos: .utility))
+    }
+
+    private func finishRemote(_ token: UUID, _ text: String) {
+        guard remoteToken == token else { return }
+        remoteTimeout?.cancel(); remoteReply = text
     }
 
     func sendBattery(force: Bool = true) {

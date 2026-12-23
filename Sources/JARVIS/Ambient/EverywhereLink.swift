@@ -6,7 +6,7 @@ import JARVISCore
 /// the Mac runs it through the existing assistant and returns a sealed reply.
 @MainActor
 final class EverywhereLink {
-    var onTranscript: ((String) -> String)?
+    var onTranscript: ((String) async -> String)?
     private var listener: NWListener?
     private weak var battery: BatteryLink?
 
@@ -36,6 +36,8 @@ final class EverywhereLink {
         let keys = battery.registrations.compactMap { DevicePairing.loadSecret(account: $0.account) }
         guard !keys.isEmpty, let challenge = try? DevicePairing.challenge() else { connection.cancel(); return }
         connection.start(queue: .global(qos: .utility))
+        // A silent peer must not hold a connection open forever.
+        Task { try? await Task.sleep(for: .seconds(100)); connection.cancel() }
         connection.send(content: challenge, completion: .contentProcessed { [weak self] error in
             guard error == nil else { connection.cancel(); return }
             connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { data, _, _, error in
@@ -55,7 +57,10 @@ final class EverywhereLink {
                         guard let self, error == nil, let request, !request.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                             connection.cancel(); return
                         }
-                        let text = self.onTranscript?(String(request.transcript.prefix(2000))) ?? "JARVIS received that."
+                        // Reject stale or misdated requests in addition to the one-use challenge.
+                        guard abs(request.sentAt.timeIntervalSinceNow) < 300 else { connection.cancel(); return }
+                        let answer = await self.onTranscript?(String(request.transcript.prefix(2000))) ?? "JARVIS received that."
+                        let text = String(answer.prefix(1800))
                         let secret = keys.first { (try? EverywhereProtocol.openRequest(payload ?? Data(), challenge: challenge, secret: $0)) != nil }
                         if let secret, let sealed = try? EverywhereProtocol.sealReply(.init(text: text), challenge: challenge, secret: secret) {
                             let length = UInt32(sealed.count)
