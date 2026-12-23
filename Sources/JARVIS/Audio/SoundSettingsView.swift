@@ -7,7 +7,7 @@ struct SoundSettingsView: View {
     @ObservedObject var sounds: Soundscape
     @State private var selectedSound = "startup"
 
-    private let samples = ["startup", "ambient"] + InterfaceSoundCue.allCases.map(\.rawValue)
+    private let samples = InterfaceSoundAssets.names
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -21,8 +21,6 @@ struct SoundSettingsView: View {
                 volume("Startup", value: $sounds.preferences.startupVolume)
                 Toggle("Interface feedback", isOn: $sounds.preferences.effectsEnabled)
                 volume("Effects", value: $sounds.preferences.effectsVolume)
-                Toggle("Idle ambient score", isOn: $sounds.preferences.ambienceEnabled)
-                volume("Ambient", value: $sounds.preferences.ambienceVolume)
             }.disabled(!sounds.preferences.enabled)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
@@ -46,7 +44,6 @@ struct SoundSettingsView: View {
                         p.masterVolume = defaults.masterVolume
                         p.startupVolume = defaults.startupVolume
                         p.effectsVolume = defaults.effectsVolume
-                        p.ambienceVolume = defaults.ambienceVolume
                         sounds.preferences = p
                     }
                 }

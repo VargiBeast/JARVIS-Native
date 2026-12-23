@@ -539,7 +539,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .interface: "Startup animation, particles and visual quality."
-        case .sound: "Cinematic startup, ambient score, feedback and output testing."
+        case .sound: "Cinematic startup, feedback and output testing."
         case .voice: "Live conversation, microphone, speech and voice engines."
         case .provider: "Choose local Ollama or configure Gemini."
         case .performance: "Model speed, memory and response quality."

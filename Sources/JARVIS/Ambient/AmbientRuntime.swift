@@ -453,8 +453,6 @@ final class AmbientRuntime: ObservableObject {
         context.voiceBusy = continuousVoiceActive || capturingVoice || voice.status.phase == .speaking
         context.wakeEnabled = preferences.wakeEnabled
         context.phoneActive = sipPhone.inCall
-        context.working = contextualBusy || intelligence.isGenerating || camera.busy || approving ||
-            switchingToTarget || intelligence.autonomyProgress?.needsApproval == true
         context.launchFinished = appState.hasPresentedLaunch
         sounds.update(context)
     }

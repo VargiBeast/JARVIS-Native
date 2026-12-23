@@ -13,7 +13,6 @@ RATE = 48000
 TAU = 2 * math.pi
 BOOT_DURATION = 5.10
 BURST = 2.82
-LOOP = 24.0
 CUES = {"click": .115, "navigate": .27, "send": .32, "complete": .7,
         "notice": .55, "warning": .53, "dismiss": .23}
 
@@ -92,23 +91,6 @@ def startup_synth(t, duration, rng):
     fade = 1.0 if t < 4.4 else max(0.0, (duration - t) / 0.7)
     return (base_l + impact_l) * fade, (base_r + impact_r) * fade
 
-def ambient_synth(t, duration, rng):
-    # Evolving soft pads, seamless loop
-    # Slow evolving chords
-    c1 = 0.06 * math.sin(TAU * 110 * t) * (0.6 + 0.4 * math.sin(TAU * 0.08 * t))
-    c2 = 0.05 * math.sin(TAU * 165 * t * 1.001) * (0.7 + 0.3 * math.sin(TAU * 0.05 * t + 1))
-    c3 = 0.04 * math.sin(TAU * 220 * t * 0.999)
-    # Soft bass
-    bass = 0.08 * math.sin(TAU * 55 * t) * (0.5 + 0.5 * math.sin(TAU * 0.03 * t))
-    # Subtle stereo shimmer
-    shimmer = 0.015 * math.sin(TAU * 880 * t) * math.sin(TAU * 0.2 * t)
-    pan = 0.08 * math.sin(TAU * 0.15 * t)
-    l = c1 + c2 + c3 + bass + shimmer + pan
-    r = c1 + c2 + c3 + bass + shimmer - pan
-    # Soft loop crossfade at ends
-    edge = min(t / 0.8, (duration - t) / 0.8, 1.0)
-    return l * edge, r * edge
-
 def cue_synth(name, t, duration, rng):
     # Packaging checks require near-silent cue boundaries. Apply the attack
     # and release that were previously computed and then left unused.
@@ -140,16 +122,14 @@ def render_all(output: Path):
     print("Generating startup...", flush=True)
     l, r = generate_stereo(BOOT_DURATION, startup_synth)
     write_wav(output / "startup.wav", l, r, bits=24)
-    # Ambient
-    print("Generating ambient...", flush=True)
-    l, r = generate_stereo(LOOP, ambient_synth)
-    write_wav(output / "ambient.wav", l, r, bits=24)
+    # Remove the obsolete loop from incremental builds.
+    (output / "ambient.wav").unlink(missing_ok=True)
     # Cues
     for name, dur in CUES.items():
         print(f"Generating {name}...", flush=True)
         l, r = generate_stereo(dur, lambda t, d, rng: cue_synth(name, t, d, rng))
         write_wav(output / f"{name}.wav", l, r, bits=24)
-    expected = ["startup", "ambient", *CUES]
+    expected = ["startup", *CUES]
     missing = [name for name in expected if not (output / f"{name}.wav").is_file()]
     if missing:
         raise SystemExit("Sound pack incomplete: " + ", ".join(missing))

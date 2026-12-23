@@ -140,7 +140,7 @@ check("due background reminder marked ready", reminder.state == .ready)
 print("\(passed) passed, 0 failed")
 var soundPolicy = InterfaceSoundContext()
 soundPolicy.foreground = true; soundPolicy.visible = true; soundPolicy.launchFinished = true
-check("interface ambience only in foreground idle mode", soundPolicy.allowsAmbience)
+check("foreground interface effects after launch", soundPolicy.allowsEffects)
 soundPolicy.voiceBusy = true
 check("interface sounds never play during mic capture", !soundPolicy.allowsAudio)
 let soundScene = LiveSoundScene(available: true, observations: [

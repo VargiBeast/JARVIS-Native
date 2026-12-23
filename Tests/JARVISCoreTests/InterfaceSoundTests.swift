@@ -11,7 +11,6 @@ import Testing
     store.saveContinuousVoice(true)
     var p = InterfaceSoundPreferences()
     p.enabled = false
-    p.ambienceEnabled = false
     p.startupVolume = 2
     p.effectsVolume = -0.1
     p.masterVolume = 0.24
@@ -22,17 +21,14 @@ import Testing
     #expect(InterfaceSoundPreferences.level(.nan, fallback: 0.5) == 0.5)
 }
 
-@Test func soundPolicyStopsAudioDuringSpeechWakeAndPhoneAndOnlyLoopsWhenIdle() {
+@Test func soundPolicyStopsAudioDuringSpeechWakeAndPhone() {
     var c = InterfaceSoundContext()
     #expect(!c.allowsAudio)
     c.foreground = true; c.visible = true
     #expect(c.allowsAudio)
-    #expect(!c.allowsAmbience)
+    #expect(!c.allowsEffects)
     c.launchFinished = true
-    #expect(c.allowsEffects && c.allowsAmbience)
-    c.working = true
-    #expect(c.allowsEffects && !c.allowsAmbience)
-    c.working = false
+    #expect(c.allowsEffects)
     c.voiceBusy = true
     #expect(!c.allowsAudio)
     c.voiceBusy = false; c.wakeEnabled = true
@@ -72,6 +68,7 @@ import Testing
     let startup = resources.appendingPathComponent("startup.wav")
     try Data([1]).write(to: startup)
     #expect(InterfaceSoundAssets.locate("startup", appURL: app, resourceURL: nil, executableURL: nil) == startup)
+    #expect(!InterfaceSoundAssets.names.contains("ambient"))
     #expect(InterfaceSoundAssets.locate("ambient", appURL: app, resourceURL: nil, executableURL: nil) == nil)
     let dev = root.appendingPathComponent("debug")
     let bundle = dev.appendingPathComponent("JARVIS_JARVIS.bundle")
