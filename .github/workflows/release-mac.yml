@@ -87,6 +87,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          JARVIS_SIGNING_P12_BASE64: ${{ secrets.JARVIS_SIGNING_P12_BASE64 }}
+          JARVIS_SIGNING_P12_PASSWORD: ${{ secrets.JARVIS_SIGNING_P12_PASSWORD }}
         run: |
           bash scripts/release-mac.sh
           test -f "dist/JARVIS-${{ steps.version.outputs.version }}-arm64.dmg"
@@ -136,8 +138,10 @@ jobs:
           if [[ "$CHANNEL" == public ]]; then flags=(--latest); fi
           if [[ "$SIGNING" == notarized ]]; then
             echo '**Developer ID signed and Apple-notarized.**' > release-notes.md
+          elif [[ "$SIGNING" == selfsigned ]]; then
+            echo '**Signed with the persistent JARVIS identity. Not Apple-notarized. Updates keep the same designated requirement so previously granted permissions can remain.**' > release-notes.md
           else
-            echo '**Ad-hoc signed. Apple has not notarized this build. macOS may block it on first launch.**' > release-notes.md
+            echo '**Ad-hoc signed. Apple has not notarized this build. macOS may block it on first launch and treat updates as a new app.**' > release-notes.md
           fi
           echo >> release-notes.md
           cat "docs/RELEASE-$VERSION.md" >> release-notes.md

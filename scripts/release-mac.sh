@@ -35,10 +35,16 @@ if [[ -n "${APPLE_CERTIFICATE_BASE64:-}${APPLE_CERTIFICATE_PASSWORD:-}${APPLE_ID
   export JARVIS_SIGN_IDENTITY="$identity" JARVIS_NOTARY_PROFILE=jarvis-ci JARVIS_NOTARY_KEYCHAIN="$keychain"
   signing=notarized
   umask 022
+elif [[ -n "${JARVIS_SIGNING_P12_BASE64:-}" && -n "${JARVIS_SIGNING_P12_PASSWORD:-}" ]]; then
+  eval "$(bash scripts/import-signing-identity.sh)"
+  export JARVIS_SELFSIGN_IDENTITY JARVIS_SIGNING_KEYCHAIN
+  signing=selfsigned
+  echo '::notice::Using the persistent JARVIS signing identity so updates keep the same designated requirement.'
 else
-  echo '::warning::No Apple signing inputs configured. This build is ad-hoc signed and macOS may block first launch.'
+  echo '::warning::No stable signing identity configured. This build is ad-hoc signed, so macOS may treat the next update as a new app and ask for permissions again.'
 fi
 unset APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD
+unset JARVIS_SIGNING_P12_BASE64 JARVIS_SIGNING_P12_PASSWORD
 bash scripts/distribute-mac.sh
 echo "signing=$signing" >> "$GITHUB_OUTPUT"
 echo "channel=$channel" >> "$GITHUB_OUTPUT"

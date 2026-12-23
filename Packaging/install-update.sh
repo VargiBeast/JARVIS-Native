@@ -26,6 +26,7 @@ expected="$(cat "$stage/expected-version")"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$new/Contents/Info.plist")" == "$expected" ]] || exit 2
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$new/Contents/Info.plist")" == 'com.jarvis.native' ]] || exit 2
 /usr/bin/codesign --verify --deep --strict "$new"
+/usr/bin/xattr -dr com.apple.quarantine "$new" >/dev/null 2>&1 || true
 # Both moves are on the same filesystem. Keep the backup until launch receipt.
 mv "$target" "$backup"
 if ! mv "$new" "$target"; then

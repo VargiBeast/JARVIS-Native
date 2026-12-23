@@ -6,6 +6,21 @@ The signing statement at the top of each GitHub release describes that specific 
 
 The maintainer needs Apple Developer Program access and a **Developer ID Application** signing certificate with its matching private key. In Keychain Access, export that identity as a password-protected .p12. In [GitHub Actions secrets](https://github.com/VargiBeast/JARVIS-Native/settings/secrets/actions), create these repository secrets. Never upload the .p12 to the repository or share credentials in chat.
 
+If Developer ID is not available, generate a persistent self-signed identity once:
+
+```sh
+bash scripts/generate-signing-identity.sh "$HOME/jarvis-signing"
+```
+
+Then add these repository secrets from that output. Do not commit the `.p12`.
+
+| Name | Value |
+|---|---|
+| JARVIS_SIGNING_P12_BASE64 | Base64 of `jarvis-signing.p12` |
+| JARVIS_SIGNING_P12_PASSWORD | Export password printed by the generator |
+
+A stable certificate keeps the designated requirement the same across versions, which is what lets macOS keep Accessibility, Screen Recording, Microphone, Camera and Automation grants. Ad-hoc signing changes that requirement every build. The first install after switching from ad-hoc to a stable identity still needs permissions granted once.
+
 | Name | Value |
 |---|---|
 | APPLE_CERTIFICATE_BASE64 | Base64 of the exported .p12. On your Mac, use /usr/bin/base64 -i /path/to/identity.p12 \| pbcopy and paste directly into the secret field. Clear the clipboard afterward. |

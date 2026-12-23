@@ -44,11 +44,8 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/JARVIS.icns"
 rm -rf "$iconset" "$out/icon.png"
-if [[ -n "${JARVIS_SIGN_IDENTITY:-}" ]]; then
+if [[ -n "${JARVIS_SIGN_IDENTITY:-}" || -n "${JARVIS_SELFSIGN_IDENTITY:-}" ]]; then
   plutil -lint Packaging/HardenedRuntime.entitlements
-  codesign --force --sign "$JARVIS_SIGN_IDENTITY" --options runtime --timestamp --entitlements Packaging/HardenedRuntime.entitlements "$app"
-else
-  codesign --force --sign - "$app"
 fi
-codesign --verify --strict --verbose=2 "$app"
+bash scripts/sign-app.sh "$app" Packaging/HardenedRuntime.entitlements
 printf 'Local development bundle at %s\n' "$app"

@@ -16,6 +16,14 @@ jobs:
       - run: xcodebuild -version
       - run: swift --version
       - run: bash scripts/test-ambient.sh
+      - name: Verify stable designated requirement across two signed builds
+        run: |
+          gen="$(bash scripts/generate-signing-identity.sh "$RUNNER_TEMP/jarvis-sign-ci")"
+          password="$(printf '%s\n' "$gen" | sed -n 's/^PASSWORD=//p')"
+          export JARVIS_SIGNING_P12_BASE64="$(base64 < "$RUNNER_TEMP/jarvis-sign-ci/jarvis-signing.p12" | tr -d '\n')"
+          export JARVIS_SIGNING_P12_PASSWORD="$password"
+          eval "$(bash scripts/import-signing-identity.sh)"
+          bash scripts/check-designated-requirement.sh "$JARVIS_SELFSIGN_IDENTITY"
       - run: python3 scripts/render-soundscape.py "$RUNNER_TEMP/soundscape"
       - run: python3 scripts/test-soundscape.py "$RUNNER_TEMP/soundscape"
       - run: swift test --jobs 2

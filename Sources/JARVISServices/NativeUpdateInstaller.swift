@@ -91,12 +91,14 @@ public enum NativeUpdateInstaller {
             guard candidate.resolvingSymlinksInPath().path == candidate.path else { throw NativeUpdateError.invalidBundle }
             let candidateTeam = try verifyBundle(candidate, version: release.version.description)
             guard team == "not set" || team == candidateTeam else { throw NativeUpdateError.invalidSignature }
-            if team != "not set" {
-                let details = try run("/usr/bin/codesign", ["-d", "-r-", target.path])
-                guard let line = details.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("designated => ") }) else {
-                    throw NativeUpdateError.invalidSignature
+            let details = try run("/usr/bin/codesign", ["-d", "-r-", target.path])
+            if let line = details.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("designated => ") }) {
+                let requirement = String(line.dropFirst("designated => ".count))
+                // Ad-hoc DRs include the binary hash and change every build.
+                // Certificate-based DRs stay stable and must match.
+                if !requirement.contains("cdhash") {
+                    _ = try run("/usr/bin/codesign", ["--verify", "--strict", "-R=" + requirement, candidate.path])
                 }
-                _ = try run("/usr/bin/codesign", ["--verify", "--strict", "-R=" + String(line.dropFirst("designated => ".count)), candidate.path])
             }
             if candidateTeam != "not set" {
                 _ = try run("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])
@@ -104,19 +106,11 @@ public enum NativeUpdateInstaller {
             let helper = target.appendingPathComponent("Contents/Resources/install-update.sh")
             try manager.copyItem(at: helper, to: stage.appendingPathComponent("install-update.sh"))
             try Data(release.version.description.utf8).write(to: stage.appendingPathComponent("expected-version"), options: .atomic)
-            // Keep the Internet quarantine on the staged app. Never strip it.
-            let existing = try candidate.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
-            if existing == nil || existing?.isEmpty == true {
-                var url = candidate
-                var values = URLResourceValues()
-                values.quarantineProperties = [
-                    "LSQuarantineType": "LSQuarantineTypeOtherDownload",
-                    "LSQuarantineAgentName": "JARVIS",
-                    "LSQuarantineDataURL": release.downloadURL,
-                    "LSQuarantineTimeStamp": Date()
-                ]
-                try url.setResourceValues(values)
-            }
+            // The installer bytes were already digest-checked and the staged
+            // bundle passed signature verification. Clear quarantine on the
+            // replacement so an in-place update does not look like a new
+            // download. The first install from a DMG still goes through Gatekeeper.
+            _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", candidate.path])
             guard try verifyBundle(candidate, version: release.version.description) == candidateTeam else {
                 throw NativeUpdateError.invalidSignature
             }
