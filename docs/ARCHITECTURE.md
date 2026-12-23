@@ -4,7 +4,7 @@ SwiftPM builds JARVISCore contracts, JARVISServices actors/adapters, the JARVIS 
 
 ## Unified runtime and conversation
 
-`JARVISApp` owns `AmbientRuntime` at application scope, independent of the primary window. It manages voice, wake listening, login/sleep/session lifecycle, attached camera and screen, private contextual requests, generated windows and the companion link. `ContentView` composes the chronological conversation with an audio-reactive core, input composer, tool turns and reviewed actions. The old sidebar/dashboard source remains as legacy implementation, not the main navigation.
+`JARVISApp` owns `AmbientRuntime` at application scope, independent of the primary window. It manages voice, wake listening, login/sleep/session lifecycle, attached camera and screen, private contextual requests, generated windows and the companion link. `ContentView` composes the chronological conversation with an audio-reactive core, input composer, tool turns and reviewed actions. Settings, memory, activity, camera attachment and conversation history open from that same window.
 
 Ordinary chat goes through `ApplicationCore`, `ChatContext` and the selected `ModelProvider` (Ollama or Gemini). Completed, failed and cancelled chat turns are persisted locally; generation IDs and cancellation reject late results. Local approved notes are bounded and recalled only when enabled. Contextual tool turns, device facts, attached images and generated documents are bounded session data merged into the visible transcript by `UnifiedTranscript`; they are not silently appended to persistent or cloud chat history.
 
@@ -23,5 +23,7 @@ Read-only adapters in `NativeWorkspace` and `AmbientData` retrieve authorized Gm
 `BatteryLink` and the companion use Bonjour/TCP, fresh challenges, AES-GCM authenticated reports and independent per-device keys backed by Keychain. Only recent authenticated reports are current. iOS foreground sharing is deliberate; the app cannot guarantee background execution.
 
 `VoiceCoordinator` manages capture, recognition, synthesis, cancellation and provider fallback. `WakeListener` performs optional local audio analysis; cloud speech for connected personal information requires its own opt-in. `CameraStudio` owns a cancellable camera session, Apple Vision OCR, selected vision-model requests and local Stable Diffusion image generation. Camera and screen attachments require explicit selection and permissions.
+
+Interface audio is independent of speech. `scripts/render-soundscape.py` generates the nine packaged WAV files listed by `InterfaceSoundAssets`.
 
 See [M7](M7.md), [camera](CAMERA.md), [voice](VOICE.md), [privacy](SECURITY.md) and [verification](VERIFICATION.md). The original M4 and migration design notes are historical.

@@ -47,7 +47,7 @@ python3 scripts/check_sqlite.py
 bash scripts/package-mac.sh
 ~~~
 
-The legacy import tests expect /usr/bin/sqlite3. Check all warnings, particularly ConversationsView list and bubble closures, actor-bound callbacks and availability. The packaging script prints a unique .build/preview…/JARVIS.app path. Open that exact bundle with Finder or the following command from the repository.
+The legacy import tests expect /usr/bin/sqlite3. Check all warnings, particularly chat transcript closures, actor-bound callbacks and availability. The packaging script prints a unique .build/preview…/JARVIS.app path. Open that exact bundle with Finder or the following command from the repository.
 
 ~~~bash
 app="$(ls -dt .build/preview.*/JARVIS.app | head -1)"
