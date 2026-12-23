@@ -25,6 +25,7 @@ final class AmbientRuntime: ObservableObject {
     @Published private(set) var voiceSubmissionPending = false
     private var voiceSubmissionTask: Task<Void, Never>?
     private var shouldSpeakReplies: Bool { voice.configuration.autoSpeakEnabled || continuousVoiceActive }
+    let sounds = Soundscape()
     let updater = UpdateController()
     let sipPhone = SIPPhoneBridge()
     let dashboard = DesktopDashboard()
@@ -86,12 +87,15 @@ final class AmbientRuntime: ObservableObject {
             toolTurns[index].image = image
         }
         if let workspace { toolTurns[index].workspace = workspace }
+        if state == .failed { sounds.play(.warning) }
+        else if state == .complete && !shouldSpeakReplies { sounds.play(.complete) }
         if id == watchedContextTurn, state == .complete || state == .failed || state == .cancelled {
             watchedContextTurn = nil
             queueWatchedOutcome("Watched request: " + (state == .complete ? "finished" : state == .failed ? "failed" : "cancelled"))
         }
     }
     func openWorkspace(_ kind: WorkspaceKind) {
+        sounds.play(.navigate)
         workspace.showEmbedded(kind)
     }
     func removeSessionHistory(_ id: UUID) {
@@ -104,6 +108,7 @@ final class AmbientRuntime: ObservableObject {
     }
     private func cancelSessionWork() {
         continuousVoiceActive = false; acceptsVoiceTranscript = false
+        refreshSoundscape()
         resumeTask?.cancel(); voiceSubmissionTask?.cancel(); voiceSubmissionTask = nil; voiceSubmissionPending = false
         cancelContext(); approvalTask?.cancel(); approving = false
         computerRequest?.cancel(); switchingToTarget = false
@@ -121,6 +126,7 @@ final class AmbientRuntime: ObservableObject {
               intelligence.autonomyProgress?.needsApproval == true,
               intelligence.autonomyConversationID == intelligence.activeConversationID else { return }
         let conversation = intelligence.activeConversationID
+        sounds.play(.click)
         approving = true; reconcileWake()
         approvalTask = Task { [weak self] in
             defer { self?.approving = false; self?.reconcileWake() }
@@ -198,18 +204,52 @@ final class AmbientRuntime: ObservableObject {
         voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
             guard let self else { return }
+            self.sounds.silenceImmediately()
             self.acceptsVoiceTranscript = true
             self.computerRequest?.cancel(); self.approvalTask?.cancel(); self.approving = false; self.switchingToTarget = false
             self.cancelContext(); self.intelligence.stopGeneration()
             self.wake.stop(); self.wakeStatus = "Wake microphone paused during speech"
         }
         voice.beforeSpeaking = { [weak self] in
+            self?.sounds.silenceImmediately()
             self?.wake.stop()
             self?.wakeStatus = "Wake microphone paused during playback"
         }
-        intelligence.$lastError.compactMap { $0 }.sink { _ in
+        intelligence.$lastError.compactMap { $0 }.sink { [weak self] _ in
             DiagnosticLog.shared.record(.applicationError, .warning)
+            Task { @MainActor in self?.sounds.play(.warning) }
         }.store(in: &subscriptions)
+        updater.$state.map { state -> String? in
+            if case .available(let update) = state { return update.version.description }
+            return nil
+        }.removeDuplicates().compactMap { $0 }.sink { [weak self] _ in
+            Task { @MainActor in self?.sounds.play(.notice) }
+        }.store(in: &subscriptions)
+        appState.$hasPresentedLaunch.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.refreshSoundscape() }
+        }.store(in: &subscriptions)
+        sipPhone.$inCall.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.refreshSoundscape() }
+        }.store(in: &subscriptions)
+        $contextualBusy.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.refreshSoundscape() }
+        }.store(in: &subscriptions)
+        $approving.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.refreshSoundscape() }
+        }.store(in: &subscriptions)
+        $switchingToTarget.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.refreshSoundscape() }
+        }.store(in: &subscriptions)
+        camera.$busy.removeDuplicates().sink { [weak self] _ in
+            Task { @MainActor in self?.refreshSoundscape() }
+        }.store(in: &subscriptions)
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+                     NSWindow.willCloseNotification] {
+            NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor in self?.refreshSoundscape() }
+            }.store(in: &subscriptions)
+        }
         intelligence.nativeCommandHandler = { [weak self] text in self?.handle(text) ?? false }
         generatedWindows.refresh = { [weak self] document in self?.refreshDocument(document, float: true) }
         generatedWindows.details = { [weak self] topic in
@@ -232,8 +272,11 @@ final class AmbientRuntime: ObservableObject {
             if self.actionReviews.count >= 60 && self.actionReviews[id] == nil { self.actionReviews.removeAll() }
             self.actionReviews[id] = progress
         }.store(in: &subscriptions)
-        intelligence.$autonomyProgress.map { $0?.needsApproval == true }.removeDuplicates().sink { [weak self] _ in
-            Task { @MainActor in self?.reconcileWake() }
+        intelligence.$autonomyProgress.map { $0?.needsApproval == true }.removeDuplicates().sink { [weak self] needsApproval in
+            Task { @MainActor in
+                self?.reconcileWake()
+                if needsApproval { self?.sounds.play(.notice) }
+            }
         }.store(in: &subscriptions)
         camera.$busy.removeDuplicates().dropFirst().sink { [weak self] busy in
             guard !busy else { return }
@@ -255,6 +298,7 @@ final class AmbientRuntime: ObservableObject {
                 if phase == .idle || phase == .error { self.voicePanel.hide(); self.showVoicePanel = false }
                 else if self.showVoicePanel { self.voicePanel.show(voice: self.voice, cancel: { [weak self] in self?.stopAll() }) }
                 self.reconcileWake()
+                if phase == .error { self.sounds.play(.warning) }
             }
         }.store(in: &subscriptions)
         voice.$configuration.dropFirst().removeDuplicates().sink { [weak self] value in
@@ -322,7 +366,7 @@ final class AmbientRuntime: ObservableObject {
     private func suspend() {
         guard !suspended else { return }
         DiagnosticLog.shared.record(.applicationSuspended)
-        suspended = true; workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl(); await intelligence.flushMemoryWrites() }
         wakeStatus = "Suspended"
@@ -352,7 +396,22 @@ final class AmbientRuntime: ObservableObject {
         approving || switchingToTarget || intelligence.autonomyProgress?.needsApproval == true
     }
 
+    func refreshSoundscape() {
+        var context = InterfaceSoundContext()
+        context.foreground = NSApp.isActive
+        context.visible = NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && $0.title.hasPrefix("J.A.R.V.I.S.") }
+        context.suspended = suspended
+        context.voiceBusy = continuousVoiceActive || ![.idle, .error].contains(voice.status.phase)
+        context.wakeEnabled = preferences.wakeEnabled
+        context.phoneActive = sipPhone.inCall
+        context.working = contextualBusy || intelligence.isGenerating || camera.busy || approving ||
+            switchingToTarget || intelligence.autonomyProgress?.needsApproval == true
+        context.launchFinished = appState.hasPresentedLaunch
+        sounds.update(context)
+    }
+
     private func reconcileWake() {
+        refreshSoundscape()
         resumeTask?.cancel(); resumeTask = nil
         if continuousVoiceActive {
             wake.stop()
@@ -419,6 +478,7 @@ final class AmbientRuntime: ObservableObject {
         guard started, !suspended, !continuousVoiceActive else { return }
         prefersContinuousVoice = true
         continuousVoiceActive = true
+        sounds.silenceImmediately()
         wake.stop(); resumeTask?.cancel()
         // Switching from a single-turn capture discards that recording before
         // opening the continuous session. No transcript can escape this switch.
@@ -474,6 +534,7 @@ final class AmbientRuntime: ObservableObject {
     func listen() {
         if prefersContinuousVoice || continuousVoiceActive { startContinuousVoice(); return }
         guard !suspended, ![.listening, .requestingMicrophone, .transcribing].contains(voice.status.phase) else { return }
+        sounds.silenceImmediately()
         wake.stop(); cancelContext(); intelligence.stopGeneration(); showVoicePanel = !NSApp.isActive
         Task { await voice.beginListening() }
     }
@@ -521,6 +582,7 @@ final class AmbientRuntime: ObservableObject {
                 deckPinRevision &+= 1; voice.markProcessingComplete(); return
             }
         }
+        if !voiceTurn { sounds.play(.send) }
         submissionRevision &+= 1
         cancelContext(); contextualResponse = ""; voice.stopSpeaking()
         if ["share screen", "open live view", "start screen sharing"].contains(text.lowercased()) {
@@ -569,6 +631,7 @@ final class AmbientRuntime: ObservableObject {
         intelligence.sendMessage(text, voiceTurn: voiceTurn)
     }
     func stopAll() {
+        sounds.play(.dismiss)
         cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl() }
     }
@@ -578,6 +641,9 @@ final class AmbientRuntime: ObservableObject {
             cancelContext(); contextualResponse = ""; voice.stopSpeaking(); reconcileWake(); return
         }
         voice.markProcessingComplete()
+        refreshSoundscape()
+        if !shouldSpeakReplies, let message = intelligence.activeConversation?.messages.last,
+           message.role == .assistant, message.status == .complete { sounds.play(.complete) }
         if let watched = watchedAssistantMessage,
            let message = intelligence.conversations.flatMap(\.messages).first(where: { $0.id == watched }), message.status != .streaming {
             watchedAssistantMessage = nil
@@ -940,6 +1006,7 @@ final class AmbientRuntime: ObservableObject {
         let turn = beginTurn(card.topic.title)
         updateTurn(turn, response: card.speech, state: .complete, cards: [card])
         hud.present(card)
+        sounds.play(.notice)
         return true
     }
     private func configureProactive() {

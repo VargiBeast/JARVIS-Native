@@ -23,7 +23,7 @@ struct InputBar: View {
             }
             if runtime.screenOpen {
                 VStack(alignment: .trailing) {
-                    Button("Detach screen", systemImage: "xmark") { runtime.screenOpen = false }
+                    Button("Detach screen", systemImage: "xmark") { runtime.sounds.play(.dismiss); runtime.screenOpen = false }
                         .buttonStyle(.plain).font(.caption)
                     LiveViewPanel().frame(maxHeight: 225)
                 }.padding(12).jarvisGlass(cornerRadius: 19, tint: .cyan.opacity(0.18), glowIntensity: 0.6)
@@ -62,9 +62,10 @@ struct InputBar: View {
                 HStack(spacing: 12) {
                     Menu {
                         Button(runtime.cameraOpen ? "Detach camera" : "Attach camera", systemImage: "camera") {
+                            runtime.sounds.play(.navigate)
                             if runtime.cameraOpen { runtime.detachCamera() } else { runtime.cameraOpen = true }
                         }
-                        Button(runtime.screenOpen ? "Detach screen" : "Share screen", systemImage: "display") { runtime.screenOpen.toggle() }
+                        Button(runtime.screenOpen ? "Detach screen" : "Share screen", systemImage: "display") { runtime.sounds.play(.navigate); runtime.screenOpen.toggle() }
                         Divider()
                         Button("Inbox", systemImage: "envelope") { runtime.submit("Open inbox") }
                         Button("Calendar", systemImage: "calendar") { runtime.submit("Open calendar") }
@@ -76,8 +77,9 @@ struct InputBar: View {
                         .menuStyle(.borderlessButton).fixedSize().help("Attach or request a tool")
                     Menu {
                         Toggle("Enable computer control", isOn: Binding(get: { intelligence.computerControlEnabledPreference },
-                                                                          set: { intelligence.setComputerControlEnabled($0) }))
+                                                                          set: { runtime.sounds.play(.click); intelligence.setComputerControlEnabled($0) }))
                         Toggle("Preview only", isOn: $runtime.computerPreview).disabled(!intelligence.computerControlEnabledPreference)
+                            .onChange(of: runtime.computerPreview) { _, _ in runtime.sounds.play(.click) }
                         Text("Computer requests use the conversation. Sensitive actions need approval.")
                     } label: {
                         HStack(spacing: 5) {
@@ -147,7 +149,7 @@ private struct ChatCameraAttachment: View {
             HStack {
                 Label(studio.phase.rawValue, systemImage: "camera").font(.headline)
                 Spacer()
-                Button("Detach", systemImage: "xmark") { runtime.detachCamera() }.buttonStyle(.plain)
+                Button("Detach", systemImage: "xmark") { runtime.sounds.play(.dismiss); runtime.detachCamera() }.buttonStyle(.plain)
             }
             HStack(spacing: 10) {
                 ChatCameraFrame(preview: studio.livePreview, still: studio.still, live: studio.showingLive)
@@ -158,10 +160,10 @@ private struct ChatCameraAttachment: View {
                     }.labelsHidden()
                     HStack {
                         if studio.phase == .live {
-                            Button("Capture") { studio.capture(); runtime.cameraAttached = true }.disabled(studio.busy)
-                            Button("Pause") { studio.pause() }
+                            Button("Capture") { runtime.sounds.play(.click); studio.capture(); runtime.cameraAttached = true }.disabled(studio.busy)
+                            Button("Pause") { runtime.sounds.play(.click); studio.pause() }
                         } else {
-                            Button("Start") { studio.start(device) }.disabled(device.isEmpty || studio.phase == .starting)
+                            Button("Start") { runtime.sounds.play(.click); studio.start(device) }.disabled(device.isEmpty || studio.phase == .starting)
                             Button("Refresh") { Task { await refresh() } }
                         }
                     }

@@ -41,6 +41,10 @@ struct SettingsView: View {
                         PhoneCallingPanel(workspace: runtime.workspace, bridge: runtime.sipPhone)
                     }
                 }
+                sectionHeader("SOUND")
+                GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+                    SoundSettingsView(sounds: runtime.sounds)
+                }
                 sectionHeader("INTERFACE")
                 GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
                     VStack(alignment: .leading, spacing: 12) {

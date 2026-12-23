@@ -1,6 +1,9 @@
 import unittest
 from sip_core import Access,identity,validate,parse_message,cpim_message,model_tag,installed_model,ollama,LocalAIError,is_callback_request
 import json
+import tempfile, wave, struct
+from pathlib import Path
+from sip_core import finalized_recording
 import threading
 from http.server import HTTPServer,BaseHTTPRequestHandler
 
@@ -68,6 +71,20 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.a.pin("123456"))
         self.time+=901
         self.assertTrue(self.a.pin("123456"))
+    def test_recording_not_read_until_riff_finalized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"recorded.wav"
+            with wave.open(str(path),"wb") as f:
+                f.setparams((1,2,16000,0,"NONE","not compressed"))
+                f.writeframes(struct.pack("<h",600)*8000)
+            self.assertTrue(finalized_recording(path))
+            original=path.read_bytes()
+            path.write_bytes(original[:4]+b"\x00\x00\x00\x00"+original[8:])
+            self.assertFalse(finalized_recording(path))
+            path.write_bytes(original[:-40])
+            self.assertFalse(finalized_recording(path))
+            path.write_bytes(original)
+            self.assertTrue(finalized_recording(path))
     def test_local_only(self):
         for patch in [{"ollama":"http://external.example"},{"model":"qwen:cloud"},{"user":"bad;route=x"},{"owner":"jarvis"},{"pin":"123"}]:
             with self.assertRaises(ValueError): validate(dict(C,**patch))

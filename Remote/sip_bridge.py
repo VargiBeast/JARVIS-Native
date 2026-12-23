@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # Isolated Python (-I) does not search the signed script's own directory.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sip_core import (Access, DOMAIN, LocalAIError, clean, cpim_message, installed_model,
-                      is_callback_request, mime_type, ollama, parse_message, speech_ready, synthesize, transcribe, voice_present)
+                      is_callback_request, mime_type, ollama, parse_message, speech_ready, synthesize, transcribe, voice_present, finalized_recording)
 import pjsua2 as pj
 
 def uri(user): return "sip:" + user + "@" + DOMAIN
@@ -132,6 +132,12 @@ class Talk(pj.Call):
     def finish_recording(self):
         if self.phase!="record": return
         self.drop_media()
+        # Recorder teardown is asynchronous in PJSIP 2.17. Do not run
+        # Whisper against a WAV whose RIFF length is still a placeholder.
+        self.phase="finalizing"; self.deadline=time.monotonic()+3
+        self.owner.call_status="Finalizing received audio"
+
+    def recognize_recording(self):
         if not self.heard and not voice_present(self.path):
             self.speak("I did not hear speech. Please try again.", "record")
             self.turns+=1; return
@@ -191,6 +197,13 @@ class Talk(pj.Call):
             elif self.next_phase=="hangup": self.hangup()
             else: self.begin_recording()
         elif self.phase=="pin" and now>=self.deadline: self.fail("No complete keypad PIN received")
+        elif self.phase=="finalizing":
+            if finalized_recording(self.path):
+                self.recognize_recording()
+            elif now>=self.deadline:
+                self.owner.call_status="Received audio could not be finalized"
+                self.turns+=1
+                self.speak("The audio recording could not be finalized. Please try again.", "record")
         elif self.phase=="record":
             if now-self.last_check>=.35:
                 self.last_check=now

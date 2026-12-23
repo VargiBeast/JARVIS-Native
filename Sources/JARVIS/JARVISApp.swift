@@ -21,7 +21,7 @@ struct JARVISApp: App {
         .defaultSize(width: 1100, height: 710)
         .commands { CommandGroup(replacing: .newItem) { }; HUDCommands() }
         MenuBarExtra("J.A.R.V.I.S.", systemImage: "waveform.circle") {
-            AmbientMenu(runtime: runtime, voice: runtime.voice)
+            AmbientMenu(runtime: runtime, voice: runtime.voice, sounds: runtime.sounds)
         }
     }
 }
@@ -38,7 +38,11 @@ final class JARVISApplicationDelegate: NSObject, NSApplicationDelegate {
             if NativeUpdateInstaller.confirmRelaunch() { self?.runtime.updater.recordSuccessfulInstallation() }
         }
     }
-    func applicationDidBecomeActive(_ notification: Notification) { runtime.updater.checkAutomaticallyIfNeeded() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        runtime.refreshSoundscape()
+        runtime.updater.checkAutomaticallyIfNeeded()
+    }
+    func applicationDidResignActive(_ notification: Notification) { runtime.refreshSoundscape() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { runtime.shutdown() }
 }
@@ -46,6 +50,7 @@ final class JARVISApplicationDelegate: NSObject, NSApplicationDelegate {
 private struct AmbientMenu: View {
     @ObservedObject var runtime: AmbientRuntime
     @ObservedObject var voice: VoiceCoordinator
+    @ObservedObject var sounds: Soundscape
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Text(runtime.wakeStatus)
@@ -60,6 +65,9 @@ private struct AmbientMenu: View {
         }
         Button("Cancel / emergency stop", role: .destructive) { runtime.stopAll() }
         Divider()
+        Button(sounds.preferences.enabled ? "Mute interface audio" : "Enable interface audio", systemImage: "speaker.wave.2") {
+            sounds.preferences.enabled.toggle()
+        }
         Button("Open J.A.R.V.I.S.") { openWindow(id: "main"); NSApp.activate() }
         Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") {
             openWindow(id: "main"); NSApp.activate(); runtime.updater.check()

@@ -52,6 +52,9 @@ public struct NativePreferenceStore {
     public var lastUpdateCheck: Date? { defaults.object(forKey: "jarvis.update.lastCheck") as? Date }
     public func saveLastUpdateCheck(_ date: Date) { defaults.set(date, forKey: "jarvis.update.lastCheck") }
 
+    public func loadInterfaceSound() -> InterfaceSoundPreferences { Self.readInterfaceSound(from: defaults) }
+    public func saveInterfaceSound(_ preferences: InterfaceSoundPreferences) { Self.writeInterfaceSound(preferences, to: defaults) }
+
     public var cloudSpeechAllowed: Bool { defaults.bool(forKey: "jarvis.voice.cloudConsent") }
     public func saveCloudSpeech(_ allowed: Bool) { defaults.set(allowed, forKey: "jarvis.voice.cloudConsent") }
 

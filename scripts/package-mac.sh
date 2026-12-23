@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS required" >&2; exit 1; }
 target="${JARVIS_TARGET_ARCH:-$(uname -m)}"
 case "$target" in arm64|x86_64) ;; *) echo "Unsupported target architecture: $target" >&2; exit 1 ;; esac
+# Render original source-controlled score before SwiftPM collects resources.
+python3 scripts/render-soundscape.py Sources/JARVIS/Resources/Soundscape
 # Cross-compile in a separate scratch directory to keep native tools/tests isolated.
 build_args=(-c release)
 if [[ "$target" != "$(uname -m)" ]]; then
@@ -25,6 +27,9 @@ chmod 700 "$app/Contents/Resources/install-update.sh"
 bash -n "$app/Contents/Resources/install-update.sh"
 ditto "$bin/JARVIS_JARVIS.bundle" "$app/Contents/Resources/JARVIS_JARVIS.bundle"
 find "$app/Contents/Resources" -name earth-day.jpg | grep -q .
+python3 scripts/test-soundscape.py "$app/Contents/Resources/JARVIS_JARVIS.bundle"
+# Verify Apple's actual audio decoder recognizes every packaged master.
+while IFS= read -r asset; do afinfo "$asset" >/dev/null; done < <(find "$app/Contents/Resources/JARVIS_JARVIS.bundle" -name '*.wav')
 iconset="$out/JARVIS.iconset"
 mkdir "$iconset"
 swift scripts/make-icon.swift "$out/icon.png"

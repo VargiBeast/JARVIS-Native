@@ -75,6 +75,8 @@ jobs:
           python3 scripts/test-update-delta.py
           python3 -m py_compile Remote/*.py scripts/sip-loopback-check.py scripts/sip-bridge-check.py
           python3 scripts/test-phone-speech.py
+          python3 scripts/render-soundscape.py "$RUNNER_TEMP/soundscape"
+          python3 scripts/test-soundscape.py "$RUNNER_TEMP/soundscape"
           bash scripts/test-ambient.sh
       - name: Native macOS tests with strict concurrency
         run: swift test --jobs 2 -Xswiftc -strict-concurrency=complete

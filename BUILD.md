@@ -70,3 +70,17 @@ For everyday updates, quit the current app and run `bash scripts/run-m7.sh` inst
 8. Connect Gmail and Calendar with synthetic or disposable test records. Test missing permissions, actual source values, private local summaries, generated layouts and truthful missing-provider messages.
 9. Follow the [iPhone setup](docs/IPHONE-SETUP.md) for physical enrollment, live reporting, stale expiry, reconnect and revocation. Follow the [Linphone SIP guide](docs/PHONE-CALLING.md) for registration, a real incoming/outgoing call and messaging. See [Mac distribution](docs/MAC-DISTRIBUTION.md) for signed releases.
 10. Follow the [performance protocol](docs/PERFORMANCE.md); record exact build, CPU/memory, response and voice latency, acceptance results and any permission failures. Redact private content.
+
+### Native interface audio (v1.2)
+
+Before running a development build, generate the original sound pack:
+
+```sh
+python3 scripts/render-soundscape.py
+swift run JARVIS
+```
+
+The package script generates the same 48 kHz, 24-bit stereo masters and
+checks their contents inside the app bundle before signing. Set volumes and
+enable/disable sound in Settings → Sound. The soundscape is local and
+independent from the voice and AI providers.

@@ -27,7 +27,7 @@ final class DesktopDashboard: NSObject, NSWindowDelegate {
         window.delegate = self
         window.level = UserDefaults.standard.object(forKey: "jarvis.dashboard.pin") as? Bool == false ? .normal : .floating
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        window.contentView = NSHostingView(rootView: DesktopDashboardView(runtime: runtime, voice: runtime.voice, appState: runtime.appState, battery: runtime.battery, intelligence: runtime.intelligence, phone: runtime.sipPhone) { [weak window] pinned in
+        window.contentView = NSHostingView(rootView: DesktopDashboardView(runtime: runtime, sounds: runtime.sounds, voice: runtime.voice, appState: runtime.appState, battery: runtime.battery, intelligence: runtime.intelligence, phone: runtime.sipPhone) { [weak window] pinned in
             window?.level = pinned ? .floating : .normal
         })
         if let frame = NSScreen.main?.visibleFrame {
@@ -50,6 +50,7 @@ final class DesktopDashboard: NSObject, NSWindowDelegate {
 
 private struct DesktopDashboardView: View {
     @ObservedObject var runtime: AmbientRuntime
+    @ObservedObject var sounds: Soundscape
     @ObservedObject var voice: VoiceCoordinator
     @ObservedObject var appState: AppState
     @ObservedObject var battery: BatteryLink
@@ -77,10 +78,14 @@ private struct DesktopDashboardView: View {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         Text(context.date, style: .time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    Button { pinned.toggle(); pinChanged(pinned) } label: {
+                    Button { sounds.preferences.enabled.toggle() } label: {
+                        Image(systemName: sounds.preferences.enabled ? "speaker.wave.2" : "speaker.slash")
+                            .foregroundStyle(sounds.preferences.enabled ? Color.cyan : Color.secondary)
+                    }.help(sounds.preferences.enabled ? "Mute interface audio" : "Enable interface audio")
+                    Button { runtime.sounds.play(.click); pinned.toggle(); pinChanged(pinned) } label: {
                         Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Color.cyan : Color.secondary)
                     }.help(pinned ? "Unpin from desktop" : "Keep above other windows")
-                    Button { compact.toggle() } label: { Image(systemName: compact ? "chevron.down" : "chevron.up") }.help("Collapse telemetry")
+                    Button { runtime.sounds.play(.navigate); compact.toggle() } label: { Image(systemName: compact ? "chevron.down" : "chevron.up") }.help("Collapse telemetry")
                 }.buttonStyle(.plain)
                 HStack(spacing: 12) {
                     Button { runtime.pressVoiceButton() } label: {

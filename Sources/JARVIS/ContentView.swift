@@ -292,19 +292,20 @@ struct ContentView: View {
                     Spacer(minLength: 4)
                     if kind.automaticallyDismisses {
                         Button {
-                            deckPinned.toggle()
+                            runtime.sounds.play(.click); deckPinned.toggle()
                         } label: {
                             Image(systemName: deckPinned ? "pin.fill" : "pin").foregroundStyle(CommandPalette.muted)
                         }.buttonStyle(.plain).help(deckPinned ? "Allow automatic dismissal" : "Keep this result open")
-                        Button { showDeck = false } label: {
+                        Button { runtime.sounds.play(.navigate); showDeck = false } label: {
                             Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(CommandPalette.muted)
                         }.buttonStyle(.plain).help("Open full conversation")
                     }
                     if kind != .approval {
-                        Button { floatDeckPanel(kind) } label: {
+                        Button { runtime.sounds.play(.navigate); floatDeckPanel(kind) } label: {
                             Image(systemName: "rectangle.portrait.on.rectangle.portrait").foregroundStyle(CommandPalette.muted)
                         }.buttonStyle(.plain).help("Float as movable desktop panel").disabled(deckBusy)
                         Button {
+                            runtime.sounds.play(.dismiss)
                             if kind == .workspace { runtime.workspace.closeEmbedded() }
                             deckTurnID = nil; deckPinned = false; deckHover = false
                         } label: {
@@ -398,7 +399,7 @@ struct ContentView: View {
             }
             Spacer(minLength: 8)
             Button {
-                showDeck.toggle()
+                runtime.sounds.play(.navigate); showDeck.toggle()
             } label: {
                 Label(showDeck ? "Chat" : "Deck", systemImage: showDeck ? "bubble.left.and.bubble.right" : "circle.hexagongrid")
                     .font(.caption.weight(.medium))
@@ -408,11 +409,11 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .help(showDeck ? "Open conversation" : "Open live command deck")
             if let version = updater.availableVersion {
-                Button { updater.presentUpdateWindow() } label: {
+                Button { runtime.sounds.play(.navigate); updater.presentUpdateWindow() } label: {
                     Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(.cyan)
                 }.buttonStyle(.plain).help("A verified JARVIS update is available")
             }
-            Button { runtime.dashboard.show(runtime: runtime) } label: {
+            Button { runtime.sounds.play(.navigate); runtime.dashboard.show(runtime: runtime) } label: {
                 Label("Desktop HUD", systemImage: "rectangle.on.rectangle")
                     .font(.caption.weight(.semibold)).foregroundStyle(.cyan)
                     .padding(.horizontal, 9).padding(.vertical, 6)
@@ -420,22 +421,22 @@ struct ContentView: View {
             }.buttonStyle(.plain).help("Open the floating desktop HUD")
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             ModelSwitcher()
-            Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
+            Button { runtime.sounds.play(.click); history.toggle() } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("Conversation history").accessibilityLabel("Conversation history")
                 .popover(isPresented: $history, arrowEdge: .bottom) { historyPanel }
-            Button { runtime.switchConversation(nil); showDeck = true } label: { Image(systemName: "square.and.pencil").frame(width: 27, height: 29) }
+            Button { runtime.sounds.play(.navigate); runtime.switchConversation(nil); showDeck = true } label: { Image(systemName: "square.and.pencil").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).help("New conversation").accessibilityLabel("New conversation")
             Menu {
-                Button("Settings", systemImage: "gearshape") { runtime.showSettings = true }
-                Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.dashboard.show(runtime: runtime) }
-                Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { updater.check() }
+                Button("Settings", systemImage: "gearshape") { runtime.sounds.play(.navigate); runtime.showSettings = true }
+                Button("Desktop HUD", systemImage: "rectangle.on.rectangle") { runtime.sounds.play(.navigate); runtime.dashboard.show(runtime: runtime) }
+                Button("Check for Updates…", systemImage: "arrow.triangle.2.circlepath") { runtime.sounds.play(.click); updater.check() }
                 Toggle("Cinematic startup", isOn: $cinematicStartup)
                 Toggle("Prefer continuous voice", isOn: $runtime.prefersContinuousVoice)
                 Button("Replay startup", systemImage: "play.circle") {
                     showDeck = true; deckTurnID = nil; deckPinned = false; deckHover = false; appState.hasPresentedLaunch = false
                 }.disabled(reduceMotion || !cinematicStartup || active || intelligence.autonomyProgress?.needsApproval == true)
-                Button("Manage memory", systemImage: "brain") { memory = true }
-                Button("Activity log", systemImage: "list.bullet") { showActivity = true }
+                Button("Manage memory", systemImage: "brain") { runtime.sounds.play(.navigate); memory = true }
+                Button("Activity log", systemImage: "list.bullet") { runtime.sounds.play(.navigate); showActivity = true }
                 Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }
             } label: { Image(systemName: "ellipsis.circle").font(.system(size: 18)).frame(width: 27, height: 29) }
                 .menuStyle(.borderlessButton).fixedSize().help("Assistant preferences")

@@ -26,3 +26,6 @@ xcuserdata/
 *.mobileprovision
 *.provisionprofile
 *.keychain-db
+
+# Reproducible audio masters, generated before packaging.
+/Sources/JARVIS/Resources/Soundscape/

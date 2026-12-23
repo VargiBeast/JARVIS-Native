@@ -68,7 +68,7 @@ struct LaunchSequence: View {
                         }
                         .foregroundStyle(CommandPalette.muted)
                         Spacer()
-                        Button(action: finish) {
+                        Button(action: { runtime.sounds.endStartup(); finish() }) {
                             Label("Skip", systemImage: "forward.end")
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(CommandPalette.muted)
@@ -92,6 +92,8 @@ struct LaunchSequence: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
+            runtime.refreshSoundscape()
+            runtime.sounds.beginStartup()
             startedAt = ProcessInfo.processInfo.systemUptime
             revealed = 0; fading = false
             do {
@@ -107,8 +109,10 @@ struct LaunchSequence: View {
                 try await Task.sleep(for: .milliseconds(2330))
             } catch { return }
             guard !Task.isCancelled else { return }
+            runtime.sounds.endStartup()
             finish()
         }
+        .onDisappear { runtime.sounds.endStartup() }
     }
 
     private var statusTable: some View {

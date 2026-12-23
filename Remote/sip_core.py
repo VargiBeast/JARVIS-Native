@@ -187,7 +187,7 @@ def synthesize(text,path):
         with open(source,"w",encoding="utf-8") as f: f.write(clean(text,480))
         subprocess.run(["/usr/bin/say","-o",aiff,"-f",source],timeout=20,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         subprocess.run(["/usr/bin/afconvert","-f","WAVE","-d","LEI16@16000","-c","1",aiff,path],timeout=12,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        with wave.open(path,"rb") as f:
+        with wave.open(os.fspath(path),"rb") as f:
             if f.getnframes()<1600 or f.getnchannels()!=1 or f.getsampwidth()!=2 or f.getframerate()!=16000:
                 raise ValueError("Invalid speech audio")
             return f.getnframes()/f.getframerate()
@@ -209,4 +209,22 @@ def voice_present(path,threshold=240):
         if sys.byteorder!="little": data.byteswap()
         return bool(data) and sum(s*s for s in data)/len(data)>=threshold*threshold
     except OSError:
+        return False
+
+
+def finalized_recording(path):
+    """PJSIP 2.17 queues recorder removal on the media clock thread.
+    Wait for the RIFF header to match the complete file, not just its existence.
+    """
+    try:
+        size=os.path.getsize(path)
+        with open(path,"rb") as f:
+            header=f.read(12)
+        if (len(header)!=12 or header[:4]!=b"RIFF" or header[8:]!=b"WAVE"
+                or int.from_bytes(header[4:8],"little")+8!=size):
+            return False
+        with wave.open(os.fspath(path),"rb") as f:
+            return (f.getnchannels()==1 and f.getsampwidth()==2 and f.getframerate()==16000
+                    and f.getnframes()*2<=size-44 and f.getnframes()<=400000)
+    except (OSError,EOFError,wave.Error,TypeError):
         return False

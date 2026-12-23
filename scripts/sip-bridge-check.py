@@ -34,7 +34,11 @@ def jarvis_worker(port,peer,events,commands,stop):
         events.put(("synth",text))
         return 1.5 if "access PIN" in text else 0.5
     def transcribe(_c,path):
-        if not audio_received(path): raise AssertionError("No incoming speech RTP on the actual bridge")
+        try:
+            assert audio_received(path),"No incoming speech RTP on the actual bridge"
+        except Exception as error:
+            events.put(("audio fixture error",str(error)))
+            raise
         events.put(("recognized","voice question")); return "voice question"
     bridge.synthesize=speak; bridge.transcribe=transcribe
     bridge.speech_ready=lambda c: True
@@ -61,7 +65,7 @@ def port():
 
 def main():
     import pjsua2 as pj
-    from sip_core import cpim_message,parse_message
+    from sip_core import cpim_message,parse_message,finalized_recording
     a,b=port(),port()
     while a==b: b=port()
     ctx=mp.get_context("spawn"); events=ctx.Queue(); commands=ctx.Queue(); stop=ctx.Event()
@@ -81,10 +85,13 @@ def main():
                 if self.audio is not None: return
                 try: self.audio=self.getAudioMedia(-1)
                 except pj.Error: return
-                self.player=pj.AudioMediaPlayer(); self.player.createPlayer(tone_path)
-                self.player.startTransmit(self.audio)
                 self.recorder=pj.AudioMediaRecorder(); self.recorder.createRecorder(recorded)
                 self.audio.startTransmit(self.recorder)
+            def speak(self):
+                # The test peer speaks only after the actual PIN prompt,
+                # rather than sending a tone while JARVIS is greeting it.
+                self.player=pj.AudioMediaPlayer(); self.player.createPlayer(tone_path,pj.PJMEDIA_FILE_NO_LOOP)
+                self.player.startTransmit(self.audio)
             def release_audio(self):
                 if self.player:
                     try: self.player.stopTransmit(self.audio)
@@ -140,6 +147,7 @@ def main():
             until(lambda:any(k=="synth" and "access PIN" in v for k,v in seen),"PIN prompt not synthesized")
             peer.call.dialDtmf("123456") # intentionally enter during prompt
             until(lambda:("call","Listening for your voice") in seen,"PIN not accepted or media not recording",25)
+            peer.call.speak()
             started=time.monotonic()
             until(lambda:time.monotonic()-started>2,"Wait for real RTP recording")
             peer.call.dialDtmf("#")
@@ -147,6 +155,7 @@ def main():
             until(lambda:("synth","SIP fixture reply to voice question") in seen,"Spoken response not synthesized")
             started=time.monotonic(); until(lambda:time.monotonic()-started>2,"Wait for reply playback")
             peer.call.release_audio()
+            until(lambda:finalized_recording(recorded),"Peer WAV did not finalize",5)
             assert audio_received(recorded),"No speech RTP received from the actual bridge"
             peer.call.hangup(pj.CallOpParam())
             until(lambda:peer.call.ended,"Call did not disconnect")
