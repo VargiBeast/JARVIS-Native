@@ -38,7 +38,7 @@ struct ContentView: View {
         runtime.contextualBusy || intelligence.isGenerating || runtime.switchingToTarget || voice.status.phase != .idle
     }
 
-    var body: some View {
+    private var mainLayout: some View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
@@ -77,6 +77,10 @@ struct ContentView: View {
         .background(TransparentChatWindow())
         .allowsHitTesting(!showStartup)
         .accessibilityHidden(showStartup)
+    }
+
+    private var launchLayer: some View {
+        mainLayout
         .overlayPreferenceValue(DeckCoreBounds.self) { anchor in
             if showStartup {
                 Group {
@@ -108,6 +112,10 @@ struct ContentView: View {
         .onChange(of: cinematicStartup) { _, enabled in
             if !enabled { appState.hasPresentedLaunch = true }
         }
+    }
+
+    private var deckLifecycle: some View {
+        launchLayer
         .onChange(of: showDeck && !showStartup && deckKind?.automaticallyDismisses == true, initial: true) { _, visible in
             runtime.deckTransientPanelVisible = visible
         }
@@ -130,6 +138,10 @@ struct ContentView: View {
         .onChange(of: intelligence.activeConversationID) { _, _ in
             deckSince = .now; deckTurnID = nil; deckPinned = false; deckHover = false
         }
+    }
+
+    private var workspaceLifecycle: some View {
+        deckLifecycle
         .onChange(of: intelligence.isGenerating) { _, busy in
             if busy { finishStartup() }
         }
@@ -159,6 +171,10 @@ struct ContentView: View {
             if phase != .idle { finishStartup() }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var utilitySheets: some View {
+        workspaceLifecycle
         .sheet(isPresented: $runtime.showSettings) {
             utilitySheet("Settings") { SettingsView() } close: { runtime.showSettings = false }
         }
@@ -171,6 +187,10 @@ struct ContentView: View {
         .sheet(isPresented: $runtime.showAwareness) {
             utilitySheet("Awareness") { AwarenessView() } close: { runtime.showAwareness = false }
         }
+    }
+
+    private var editorSheets: some View {
+        utilitySheets
         .sheet(item: $editingConversation) { conversation in
             VStack(alignment: .leading, spacing: 13) {
                 Text("Rename conversation").font(.headline)
@@ -200,7 +220,20 @@ struct ContentView: View {
                 }
             }.padding(20).frame(width: 460)
         }
-        .confirmationDialog("Delete this conversation?", isPresented: Binding(get: { deletingConversation != nil }, set: { if !$0 { deletingConversation = nil } })) {
+    }
+
+    private var deleteDialogPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { deletingConversation != nil },
+            set: { presented in
+                if !presented { deletingConversation = nil }
+            }
+        )
+    }
+
+    var body: some View {
+        editorSheets
+        .confirmationDialog("Delete this conversation?", isPresented: deleteDialogPresented) {
             Button("Delete conversation", role: .destructive) {
                 if let conversation = deletingConversation {
                     runtime.removeSessionHistory(conversation.id)
