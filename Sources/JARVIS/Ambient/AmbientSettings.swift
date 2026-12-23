@@ -39,6 +39,7 @@ struct AmbientSettings: View {
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Connected devices", systemImage: "iphone").font(.headline)
                     Toggle("Accept encrypted iPhone battery reports on local network", isOn: $runtime.preferences.phoneSharing)
+                    Toggle("JARVIS Everywhere: accept paired iPhone voice requests", isOn: $runtime.preferences.everywhereEnabled)
                     BatterySettings(link: runtime.battery, enabled: runtime.preferences.phoneSharing, revoke: {
                         runtime.preferences.phoneSharing = false; runtime.battery.revoke()
                     })
@@ -52,6 +53,7 @@ struct AmbientSettings: View {
                     Toggle("Summarize mail with the local Ollama model", isOn: $runtime.preferences.localEmailSummary)
                     Toggle("AI-generated panels for connected data (local Ollama)", isOn: $runtime.generatedHUDEnabled)
                     Text("JARVIS composes whole layouts and charts from validated components. Private source data stays on the Mac. Without an installed local model, source-only cards are labeled as fallback.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Recall matching long-term notes automatically", isOn: $runtime.preferences.automaticMemory)
                     Toggle("Allow contextual information in cloud voice", isOn: $runtime.preferences.cloudContextSpeech)
                     Text("When disabled, connected personal information is spoken with a local voice. Contextual snapshots are not saved into chat history or sent to Gemini.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Read Apple Music playback on request", isOn: $runtime.preferences.musicEnabled)
@@ -88,6 +90,17 @@ struct AmbientSettings: View {
                     Toggle("Notify about unread Gmail important or starred messages", isOn: $runtime.preferences.proactiveMail)
                     Text("Uses existing Gmail authorization only. No email contents are sent to an AI model for alerts.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Show completed computer tasks", isOn: $runtime.preferences.proactiveTask)
+                    Divider()
+                    Toggle("Awareness: speak up when something needs you", isOn: $runtime.preferences.awarenessEnabled)
+                    Toggle("Calendar and meetings", isOn: $runtime.preferences.awarenessCalendar)
+                    Toggle("Important mail", isOn: $runtime.preferences.awarenessMail)
+                    Toggle("Screen and foreground app", isOn: $runtime.preferences.awarenessScreen)
+                    Toggle("Mac memory, disk and load", isOn: $runtime.preferences.awarenessSystem)
+                    Toggle("iPhone companion reports", isOn: $runtime.preferences.awarenessPhone)
+                    Toggle("Repeated task failures", isOn: $runtime.preferences.awarenessActivity)
+                    Text("Awareness stays quiet in meetings, Focus, screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.caption).foregroundStyle(.secondary)
+                    Button("Reset awareness learning") { runtime.resetAwarenessLearning() }
+                    Button("Show recent awareness") { runtime.showAwareness = true }
                     Button("Show briefing now") { runtime.present([.briefing], speak: false) }
                 }
             }

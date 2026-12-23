@@ -47,7 +47,7 @@ public struct NativePreferenceStore {
 
     public var automaticUpdateChecks: Bool { defaults.object(forKey: "jarvis.update.automatic") as? Bool ?? true }
     public func saveAutomaticUpdateChecks(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.automatic") }
-    public var includePreviewUpdates: Bool { defaults.object(forKey: "jarvis.update.previews") as? Bool ?? true }
+    public var includePreviewUpdates: Bool { defaults.object(forKey: "jarvis.update.previews") as? Bool ?? false }
     public func saveIncludePreviewUpdates(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.previews") }
     public var lastUpdateCheck: Date? { defaults.object(forKey: "jarvis.update.lastCheck") as? Date }
     public func saveLastUpdateCheck(_ date: Date) { defaults.set(date, forKey: "jarvis.update.lastCheck") }

@@ -349,7 +349,7 @@ struct SoftwareUpdatePanel: View {
             if showPreferences {
                 Divider()
                 Toggle("Automatically check every 15 minutes", isOn: $updater.automaticChecks)
-                Toggle("Include preview releases", isOn: $updater.includePreviews).disabled(updater.busy)
+                Toggle("Include pre-releases such as 2.0.0", isOn: $updater.includePreviews).disabled(updater.busy)
                 HStack {
                     Text("Only the public release list is checked; no chat, credentials or device data is uploaded.")
                         .font(.caption).foregroundStyle(.secondary)

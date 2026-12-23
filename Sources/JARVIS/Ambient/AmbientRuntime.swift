@@ -68,6 +68,15 @@ final class AmbientRuntime: ObservableObject {
     @Published private(set) var actionReviews: [UUID: AutonomyTaskProgress] = [:]
     private var conversationFocus = ConversationFocus()
     private var pendingNaturalTurn: NaturalTurn?
+    private var pendingAwareness: AwarenessOffer?
+    private var awarenessTask: Task<Void, Never>?
+    private var awarenessLearning = AwarenessLearning()
+    private var lastAwarenessSpoke: Date?
+    private var awarenessSpokenAt: [Date] = []
+    private var failureNotes: [String] = []
+    @Published var showAwareness = false
+    @Published private(set) var awarenessObservations: [AwarenessObservation] = []
+    let everywhere = EverywhereLink()
     private let macAgent = MacAgentService()
     private let skills = SkillLibrary()
     private let teachMode = TeachModeService()
@@ -154,6 +163,10 @@ final class AmbientRuntime: ObservableObject {
             if oldValue.wakeEnabled != preferences.wakeEnabled || oldValue.sensitivity != preferences.sensitivity || oldValue.clapGap != preferences.clapGap { wake.stop(); reconcileWake() }
             if oldValue.phoneSharing != preferences.phoneSharing { if preferences.phoneSharing && !suspended { battery.enable() } else { battery.stop() } }
             if oldValue.proactive != preferences.proactive { configureProactive() }
+            if oldValue.awarenessEnabled != preferences.awarenessEnabled { configureAwareness() }
+            if oldValue.everywhereEnabled != preferences.everywhereEnabled {
+                if preferences.everywhereEnabled { everywhere.start(registrations: battery) } else { everywhere.stop() }
+            }
             if oldValue.cloudContextSpeech && !preferences.cloudContextSpeech { voice.stopSpeaking() }
         }
     }
@@ -260,6 +273,13 @@ final class AmbientRuntime: ObservableObject {
             }.store(in: &subscriptions)
         }
         intelligence.nativeCommandHandler = { [weak self] text in self?.handle(text) ?? false }
+        loadAwarenessLearning()
+        configureAwareness()
+        everywhere.onTranscript = { [weak self] text in
+            self?.submit(text, voiceTurn: true)
+            return self?.contextualResponse.isEmpty == false ? self?.contextualResponse ?? "Working on that." : "Working on that."
+        }
+        if preferences.everywhereEnabled { everywhere.start(registrations: battery) }
         generatedWindows.refresh = { [weak self] document in self?.refreshDocument(document, float: true) }
         generatedWindows.details = { [weak self] topic in
             self?.openWorkspace(topic == .mail ? .mail : .calendar)
@@ -378,7 +398,7 @@ final class AmbientRuntime: ObservableObject {
     private func suspend() {
         guard !suspended else { return }
         DiagnosticLog.shared.record(.applicationSuspended)
-        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl(); await intelligence.flushMemoryWrites() }
         wakeStatus = "Suspended"
@@ -387,7 +407,8 @@ final class AmbientRuntime: ObservableObject {
         guard started, suspended else { return }; suspended = false
         DiagnosticLog.shared.record(.applicationResumed)
         if preferences.phoneSharing { battery.enable() }
-        reconcileWake(); configureProactive(); startWorkMonitor()
+        reconcileWake(); configureProactive(); configureAwareness(); startWorkMonitor()
+        if preferences.everywhereEnabled { everywhere.start(registrations: battery) }
         Task { await intelligence.refreshAvailability() }
     }
     func enableClap(_ enable: Bool) {
@@ -568,6 +589,25 @@ final class AmbientRuntime: ObservableObject {
         if ["stop talking", "end conversation", "stop listening", "stop continuous voice", "stop live mic"].contains(voiceCommand),
            continuousVoiceActive { stopContinuousVoice(); return }
         if ["stop", "cancel", "emergency stop"].contains(voiceCommand) { stopAll(); return }
+        if pendingAwareness != nil, let reply = AwarenessEngine.reply(from: text) {
+            let offer = pendingAwareness
+            pendingAwareness = nil
+            if let offer {
+                awarenessLearning.record(reply, category: offer.category)
+                saveAwarenessLearning()
+                if reply == .yes {
+                    if offer.action == "chat", let prompt = offer.arguments["prompt"] {
+                        intelligence.sendMessage(prompt, voiceTurn: voiceTurn)
+                    } else {
+                        let step = AgentStep(tool: AgentTool(rawValue: offer.action) ?? .chat, arguments: offer.arguments, irreversible: IrreversibleAction.matches(offer.speech))
+                        executeNaturalTurn(.init(original: offer.speech, normalized: offer.speech, steps: [step]), voiceTurn: voiceTurn)
+                    }
+                } else {
+                    personalReply(text, reply == .notNow ? "I'll stay quiet for a while." : "Okay.")
+                }
+            }
+            return
+        }
         if pendingNaturalTurn != nil {
             if ConfirmationSpeech.isYes(text) {
                 let turn = pendingNaturalTurn
@@ -1165,6 +1205,111 @@ final class AmbientRuntime: ObservableObject {
         sounds.play(.notice)
         return true
     }
+    func resetAwarenessLearning() {
+        awarenessLearning = AwarenessLearning()
+        saveAwarenessLearning()
+    }
+
+    private func awarenessLearningURL() -> URL {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("JARVIS", isDirectory: true) ?? FileManager.default.temporaryDirectory
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root.appendingPathComponent("awareness-learning.json")
+    }
+
+    private func loadAwarenessLearning() {
+        if let data = try? Data(contentsOf: awarenessLearningURL()),
+           let decoded = try? JSONDecoder().decode(AwarenessLearning.self, from: data) {
+            awarenessLearning = decoded
+        }
+    }
+
+    private func saveAwarenessLearning() {
+        if let data = try? JSONEncoder().encode(awarenessLearning) {
+            try? data.write(to: awarenessLearningURL(), options: .atomic)
+        }
+    }
+
+    private func configureAwareness() {
+        awarenessTask?.cancel(); awarenessTask = nil
+        guard started, preferences.awarenessEnabled, !suspended else { return }
+        awarenessTask = Task { [weak self] in
+            while !Task.isCancelled {
+                // Event-friendly idle: wake on a slow timer, not a render loop.
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+                guard let self, !self.suspended, self.preferences.awarenessEnabled else { return }
+                await self.evaluateAwareness()
+            }
+        }
+    }
+
+    private func evaluateAwareness() async {
+        let now = Date()
+        var events: [AwarenessEvent] = []
+        if preferences.awarenessCalendar, let rows = try? await workspace.calendarRows() {
+            events = rows.compactMap { row in
+                guard let date = row.date else { return nil }
+                return AwarenessEvent(id: row.id, title: row.title, startsAt: date)
+            }
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName
+        let metrics = appState.systemMetrics
+        let memory = metrics?.memoryUsageFraction
+        let disk: Double? = {
+            guard let free = metrics?.diskAvailableBytes, let total = metrics?.diskTotalBytes, total > 0 else { return nil }
+            return Double(free) / Double(total)
+        }()
+        let hour = Calendar.current.component(.hour, from: now)
+        let inMeeting = events.contains { event in
+            event.startsAt <= now && now <= event.startsAt.addingTimeInterval(50 * 60)
+        }
+        let snapshot = AwarenessSnapshot(
+            now: now,
+            events: preferences.awarenessCalendar ? events : [],
+            unreadImportantMail: 0,
+            frontmostApp: front,
+            memoryUsedFraction: preferences.awarenessSystem ? memory : nil,
+            heaviestApp: front,
+            diskFreeFraction: preferences.awarenessSystem ? disk : nil,
+            phoneBatteryPercent: preferences.awarenessPhone ? battery.current?.percent : nil,
+            inMeeting: inMeeting,
+            focusActive: false,
+            screenSharing: screenOpen,
+            quietHours: QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: hour),
+            userBusy: contextualBusy || intelligence.isGenerating || voice.status.phase != .idle
+        )
+        var prefs = AwarenessPreferences(enabled: preferences.awarenessEnabled)
+        prefs.categories = [
+            "calendar": preferences.awarenessCalendar,
+            "mail": preferences.awarenessMail,
+            "screen": preferences.awarenessScreen,
+            "system": preferences.awarenessSystem,
+            "phone": preferences.awarenessPhone,
+            "activity": preferences.awarenessActivity
+        ]
+        if let quiet = AwarenessEngine.quietReason(snapshot, learning: awarenessLearning, preferences: prefs) {
+            noteAwareness(category: .activity, summary: "Observed quietly", spoke: false, reason: quiet)
+            return
+        }
+        let hourAgo = awarenessSpokenAt.filter { now.timeIntervalSince($0) < 3600 }
+        awarenessSpokenAt = hourAgo
+        if let limited = AwarenessEngine.rateLimited(now: now, lastSpoke: lastAwarenessSpoke, spokenInLastHour: hourAgo.count, preferences: prefs) {
+            noteAwareness(category: .activity, summary: "Held an offer", spoke: false, reason: limited)
+            return
+        }
+        guard let offer = AwarenessEngine.propose(snapshot, learning: awarenessLearning, preferences: prefs) else { return }
+        pendingAwareness = offer
+        lastAwarenessSpoke = now
+        awarenessSpokenAt.append(now)
+        noteAwareness(category: offer.category, summary: offer.speech, spoke: true, reason: offer.reason)
+        personalReply(offer.speech, offer.speech)
+    }
+
+    private func noteAwareness(category: AwarenessCategory, summary: String, spoke: Bool, reason: String) {
+        awarenessObservations.insert(.init(category: category, summary: summary, spoke: spoke, reason: reason), at: 0)
+        if awarenessObservations.count > 40 { awarenessObservations.removeLast(awarenessObservations.count - 40) }
+    }
+
     private func configureProactive() {
         proactiveTask?.cancel(); proactiveTask = nil
         guard started, preferences.proactive, !suspended else { return }

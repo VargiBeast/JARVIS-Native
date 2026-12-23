@@ -30,6 +30,15 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var briefingWeather = false
     public var quietStart = 22
     public var quietEnd = 7
+    public var awarenessEnabled = true
+    public var awarenessCalendar = true
+    public var awarenessMail = true
+    public var awarenessScreen = true
+    public var awarenessSystem = true
+    public var awarenessPhone = true
+    public var awarenessActivity = true
+    public var automaticMemory = true
+    public var everywhereEnabled = false
 
     public init() {}
 
@@ -61,6 +70,15 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case briefingWeather
         case quietStart
         case quietEnd
+        case awarenessEnabled
+        case awarenessCalendar
+        case awarenessMail
+        case awarenessScreen
+        case awarenessSystem
+        case awarenessPhone
+        case awarenessActivity
+        case automaticMemory
+        case everywhereEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,6 +111,15 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         briefingWeather = (try? c.decode(Bool.self, forKey: .briefingWeather)) ?? briefingWeather
         quietStart = (try? c.decode(Int.self, forKey: .quietStart)) ?? quietStart
         quietEnd = (try? c.decode(Int.self, forKey: .quietEnd)) ?? quietEnd
+        awarenessEnabled = (try? c.decode(Bool.self, forKey: .awarenessEnabled)) ?? awarenessEnabled
+        awarenessCalendar = (try? c.decode(Bool.self, forKey: .awarenessCalendar)) ?? awarenessCalendar
+        awarenessMail = (try? c.decode(Bool.self, forKey: .awarenessMail)) ?? awarenessMail
+        awarenessScreen = (try? c.decode(Bool.self, forKey: .awarenessScreen)) ?? awarenessScreen
+        awarenessSystem = (try? c.decode(Bool.self, forKey: .awarenessSystem)) ?? awarenessSystem
+        awarenessPhone = (try? c.decode(Bool.self, forKey: .awarenessPhone)) ?? awarenessPhone
+        awarenessActivity = (try? c.decode(Bool.self, forKey: .awarenessActivity)) ?? awarenessActivity
+        automaticMemory = (try? c.decode(Bool.self, forKey: .automaticMemory)) ?? automaticMemory
+        everywhereEnabled = (try? c.decode(Bool.self, forKey: .everywhereEnabled)) ?? everywhereEnabled
         sensitivity = sensitivity.isFinite ? min(1, max(0.2, sensitivity)) : 0.65
         clapGap = clapGap.isFinite ? min(1.2, max(0.35, clapGap)) : 0.75
         quietStart = min(23, max(0, quietStart)); quietEnd = min(23, max(0, quietEnd))

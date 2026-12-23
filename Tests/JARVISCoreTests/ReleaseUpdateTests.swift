@@ -88,7 +88,7 @@ private func releaseFixture(_ tag: String, preview: Bool = false, draft: Bool = 
     #expect(initial.automaticUpdateChecks)
     initial.saveAutomaticUpdateChecks(false)
     #expect(!NativePreferenceStore(defaults: defaults).automaticUpdateChecks)
-    #expect(initial.includePreviewUpdates)
+    #expect(!initial.includePreviewUpdates)
     let time = Date(timeIntervalSince1970: 1_700_000_000)
     initial.saveAutomaticUpdateChecks(true)
     initial.saveIncludePreviewUpdates(false)

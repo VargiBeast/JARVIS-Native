@@ -128,7 +128,7 @@ struct MemoryView: View {
                         .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 }
 
-                Text("Allow individual long-term notes for related local chat and voice requests this session. Editing or deleting a note revokes recall. Prior replies may still contain details.")
+                Text("Long-term notes are recalled automatically when they match the current request. Turn automatic memory off in Settings → Privacy to require the per-note switch. Editing or deleting a note changes what can be recalled. Prior replies may still contain details.")
                     .font(.callout).foregroundStyle(.secondary)
                 ForEach(MemoryTier.allCases, id: \.self) { tier in
                     memorySection(tier)
