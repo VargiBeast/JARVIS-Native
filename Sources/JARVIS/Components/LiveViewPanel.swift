@@ -58,7 +58,7 @@ struct LiveViewPanel: View {
             guard intelligence.liveViewStatus.state == .active else { return }
             while !Task.isCancelled {
                 await intelligence.refreshLiveViewStatus()
-                try? await Task.sleep(nanoseconds: 400_000_000)
+                try? await Task.sleep(for: .milliseconds(400))
                 if intelligence.liveViewStatus.state != .active { break }
             }
         }

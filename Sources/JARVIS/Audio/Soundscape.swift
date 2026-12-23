@@ -1,6 +1,6 @@
-import AppKit
 import AVFoundation
 import Combine
+import Foundation
 import JARVISCore
 
 /// Owns only original interface audio. Speech retains its separate playback
@@ -28,6 +28,7 @@ final class Soundscape: ObservableObject {
     private var pauseTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var lastEffectAt = -Double.infinity
+    private var assetURLs: [String: URL] = [:]
 
     init() {
         preferences = NativePreferenceStore().loadInterfaceSound()
@@ -36,11 +37,15 @@ final class Soundscape: ObservableObject {
 
     private var settings: InterfaceSoundPreferences { preferences.normalized }
     private func assetURL(_ name: String) -> URL? {
-        InterfaceSoundAssets.locate(name, appURL: Bundle.main.bundleURL,
-            resourceURL: Bundle.main.resourceURL, executableURL: Bundle.main.executableURL)
+        if let cached = assetURLs[name] { return cached }
+        guard let url = InterfaceSoundAssets.locate(name, appURL: Bundle.main.bundleURL,
+            resourceURL: Bundle.main.resourceURL, executableURL: Bundle.main.executableURL) else { return nil }
+        assetURLs[name] = url
+        return url
     }
 
     func verifyAssets() {
+        assetURLs.removeAll(keepingCapacity: true)
         let missing = InterfaceSoundAssets.names.filter { assetURL($0) == nil }
         assetStatus = missing.isEmpty ? "9 of 9 installed · 48 kHz · 24-bit stereo" : "Missing audio: " + missing.joined(separator: ", ")
     }
@@ -53,8 +58,9 @@ final class Soundscape: ObservableObject {
         }
         do {
             let player = try AVAudioPlayer(contentsOf: url)
-            // play() can prepare lazily. Do not discard an otherwise decoded
-            // player just because a device is not ready at preflight.
+            // Decode now so the first click or startup beat is not delayed by
+            // lazy preparation. Keep the player even if the device is not ready.
+            player.prepareToPlay()
             return player
         } catch {
             playbackStatus = "Cannot open " + name + ".wav: " + error.localizedDescription

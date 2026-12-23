@@ -228,7 +228,7 @@ public struct AppleSpeechRecognitionService: SpeechRecognizing {
                 try await Self.recognizeOnce(recognizerBox: box, url: url, onDeviceOnly: onDeviceOnly)
             }
             group.addTask {
-                try await Task.sleep(nanoseconds: 25_000_000_000)
+                try await Task.sleep(for: .seconds(25))
                 throw VoiceError.transcriptionFailed("Speech recognition timed out after 25s.")
             }
             let value = try await group.next()!
