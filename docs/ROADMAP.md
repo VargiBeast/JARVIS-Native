@@ -1,6 +1,6 @@
 # Delivery status and roadmap
 
-See [current release notes](RELEASE-1.3.0.md) and [verification](VERIFICATION.md) for the scope of automated and hardware testing.
+See [2.0.0 pre-release notes](RELEASE-2.0.0.md), [1.3.0](RELEASE-1.3.0.md), [hardware test plan](V2-HARDWARE-TEST-PLAN.md) and [verification](VERIFICATION.md).
 
 | Area | Implemented | Next work / acceptance |
 |---|---|---|
@@ -9,7 +9,7 @@ See [current release notes](RELEASE-1.3.0.md) and [verification](VERIFICATION.md
 | Memory | SQLite WAL/FTS, thread import, session-approved note recall, conversation persistence | Large-data migration/restart trials, relevance and conflict resolution |
 | Desktop control | Preview-first, exact app activation, bounded multi-step app/browser search/drawing plans, reviewed AX presses, verification and emergency stop | Arbitrary third-party site interaction, richer observations/postconditions, general safe multi-action recovery; physical AX tests |
 | Live View and camera | Selected window/display capture, OCR, optional vision model, local image generation | Real permissions, hardware, quality and cancellation tests |
-| Ambient/voice | Opt-in double-clap, login startup, lifecycle handling, Fish/Kokoro/system speech, optional briefings and quiet hours | Physical microphone/sleep/wake/voice fallback tests, latency and idle power measurement |
+| Ambient/voice | Free speech, Awareness offers, quiet hours, Everywhere iPhone remote, optional briefings | Physical latency, Focus, Watch/AirPods and idle-power checks in the 2.0 hardware plan |
 | Connected context | Read-only Gmail/Apple Mail, calendar, Mac metrics, configured weather, Apple Music status, AI-designed panels | Semantic importance detection, more integrations, measured panel quality and actionable reminders |
 | iPhone | Separate SwiftUI companion, encrypted per-device enrollment, foreground battery/charging updates, expiry and revocation | Real-device setup/reconnect/revocation tests; iOS background reporting remains OS-limited |
 | Phone calling | [Free Linphone setup](PHONE-CALLING.md), confirmed calls, keypad PIN, SIP messages, local Whisper/Ollama | Real authorized Linphone/iPhone test and latency assessment |

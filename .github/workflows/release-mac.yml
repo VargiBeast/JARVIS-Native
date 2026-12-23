@@ -135,7 +135,8 @@ jobs:
             exit 0
           fi
           flags=(--prerelease)
-          if [[ "$CHANNEL" == public ]]; then flags=(--latest); fi
+          # 2.0.0 stays a pre-release and is never marked latest.
+          if [[ "$CHANNEL" == public && "$VERSION" != 2.* ]]; then flags=(--latest); fi
           if [[ "$SIGNING" == notarized ]]; then
             echo '**Developer ID signed and Apple-notarized.**' > release-notes.md
           elif [[ "$SIGNING" == selfsigned ]]; then
