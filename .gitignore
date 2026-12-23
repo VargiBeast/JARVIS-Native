@@ -1,31 +1,61 @@
+# Swift / Xcode
 .build/
-.DS_Store
+.swiftpm/
+DerivedData/
 *.xcuserstate
+xcuserdata/
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcresult
+*.trace
+timeline.xctimeline
+playground.xcworkspace
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+
+# Secrets and signing
 .env
 .env.*
 secrets/
-.swiftpm/
-DerivedData/
-*.db
-*.sqlite*
 *.p12
 *.pem
 *.key
-*.xcresult
-*.trace
-__pycache__/
-*.pyc
-
-# Generated locally by XcodeGen / Xcode. Keep project.yml as source.
-Companion/JARVISPhone.xcodeproj/
-Companion/Info.plist
-xcuserdata/
-
-/dist/
 *.p8
 *.mobileprovision
 *.provisionprofile
 *.keychain-db
 
-# Reproducible audio masters, generated before packaging.
+# Local databases
+*.db
+*.sqlite*
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.Python
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated locally by XcodeGen / Xcode. Keep project.yml as source.
+Companion/JARVISPhone.xcodeproj/
+Companion/Info.plist
+
+/dist/
+
+# Reproducible audio, generated before packaging.
 /Sources/JARVIS/Resources/Soundscape/
