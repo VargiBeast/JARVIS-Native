@@ -4,18 +4,16 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 1.2.2** · [Release notes](docs/RELEASE-1.2.2.md) · [Verification](docs/VERIFICATION.md)
+**JARVIS Native 1.3.0** · [Release notes](docs/RELEASE-1.3.0.md) · [Verification](docs/VERIFICATION.md)
 
 
-### Intelligence 1.1 — try these requests
+### Talk freely — try these
 
-- **“Remember that I prefer Notes”**, then **“Recall Notes”**: explicit local long-term notes; recall remains approved per conversation.
-- **“Save routine work: open Calendar then open Notes”**, then **“Start work mode”**: saved, revalidated app-launch sequences. Computer control and preview settings still apply.
-- **“Prepare everything for my meeting tomorrow”**: a Calendar-backed agenda and preparation checklist.
-- **“Draft a reply to the email from Alex”**: uses exactly one matching recent authorized message and local Ollama. If ambiguous, choose a sender or subject. Draft only; no mail is sent.
-- **“Remind me in 15 minutes to check the Mac”**, **“Watch Downloads for report.pdf”**, **“Watch this task”**, **“Show tasks”**: local reminders, exact filename watches, and current request completion. Background jobs persist; JARVIS must be running and unlocked to check files or display notices. Cancel by exact task title or cancel all background tasks.
-- **“Organize my Downloads folder”**, then **“Apply Downloads plan”**: up to 100 eligible regular files; native confirmation is required before moving into a new categorized folder. Changed files, folders, symlinks, installers and unknown types are skipped.
-- **“Help with my screen”**: focus the desired app within three seconds. JARVIS reads a bounded Accessibility snapshot and uses local Ollama to suggest next steps. No continuous monitoring.
+- **“Har jeg noe i morgen?”**, **“hva skjer i morra”**, **“am I free tomorrow morning”**: calendar questions in Norwegian, English or mixed speech.
+- **“Open Safari, no, Chrome”**: mid-sentence repairs are kept; fillers are ignored.
+- **“Open it”**, **“do the same for Thursday”**: references use the current conversation. If two targets are plausible, JARVIS asks one short question.
+- **“Watch what I do”**: Teach Mode records the task, saves a named skill, and later adapts it when you ask in your own words.
+- **“Delete that file”**: irreversible actions wait for a spoken **yes** / **ja**. Everything else runs immediately. Say **stop** to latch the emergency stop.
 
 Enable important/starred unread Gmail alerts in Ambient settings if desired. Notifications are silent, respect quiet hours, and auto-dismiss unless pinned. Use the orb or **Interrupt and talk** in the desktop HUD to interrupt playback; continuous voice remains explicitly activated and does not listen over its own audio.
 
@@ -52,17 +50,16 @@ JARVIS opens with a short, skippable native ignition sequence and a live command
 
 ## One assistant, one conversation
 
-| Ask JARVIS | What it does |
+| Say something like | What JARVIS does |
 |---|---|
-| “Open YouTube and search for MrBeast” | Opens a real search in the default browser. |
-| “Open Google and draw a cat” | Plans a drawing, generates original safe vector artwork and opens its own local browser canvas. Editing arbitrary third-party sites is not supported yet. |
-| “Show my recent emails” / “Open inbox” | Reads authorized Gmail or Apple Mail and shows the results or inbox in chat. |
-| “Make a floating battery and CPU dashboard” | Designs a native panel from actual connected measurements. |
-| “What's on my calendar tomorrow?” | Retrieves authorized Calendar events for the requested time range. |
-| “What's playing?” | Reads the current Apple Music track if Music is running and access is enabled. |
-| “What’s on my screen?” | Reads Accessibility labels from the foreground window; use screen or camera attachments for other visual tasks. |
+| “Can you pull up YouTube and find MrBeast” | Understands the request and opens the search. |
+| “Tegn en katt i nettleseren” | Uses the local drawing canvas when that is the intended outcome. |
+| “Anything new in my inbox?” | Reads authorized Gmail or Apple Mail. |
+| “Har jeg noe i morgen formiddag?” | Retrieves authorized Calendar events for that window. |
+| “What’s playing?” | Reads the current Apple Music track if Music is running and access is enabled. |
+| “What’s on my screen?” | Reads the foreground window and can click, type or continue from there. |
 
-Enable computer control from the composer and turn off **Preview only** to execute supported actions. Sensitive button presses still require explicit review. The assistant reports browser dispatch separately from webpage verification.
+Computer control is on by default. JARVIS acts immediately, then asks only before irreversible actions such as deleting files, sending mail or messages, or paying. Say **yes** or **ja** to confirm. Emergency stop still latches until reset.
 
 Open **Desktop HUD** from the menu-bar icon for an independent draggable live dashboard. Use the Float button on deck results to detach them into resizable native windows.
 
@@ -78,6 +75,6 @@ Open **Desktop HUD** from the menu-bar icon for an independent draggable live da
 
 ## Engineering
 
-[Architecture](docs/ARCHITECTURE.md) · [M7 features](docs/M7.md) · [Desktop safety](docs/M5.md) · [Security & privacy](docs/SECURITY.md) · [Roadmap](docs/ROADMAP.md) · [Verification](docs/VERIFICATION.md) · [Performance](docs/PERFORMANCE.md)
+[Architecture](docs/ARCHITECTURE.md) · [M7 features](docs/M7.md) · [Desktop safety](docs/M5.md) · [Security & privacy](docs/SECURITY.md) · [Roadmap](docs/ROADMAP.md) · [Verification](docs/VERIFICATION.md) · [Performance](docs/PERFORMANCE.md) · [Apple Silicon stack](docs/PERFORMANCE-STACK.md) · [Mac distribution](docs/MAC-DISTRIBUTION.md)
 
 SwiftPM has no external Swift package dependencies. The original Python project is not required; optional local voice/image tools are provisioned separately. No claim of unrestricted computer control, permanent iOS background telemetry, or production release readiness is made.

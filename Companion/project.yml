@@ -23,8 +23,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: JARVIS
-        CFBundleShortVersionString: "1.2.2"
-        CFBundleVersion: "122"
+        CFBundleShortVersionString: "1.3.0"
+        CFBundleVersion: "130"
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:

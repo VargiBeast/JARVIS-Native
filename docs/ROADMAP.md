@@ -1,6 +1,6 @@
 # Delivery status and roadmap
 
-See [current release notes](RELEASE-1.2.2.md) and [verification](VERIFICATION.md) for the scope of automated and hardware testing.
+See [current release notes](RELEASE-1.3.0.md) and [verification](VERIFICATION.md) for the scope of automated and hardware testing.
 
 | Area | Implemented | Next work / acceptance |
 |---|---|---|
