@@ -138,6 +138,20 @@ var reminder = PersonalJob(kind: .reminder, title: "Check mail", due: t0.addingT
 reminder.evaluate(now: t0.addingTimeInterval(60), fileExists: false)
 check("due background reminder marked ready", reminder.state == .ready)
 print("\(passed) passed, 0 failed")
+var soundPolicy = InterfaceSoundContext()
+soundPolicy.foreground = true; soundPolicy.visible = true; soundPolicy.launchFinished = true
+check("interface ambience only in foreground idle mode", soundPolicy.allowsAmbience)
+soundPolicy.voiceBusy = true
+check("interface sounds never play during mic capture", !soundPolicy.allowsAudio)
+let soundScene = LiveSoundScene(available: true, observations: [
+    .init(label: "music", confidence: 0.87, observedAt: 99),
+    .init(label: "dog_bark", confidence: 0.20, observedAt: 99),
+    .init(label: "laughter", confidence: 0.95, observedAt: 80)
+])
+check("sound scene contains only fresh confident local estimates", soundScene.recent(at: 100).map(\.label) == ["music"])
+check("expired sound observations are not described as current", soundScene.recent(at: 110).isEmpty)
+check("audio observation command cannot intercept unrelated actions", LiveSoundScene.isQuestion("What can you hear?") && !LiveSoundScene.isQuestion("Call me and tell me what you hear"))
+
 SWIFT
 # Platform-neutral core files are compiled here; Keychain-dependent voice preferences
 # are exercised by the full Swift package tests on macOS.

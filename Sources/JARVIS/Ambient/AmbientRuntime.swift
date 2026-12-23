@@ -194,6 +194,7 @@ final class AmbientRuntime: ObservableObject {
         intelligence = ApplicationCore(configuration: saved.selectedConfiguration,
                                        savedLocalConfiguration: saved.localConfiguration)
         voice = VoiceCoordinator(configuration: saved.loadVoice())
+        voice.soundAwarenessEnabled = saved.liveSoundAwareness
         intelligence.performanceProfile = saved.performanceProfile
         intelligence.fastModel = saved.fastModel
     }
@@ -300,6 +301,9 @@ final class AmbientRuntime: ObservableObject {
                 self.reconcileWake()
                 if phase == .error { self.sounds.play(.warning) }
             }
+        }.store(in: &subscriptions)
+        voice.$soundAwarenessEnabled.dropFirst().removeDuplicates().sink { [weak self] enabled in
+            self?.preferenceStore.saveLiveSoundAwareness(enabled)
         }.store(in: &subscriptions)
         voice.$configuration.dropFirst().removeDuplicates().sink { [weak self] value in
             guard let self else { return }
@@ -553,11 +557,30 @@ final class AmbientRuntime: ObservableObject {
             if work == .tasks { showWork(text); voice.markProcessingComplete(); return }
             if work == .watchCurrent { watchCurrentWork(text); voice.markProcessingComplete(); return }
         }
-        if ["stop talking", "end conversation", "stop listening", "stop continuous voice"].contains(voiceCommand),
+        if ["stop talking", "end conversation", "stop listening", "stop continuous voice", "stop live mic"].contains(voiceCommand),
            continuousVoiceActive { stopContinuousVoice(); return }
         if ["stop", "cancel", "emergency stop"].contains(voiceCommand) { stopAll(); return }
         guard !approving, !switchingToTarget, !camera.busy else {
             voice.markProcessingComplete(); reconcileWake(); return
+        }
+        // The answer is sourced only from short-lived local audio evidence,
+        // not guessed by Ollama or sent to a remote language model.
+        if !suspended && LiveSoundScene.isQuestion(text) {
+            let reply = voice.soundScene?.report(at: ProcessInfo.processInfo.systemUptime)
+                ?? "No recent sound observation. Turn on Live mic and wait a moment."
+            submissionRevision &+= 1
+            if capturingVoice {
+                guard !voiceSubmissionPending else { return }
+                acceptsVoiceTranscript = false; voiceSubmissionPending = true; resumeTask?.cancel()
+                voiceSubmissionTask = Task { [weak self] in
+                    guard let self else { return }
+                    await self.voice.cancelListening()
+                    guard !Task.isCancelled, !self.suspended else { return }
+                    self.voiceSubmissionPending = false; self.voiceSubmissionTask = nil
+                    self.personalReply(text, reply)
+                }
+            } else { personalReply(text, reply) }
+            return
         }
         // Typing while the continuous mic is open must release the input before
         // the model responds; cancel recognition instead of dispatching two turns.

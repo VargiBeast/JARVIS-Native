@@ -18,8 +18,16 @@ public protocol MicrophoneCapturing: AnyObject, Sendable {
     func cancel() async
     func currentLevel() async -> Float
     func health() async -> MicrophoneHealth?
+    func configureSoundAwareness(_ enabled: Bool) async
+    func soundScene() async -> LiveSoundScene?
+    func retainIdlePreRoll() async -> Bool
 }
-public extension MicrophoneCapturing { func health() async -> MicrophoneHealth? { nil } }
+public extension MicrophoneCapturing {
+    func health() async -> MicrophoneHealth? { nil }
+    func configureSoundAwareness(_ enabled: Bool) async {}
+    func soundScene() async -> LiveSoundScene? { nil }
+    func retainIdlePreRoll() async -> Bool { false }
+}
 
 /// Each capture owns its own buffer store; a late callback can never write into a new session.
 final class PCMBufferStore: @unchecked Sendable {
@@ -29,7 +37,14 @@ final class PCMBufferStore: @unchecked Sendable {
     private var lastRMS: Float = 0
     private var lastBuffer: Double?
     private let maxFrames: Int
-    init(rate: Double) { maxFrames = Int(min(rate, 192_000) * 65) }
+    private let preRollFrames: Int
+    private let scene: SoundSceneAnalyzer?
+    private var totalFrames: Int64 = 0
+    init(rate: Double, scene: SoundSceneAnalyzer? = nil) {
+        maxFrames = Int(min(rate, 192_000) * 65)
+        preRollFrames = Int(rate * 1.2)
+        self.scene = scene
+    }
 
     // This closure runs on AVFAudio's queue, outside MicrophoneService isolation.
     func makeCallback() -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
@@ -55,12 +70,20 @@ final class PCMBufferStore: @unchecked Sendable {
             }
         } else { return } // no invalid/unknown PCM is accepted
         let rms = sqrt(mono.reduce(Float(0)) { $0 + $1 * $1 } / Float(frames))
-        lock.lock(); defer { lock.unlock() }
-        guard active else { return }
+        lock.lock()
+        guard active else { lock.unlock(); return }
         let remaining = max(0, maxFrames - samples.count)
         samples.append(contentsOf: mono.prefix(remaining))
+        let position = totalFrames
+        totalFrames += Int64(frames)
         lastRMS = rms
         lastBuffer = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
+        scene?.submit(mono, position: position)
+    }
+    func retainIdlePreRoll() {
+        lock.lock(); defer { lock.unlock() }
+        if samples.count > preRollFrames { samples.removeFirst(samples.count - preRollFrames) }
     }
     func snapshot() -> (level: Float, frames: Int, elapsed: Double?) {
         lock.lock(); defer { lock.unlock() }
@@ -81,6 +104,8 @@ public actor MicrophoneService: MicrophoneCapturing {
     private var revision = UUID()
     private var starting = false
     private var format: AVAudioFormat?
+    private var awareness = false
+    private var scene: SoundSceneAnalyzer?
     private var deviceName = "System default input"
     public init() {}
 
@@ -90,6 +115,19 @@ public actor MicrophoneService: MicrophoneCapturing {
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
         default: return false
         }
+    }
+    public func configureSoundAwareness(_ enabled: Bool) {
+        awareness = enabled
+        if !enabled { scene?.stop(); scene = nil }
+    }
+    public func soundScene() -> LiveSoundScene? {
+        guard awareness else { return nil }
+        return scene?.snapshot() ?? LiveSoundScene(available: false)
+    }
+    public func retainIdlePreRoll() -> Bool {
+        guard let store else { return false }
+        store.retainIdlePreRoll()
+        return true
     }
     public func currentLevel() -> Float { store?.snapshot().level ?? 0 }
     public func health() async -> MicrophoneHealth? { healthSnapshot() }
@@ -151,7 +189,9 @@ public actor MicrophoneService: MicrophoneCapturing {
             throw VoiceError.recordingFailed("No compatible macOS input device (invalid output format).")
         }
         deviceName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "System default input"
-        let buffers = PCMBufferStore(rate: actual.sampleRate)
+        let classifier = awareness ? SoundSceneAnalyzer(sampleRate: actual.sampleRate) : nil
+        scene = classifier
+        let buffers = PCMBufferStore(rate: actual.sampleRate, scene: classifier)
         input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: buffers.makeCallback())
         engine = audio; store = buffers; format = actual
         do { audio.prepare(); try audio.start() }
@@ -159,6 +199,7 @@ public actor MicrophoneService: MicrophoneCapturing {
     }
     private func cleanup() {
         if let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); engine.reset() }
+        scene?.stop(); scene = nil
         engine = nil; store = nil; format = nil
     }
 

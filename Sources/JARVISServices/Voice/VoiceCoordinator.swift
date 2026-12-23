@@ -9,6 +9,15 @@ public final class VoiceCoordinator: ObservableObject {
     @Published public var configuration: VoiceConfiguration
     @Published public private(set) var outputLevel: Float = 0
     @Published public private(set) var microphoneHealth: MicrophoneHealth?
+    @Published public var soundAwarenessEnabled = true {
+        didSet {
+            if !soundAwarenessEnabled {
+                soundScene = nil
+                Task { [microphone] in await microphone.configureSoundAwareness(false) }
+            }
+        }
+    }
+    @Published public private(set) var soundScene: LiveSoundScene?
     private var meterTask: Task<Void, Never>?
     private let broadcastTranscripts: Bool
     private let microphone: any MicrophoneCapturing
@@ -53,13 +62,15 @@ public final class VoiceCoordinator: ObservableObject {
         stopSpeaking()
         let session = UUID(); captureID = session
         vadTask?.cancel(); status.lastError = nil; status.lastTranscript = nil; status.metrics = .init()
-        status.phase = .requestingMicrophone; status.inputLevel = 0; microphoneHealth = nil
+        status.phase = .requestingMicrophone; status.inputLevel = 0; microphoneHealth = nil; soundScene = nil
         interactionStarted = .now
         let start = ContinuousClock.now
         do {
             await playbackStop?.value
             guard session == captureID else { return }
             try Task.checkCancellation()
+            await microphone.configureSoundAwareness(continuous && soundAwarenessEnabled)
+            guard session == captureID else { return }
             try await DiagnosticContext.$session.withValue(session) { try await microphone.startRecording() }
             guard session == captureID else { return }
             try Task.checkCancellation()
@@ -96,7 +107,7 @@ public final class VoiceCoordinator: ObservableObject {
         let cancelled = captureID; captureID = UUID()
         vadTask?.cancel(); vadTask = nil; captureTask?.cancel()
         await microphone.cancel()
-        status.inputLevel = 0; microphoneHealth = nil
+        status.inputLevel = 0; microphoneHealth = nil; soundScene = nil
         if !broadcastTranscripts { status.lastTranscript = nil }
         if [.listening, .requestingMicrophone, .transcribing, .processing].contains(status.phase) { status.phase = .idle }
         cancellingCapture = false
@@ -141,7 +152,7 @@ public final class VoiceCoordinator: ObservableObject {
         let maximum = min(60_000, max(3000, configuration.maxRecordingMs))
         vadTask = Task { [weak self] in
             guard let self else { return }
-            var speech = 0, silence = 0, elapsed = 0
+            var speech = 0, silence = 0, elapsed = 0, sceneTick = 0
             var noise: Float = 0.002
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
@@ -149,12 +160,18 @@ public final class VoiceCoordinator: ObservableObject {
                 let level = await self.microphone.currentLevel()
                 let health = await self.microphone.health()
                 guard !Task.isCancelled, self.captureID == session, self.status.phase == .listening else { return }
-                elapsed += 50; self.status.inputLevel = level; self.microphoneHealth = health
+                elapsed += 50; sceneTick += 1
+                self.status.inputLevel = level; self.microphoneHealth = health
+                if continuous && self.soundAwarenessEnabled && sceneTick.isMultiple(of: 5) {
+                    let scene = await self.microphone.soundScene()
+                    guard !Task.isCancelled, self.captureID == session, self.status.phase == .listening else { return }
+                    if self.soundScene != scene { self.soundScene = scene }
+                }
                 if let health, (!health.running || (health.secondsSinceBuffer ?? 10) > 1.8) {
                     self.vadTask = nil
                     await self.microphone.cancel()
                     guard self.captureID == session else { return }
-                    self.status.phase = .error; self.status.inputLevel = 0
+                    self.status.phase = .error; self.status.inputLevel = 0; self.soundScene = nil
                     self.status.lastError = "The microphone stopped delivering audio. Check Sound → Input, then start listening again."
                     DiagnosticLog.shared.record(.microphoneBufferMissing, .error, session: session)
                     DiagnosticLog.shared.record(.orbError, .warning, session: session)
@@ -164,7 +181,14 @@ public final class VoiceCoordinator: ObservableObject {
                 let adaptive = min(threshold, max(0.005, noise * 2.8))
                 if level >= adaptive { speech += 50; silence = 0 }
                 else if speech > 0 { silence += 50 }
-                // Continuous sessions rotate bounded, silent buffers without
+                // Keep the same hardware tap open in the silent waiting phase.
+                // Retain only a 1.2s pre-roll, not minutes of room audio.
+                if continuous && elapsed >= 1500 && speech < minimum && (speech == 0 || silence >= 850) {
+                    let trimmed = await self.microphone.retainIdlePreRoll()
+                    guard !Task.isCancelled, self.captureID == session, self.status.phase == .listening else { return }
+                    if trimmed { elapsed = 0; speech = 0; silence = 0 }
+                }
+                // Legacy/test capture implementations can still recycle bounded buffers without
                 // sending silence to speech recognition or displaying a false error.
                 if ContinuousVoicePolicy.shouldRecycleSilence(continuous: continuous, elapsedMs: elapsed,
                     maximumMs: maximum, speechMs: speech, minimumSpeechMs: minimum) {
@@ -206,6 +230,11 @@ public final class VoiceCoordinator: ObservableObject {
             return await DiagnosticContext.$session.withValue(session) {
                 let start = ContinuousClock.now
                 do {
+                    if continuous && self.soundAwarenessEnabled {
+                        let scene = await self.microphone.soundScene()
+                        guard self.captureID == session, !Task.isCancelled else { return nil }
+                        self.soundScene = scene
+                    }
                     let wav = try await self.microphone.stopRecording()
                     try Task.checkCancellation()
                     guard self.captureID == session else { return nil }

@@ -93,7 +93,7 @@ struct InputBar: View {
                     Button {
                         runtime.toggleContinuousVoice()
                     } label: {
-                        Label(runtime.continuousVoiceActive ? "End continuous" : "Continuous talk",
+                        Label(runtime.continuousVoiceActive ? "End live mic" : "Live mic",
                               systemImage: runtime.continuousVoiceActive ? "stop.circle.fill" : "waveform.circle")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(runtime.continuousVoiceActive ? Color.orange : Color.cyan)
@@ -101,7 +101,7 @@ struct InputBar: View {
                             .background((runtime.continuousVoiceActive ? Color.orange : Color.cyan).opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help(runtime.continuousVoiceActive ? "End hands-free listening" : "Start hands-free conversation; JARVIS listens again after each reply")
+                    .help(runtime.continuousVoiceActive ? "End hands-free listening" : "Start live microphone; on-device sound awareness and hands-free conversation")
                     Button { runtime.pressVoiceButton() } label: {
                         Image(systemName: runtime.continuousVoiceActive ? "stop.fill" : voice.status.phase == .listening ? "waveform" : "mic")
                             .font(.system(size: 18)).foregroundStyle(runtime.continuousVoiceActive ? Color.orange : Color.cyan)

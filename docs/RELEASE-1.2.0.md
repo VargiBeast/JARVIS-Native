@@ -1,7 +1,9 @@
-# JARVIS Native 1.2.0 — Soundscape
+# JARVIS Native 1.2.0 — Glass & Live Audio
 
 A new original cinematic audio identity that follows the existing Liquid Glass interface, without changing its animation, local Ollama, updater or permission model.
 
+- **Desktop HUD:** a shorter, clear native glass window without a second opaque titlebar or repeated panels. Responsive orb, measured input meter, compact/expand, pin, mute and close controls; streamlined live mic, tasks, call and composer. Position remains persistent under a new layout key.
+- **Live mic:** in explicitly activated live conversation mode, the native input stays open through idle periods using a bounded 1.2-second rolling pre-roll. Apple's on-device Sound Analysis classifier estimates environmental sounds in parallel with speech; the live HUD shows recent confident labels, and “what can you hear?” reports short-lived estimates locally. The sound-awareness setting persists and raw audio is not saved or sent to a remote classifier. The mic still pauses during AI speech/processing to prevent feedback; this is not an audio-native large language model or simultaneous full-duplex voice.
 - **Startup:** 5.10 seconds of low-end power-up, status tones, a stereo sub-bass/metallic particle impact at 2.82 seconds and a harmonic finish as the orb reforms. Skip, Reduce Motion, speech and window closure stop the score.
 - **Ambient:** a low-volume, seamless 24-second atmospheric music loop while the foreground interface is idle. Fades during work; no audio during microphone use, speech playback, continuous voice, double-clap monitoring, or phone calls. Mac lock, sleep and app deactivation stop playback.
 - **Feedback:** restrained detents, menu/navigation, send, successful response, attention, warning and dismiss sounds on key controls and events. No noisy keypresses, background polling sounds or repeated hover effects.
@@ -9,6 +11,6 @@ A new original cinematic audio identity that follows the existing Liquid Glass i
 - **Quality:** original 48 kHz, 24-bit stereo PCM assets generated reproducibly at package time using checked-in math-based synthesis, with peak headroom, smooth envelopes, stereo separation and a continuous ambient loop. No subscriptions, streamed music, telemetry or third-party sound assets.
 - Includes the unpublished [1.1.1 phone reliability work](RELEASE-1.1.1.md), plus a recorder-finalization fix: PJSIP's asynchronous media teardown is allowed to finish updating the WAV header before local speech recognition reads it. The production SIP bridge and packaging tests remain mandatory.
 
-The soundtrack is an original composition, not the PlayStation startup recording. Perceived bass and clarity depend on the Mac's audio output. Headphones, external speakers, physical iPhone audio, public Linphone transport and live Ollama/Whisper performance require device verification. Apple signing/notarization still depends on configured Developer ID credentials.
+The soundtrack is an original composition, not the PlayStation startup recording. Perceived bass and clarity depend on the Mac's audio output. Headphones, external speakers, rendered HUD appearance, physical mic sound-classification accuracy, iPhone audio, public Linphone transport and live Ollama/Whisper performance require device verification. Apple signing/notarization still depends on configured Developer ID credentials.
 
 **Developer builds:** run `python3 scripts/render-soundscape.py` before `swift run`. Packaging renders and checks the same assets automatically. The generated WAV files are deliberately not committed to keep the source tree small and reproducible.
