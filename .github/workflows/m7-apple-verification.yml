@@ -16,12 +16,14 @@ jobs:
       - run: xcodebuild -version
       - run: swift --version
       - run: bash scripts/test-ambient.sh
+      - run: python3 scripts/render-soundscape.py "$RUNNER_TEMP/soundscape"
+      - run: python3 scripts/test-soundscape.py "$RUNNER_TEMP/soundscape"
       - run: swift test --jobs 2
       - run: swift build --jobs 2 -Xswiftc -strict-concurrency=complete
       - run: swift test -c release --jobs 2
       - run: plutil -lint Packaging/Info.plist
       - run: bash scripts/distribute-mac.sh
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: JARVIS-macos-verification
           path: dist/

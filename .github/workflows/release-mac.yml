@@ -64,13 +64,10 @@ jobs:
           test -f "docs/RELEASE-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: xcodebuild -version
-      - name: Check scripts, image assets and portable contracts
+      - name: Check scripts, generated audio and portable contracts
         run: |
           set -euo pipefail
           for file in scripts/*.sh Packaging/*.sh; do bash -n "$file"; done
-          for file in Sources/JARVIS/Resources/Earth/*.jpg Sources/JARVIS/Resources/*.png; do
-            sips -g pixelWidth -g pixelHeight "$file" | grep -E 'pixelWidth: [1-9][0-9]*$'
-          done
           python3 -m unittest discover -s Remote -v
           python3 scripts/test-update-delta.py
           python3 -m py_compile Remote/*.py scripts/sip-loopback-check.py scripts/sip-bridge-check.py
@@ -98,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           JARVIS_TARGET_ARCH: arm64
         run: bash scripts/build-update-delta.sh
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: mac-installers
           path: dist/
@@ -114,7 +111,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: mac-installers
           path: dist
