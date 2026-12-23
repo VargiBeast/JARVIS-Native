@@ -211,6 +211,24 @@ public actor MacAgentService {
     }
 
     /// App and window name only, cheap enough to poll.
+    /// The address shown in the front browser window, if the browser shares it.
+    public func frontPage() -> String? {
+        #if os(macOS)
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let bundle = (app.bundleIdentifier ?? "").lowercased()
+        guard ["safari", "chrome", "firefox", "edgemac", "brave", "thebrowser", "opera", "vivaldi"].contains(where: bundle.contains) else { return nil }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        var focused: AnyObject?
+        AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focused)
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        var visited = 0
+        return address(focused as! AXUIElement, depth: 0, visited: &visited, deadline: Date().addingTimeInterval(0.4))
+        #else
+        return nil
+        #endif
+    }
+
     public func frontWindow() -> ScreenContext? {
         #if os(macOS)
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -233,6 +251,22 @@ public actor MacAgentService {
         AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return String(text.replacingOccurrences(of: "\n", with: " ").prefix(160))
+    }
+
+    private func address(_ element: AXUIElement, depth: Int, visited: inout Int, deadline: Date) -> String? {
+        guard depth < 25, visited < 800, Date() < deadline else { return nil }
+        visited += 1
+        if text(element, kAXRoleAttribute) == "AXWebArea" {
+            var value: AnyObject?
+            AXUIElementCopyAttributeValue(element, "AXURL" as CFString, &value)
+            return (value as? URL)?.absoluteString ?? value as? String
+        }
+        var children: AnyObject?
+        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+        for child in (children as? [AXUIElement]) ?? [] {
+            if let found = address(child, depth: depth + 1, visited: &visited, deadline: deadline) { return found }
+        }
+        return nil
     }
 
     private func collect(_ element: AXUIElement, depth: Int, visited: inout Int, deadline: Date, into lines: inout [String]) {

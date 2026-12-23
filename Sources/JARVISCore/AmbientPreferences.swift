@@ -45,6 +45,11 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     public var observerReadsChats = false
     /// Show and confirm every action before it happens.
     public var ghostMode = false
+    /// Rewind, habits and night sorting use what the Observer sees, encrypted on this Mac.
+    public var rewindEnabled = false
+    public var rewindDays = 7
+    public var habitsEnabled = false
+    public var nightSorting = false
     /// Keep a light local listener running for sounds in the room.
     public var earsEnabled = false
     public var macSoundEnabled = false
@@ -98,6 +103,10 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         case observerModel
         case observerReadsChats
         case ghostMode
+        case rewindEnabled
+        case rewindDays
+        case habitsEnabled
+        case nightSorting
         case earsEnabled
         case macSoundEnabled
         case hearingModel
@@ -148,6 +157,11 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
         observerEnabled = (try? c.decode(Bool.self, forKey: .observerEnabled)) ?? observerEnabled
         observerModel = (try? c.decode(String.self, forKey: .observerModel)) ?? observerModel
         observerReadsChats = (try? c.decode(Bool.self, forKey: .observerReadsChats)) ?? observerReadsChats
+        rewindEnabled = (try? c.decode(Bool.self, forKey: .rewindEnabled)) ?? rewindEnabled
+        rewindDays = (try? c.decode(Int.self, forKey: .rewindDays)) ?? rewindDays
+        habitsEnabled = (try? c.decode(Bool.self, forKey: .habitsEnabled)) ?? habitsEnabled
+        nightSorting = (try? c.decode(Bool.self, forKey: .nightSorting)) ?? nightSorting
+        rewindDays = min(30, max(1, rewindDays))
         earsEnabled = (try? c.decode(Bool.self, forKey: .earsEnabled)) ?? earsEnabled
         macSoundEnabled = (try? c.decode(Bool.self, forKey: .macSoundEnabled)) ?? macSoundEnabled
         hearingModel = (try? c.decode(String.self, forKey: .hearingModel)) ?? hearingModel

@@ -89,6 +89,11 @@ final class AmbientRuntime: ObservableObject {
     private let ghost = GhostOverlay()
     let missions = MissionCenter()
     @Published var showMissions = false
+    let rewind = RewindCenter()
+    @Published var showRewind = false
+    @Published private(set) var focus: FocusSession?
+    private var focusTask: Task<Void, Never>?
+    private var memoryTask: Task<Void, Never>?
     private var proposedMission: UUID?
     private let bargeIn = BargeInMonitor()
     private var macEar: SystemAudioEar?
@@ -196,6 +201,8 @@ final class AmbientRuntime: ObservableObject {
             if oldValue.proactive != preferences.proactive { configureProactive() }
             if oldValue.earsEnabled != preferences.earsEnabled || oldValue.macSoundEnabled != preferences.macSoundEnabled { earsPaused = false; wake.stop(); configureEars(); reconcileWake() }
             if oldValue.observerEnabled != preferences.observerEnabled || oldValue.observerModel != preferences.observerModel { configureObserver() }
+            if oldValue.rewindEnabled != preferences.rewindEnabled || oldValue.habitsEnabled != preferences.habitsEnabled { configureObserver() }
+            if oldValue.rewindDays != preferences.rewindDays { Task { await rewind.load(keeping: preferences.rewindDays) } }
             if oldValue.awarenessEnabled != preferences.awarenessEnabled { configureAwareness() }
             if oldValue.everywhereEnabled != preferences.everywhereEnabled {
                 if preferences.everywhereEnabled { everywhere.start(registrations: battery) } else { everywhere.stop() }
@@ -263,7 +270,7 @@ final class AmbientRuntime: ObservableObject {
                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
             self?.lastExternalApp = app
         }.store(in: &subscriptions)
-        configureObserver(); configureMissions(); configureEars()
+        configureObserver(); configureMissions(); configureEars(); configureMemory()
         DiagnosticLog.shared.record(.applicationStarted)
         voice.allowCloudSpeech = preferenceStore.cloudSpeechAllowed
         voice.beforeListening = { [weak self] in
@@ -449,7 +456,7 @@ final class AmbientRuntime: ObservableObject {
     private func suspend() {
         guard !suspended else { return }
         DiagnosticLog.shared.record(.applicationSuspended)
-        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); stopEars(); hearingLight.show(.off); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
+        suspended = true; refreshSoundscape(); workMonitor?.cancel(); workMonitor = nil; proactiveTask?.cancel(); proactiveTask = nil; awarenessTask?.cancel(); awarenessTask = nil; memoryTask?.cancel(); memoryTask = nil; observer.stop(); missions.suspendAll(); everywhere.stop(); voicePanel.hide(); showVoicePanel = false; wake.stop(); stopEars(); hearingLight.show(.off); resumeTask?.cancel(); battery.stop(); hud.dismissAll(); cancelContext()
         cancelSessionWork(); voice.stopSpeaking(); intelligence.stopGeneration()
         // Sleep stops running work. Only a stop the user asked for stays latched on wake.
         stoppedBySuspend = !intelligence.emergencyStopped
@@ -460,7 +467,7 @@ final class AmbientRuntime: ObservableObject {
         guard started, suspended else { return }; suspended = false
         DiagnosticLog.shared.record(.applicationResumed)
         if preferences.phoneSharing { battery.enable() }
-        reconcileWake(); configureProactive(); configureAwareness(); configureObserver(); configureEars(); startWorkMonitor()
+        reconcileWake(); configureProactive(); configureAwareness(); configureObserver(); configureEars(); configureMemory(); startWorkMonitor()
         if preferences.everywhereEnabled { everywhere.start(registrations: battery) }
         let release = stoppedBySuspend; stoppedBySuspend = false
         Task {
@@ -755,6 +762,11 @@ final class AmbientRuntime: ObservableObject {
                         handlePersonalWork(.meetingBrief, request: "Prepare for my next meeting")
                     case "chargeReminder":
                         handlePersonalWork(.reminder(900, "Charge your iPhone"), request: "Remind me to charge my iPhone")
+                    case "habit":
+                        if let habit = rewind.book.openHabits.first(where: { $0.id == offer.arguments["habit"] }) {
+                            rewind.takeOver(habit)
+                            personalReply(text, "I'll open \(habit.names) around \(habit.clock) from now on. You can change that in Rewind.")
+                        } else { personalReply(text, "That habit is no longer there.") }
                     case "storage":
                         let opened = URL(string: "x-apple.systempreferences:com.apple.settings.Storage").map { NSWorkspace.shared.open($0) } ?? false
                         personalReply(text, opened ? "Opened Storage settings." : "I could not open Storage settings.", succeeded: opened)
@@ -763,6 +775,7 @@ final class AmbientRuntime: ObservableObject {
                         executeNaturalTurn(.init(original: offer.speech, normalized: offer.speech, steps: [step]), voiceTurn: voiceTurn)
                     }
                 } else {
+                    if reply == .no, offer.action == "habit", let id = offer.arguments["habit"] { rewind.dismiss(id) }
                     personalReply(text, reply == .notNow ? "I'll stay quiet for a while." : "Okay.")
                 }
             }
@@ -775,6 +788,12 @@ final class AmbientRuntime: ObservableObject {
         }
         if ["missions", "show missions", "my missions", "vis oppdrag", "oppdrag", "mine oppdrag"].contains(voiceCommand) {
             showMissions = true; voice.markProcessingComplete(); return
+        }
+        if ["rewind", "show rewind", "open rewind", "vis rewind", "åpne rewind", "spol tilbake"].contains(voiceCommand) {
+            showRewind = true; voice.markProcessingComplete(); return
+        }
+        if ["stop focus", "end focus", "stop focus mode", "stopp fokus", "avslutt fokus"].contains(voiceCommand) {
+            personalReply(text, endFocus() ?? "No focus session is running."); return
         }
         if let waiting = waitingRun {
             waitingRun = nil
@@ -1008,7 +1027,7 @@ final class AmbientRuntime: ObservableObject {
             self.contextTurnID = nil
             self.updateTurn(turn, response: reply, state: result.status == .failed ? .failed : .complete)
             self.contextualResponse = reply
-            if self.shouldSpeakReplies { self.voice.speak(String(reply.prefix(500)), permitCloudForUtterance: result.answers.isEmpty && Set(result.log).isDisjoint(with: [AgentStepText.describe(.init(tool: .observe)), "Listen", "Listen to the Mac's sound"])) }
+            if self.shouldSpeakReplies { self.voice.speak(String(reply.prefix(500)), permitCloudForUtterance: result.answers.isEmpty && Set(result.log).isDisjoint(with: [AgentStepText.describe(.init(tool: .observe)), "Listen", "Listen to the Mac's sound"]) && !result.log.contains { $0.hasPrefix("Look back") }) }
             self.voice.markProcessingComplete()
             self.reconcileWake()
         }
@@ -1095,6 +1114,8 @@ final class AmbientRuntime: ObservableObject {
             default: return
             }
             self.updateTurn(self.beginTurn("Mission: " + mission.goal), response: text, state: mission.status == .failed ? .failed : .complete)
+            // A finished mission can wait. One that needs the user can not.
+            if self.focus != nil, mission.isFinished { self.focus?.hold("The mission “\(mission.goal)” \(mission.status == .done ? "is done" : "got stuck")."); return }
             self.sounds.play(.notice)
         }
         missions.resumeAll()
@@ -1114,7 +1135,135 @@ final class AmbientRuntime: ObservableObject {
                     data: text, configuration: configuration)
             }
         }
+        observer.record = preferences.rewindEnabled ? { [weak self] screen, page in self?.rewind.saw(screen, page: page) } : nil
+        observer.used = preferences.habitsEnabled ? { [weak self] window in self?.rewind.used(window.appName, bundleID: window.bundleID) } : nil
+        observer.interrupted = { [weak self] in self?.rewind.flush() }
+        if !preferences.rewindEnabled { rewind.flush() }
         observer.start()
+    }
+
+    // MARK: Memory and focus
+
+    private func configureMemory() {
+        memoryTask?.cancel()
+        memoryTask = Task { [weak self] in
+            var day = ""
+            while !Task.isCancelled {
+                guard let self, !self.suspended else { return }
+                let today = RewindTimeline.dayKey(.now)
+                // Old days are deleted even when Rewind is off.
+                if day != today { day = today; await self.rewind.load(keeping: self.preferences.rewindDays) }
+                await self.memoryTick()
+                do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(10)) } catch { return }
+            }
+        }
+    }
+
+    private func memoryTick() async {
+        guard canNotify || !contextualBusy && !intelligence.isGenerating && voice.status.phase == .idle else { return }
+        if preferences.observerEnabled, preferences.rewindEnabled, preferences.nightSorting {
+            await rewind.sortDay(using: observerAnswer(NightSort.instruction))
+            guard !Task.isCancelled, !suspended else { return }
+            if focus == nil, canNotify, pendingAwareness == nil, let note = rewind.unseenNote {
+                rewind.markNotesSeen()
+                let extra = rewind.book.suggestions.isEmpty ? "" : "\n\nI found something worth remembering. Open Rewind to keep or discard it."
+                personalReply("Yesterday", note.spoken + extra, speak: preferences.spokenBriefing)
+            }
+        }
+        guard preferences.habitsEnabled, focus == nil, canNotify, let routine = rewind.dueRoutine() else { return }
+        var opened: [String] = []
+        for app in routine.habit.apps where NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty {
+            let step = AgentStep(tool: .openApp, arguments: ["app": app.name])
+            guard controlBlock(step) == nil else { return }
+            if await macAgent.run(step).succeeded { opened.append(app.name) }
+        }
+        if !opened.isEmpty { personalReply("Routine", "Opened \(opened.joined(separator: ", ")), as you usually do now.", speak: false) }
+    }
+
+    /// Asks the Observer's local model. Nil when none is chosen.
+    private func observerAnswer(_ instruction: String) -> ((String) async -> String?)? {
+        let configuration = ModelConfiguration(host: intelligence.localConfiguration.host, model: preferences.observerModel)
+        guard !preferences.observerModel.isEmpty, configuration.isLocalEndpoint else { return nil }
+        return { text in try? await AmbientRuntime.localWorkAnswer(instruction: instruction, data: text, configuration: configuration) }
+    }
+
+    func keep(_ suggestion: MemorySuggestion) {
+        Task {
+            guard await intelligence.createMemory(title: suggestion.title, content: suggestion.content) != nil else { return }
+            rewind.removeSuggestion(suggestion.id)
+        }
+    }
+
+    private func habitOffer() -> AwarenessOffer? {
+        guard preferences.habitsEnabled, preferences.awarenessActivity, preferences.observerEnabled, let habit = rewind.book.openHabits.first else { return nil }
+        let id = "habit-" + habit.id
+        guard awarenessOffered[id] == nil, UserDefaults.standard.string(forKey: "jarvis.habit.lastOffer") != RewindTimeline.dayKey(.now) else { return nil }
+        UserDefaults.standard.set(RewindTimeline.dayKey(.now), forKey: "jarvis.habit.lastOffer")
+        return AwarenessOffer(id: id, category: .activity, speech: habit.sentence + " Want me to do that for you?",
+                              reason: "Seen on \(habit.days) days.", action: "habit", arguments: ["habit": habit.id])
+    }
+
+    private func recall(_ step: AgentStep, request: String) async -> AgentOutcome {
+        guard preferences.rewindEnabled else { return .init("Rewind is off, so earlier screens were not saved. It can be turned on in Settings.", succeeded: false) }
+        let query = step.arguments["query"] ?? ""
+        guard let found = await rewind.recall(query, day: step.arguments["day"]) else { return .init("Nothing in the history matches that.") }
+        return .init(found)
+    }
+
+    private func focusStep(_ step: AgentStep) async -> AgentOutcome {
+        switch step.arguments["action"] ?? "start" {
+        case "stop": return .init(endFocus() ?? "No focus session is running.")
+        case "status":
+            guard let focus else { return .init("No focus session is running.") }
+            return .init("Focusing on \(focus.topic) until \(focus.endsAt.formatted(date: .omitted, time: .shortened)).")
+        default:
+            let topic = (step.arguments["topic"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let minutes = Double(step.arguments["minutes"] ?? "").flatMap { $0.isFinite ? Int(min(480, max(1, $0))) : nil } ?? 45
+            return .init(await startFocus(topic.isEmpty ? "your work" : String(topic.prefix(100)), minutes: minutes))
+        }
+    }
+
+    func startFocus(_ topic: String, minutes: Int) async -> String {
+        let session = FocusSession(topic: topic, workApps: Set([lastExternalApp?.bundleIdentifier].compactMap { $0 }), minutes: minutes, now: .now)
+        focus = session
+        focusTask?.cancel()
+        focusTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10), tolerance: .seconds(2)) } catch { return }
+                guard let self, let current = self.focus else { return }
+                guard !self.suspended else { continue }
+                if Date() >= current.endsAt {
+                    // Wait for a free moment, so the report does not cut something off.
+                    guard self.canNotify || !self.contextualBusy && !self.intelligence.isGenerating && self.voice.status.phase == .idle else { continue }
+                    if let report = self.endFocus() { self.sounds.play(.notice); self.personalReply("Focus", report) }
+                    return
+                }
+                guard let window = await self.macAgent.frontWindow(), !Task.isCancelled, var next = self.focus else { continue }
+                let nudge = next.shouldNudge(bundleID: window.bundleID, title: window.windowTitle, now: .now)
+                if next != self.focus { self.focus = next }
+                if nudge { self.notify(.init(topic: .task, subtitle: "Focus", speech: "Back to \(next.topic)?"), requested: true) }
+            }
+        }
+        let quiet = await macFocus(on: true)
+        return "Focusing on \(topic) until \(session.endsAt.formatted(date: .omitted, time: .shortened)). I'll hold back my own notices." +
+            (quiet ? " macOS Focus is on too." : "")
+    }
+
+    /// Returns the report, or nil when no session was running.
+    @discardableResult
+    func endFocus() -> String? {
+        guard let session = focus else { return nil }
+        focus = nil; focusTask?.cancel(); focusTask = nil
+        Task { await macFocus(on: false) }
+        return session.report(.now)
+    }
+
+    /// macOS lets apps change Focus only through a shortcut the user has made.
+    @discardableResult
+    private func macFocus(on: Bool) async -> Bool {
+        let step = AgentStep(tool: .shortcut, arguments: ["name": on ? "JARVIS Focus On" : "JARVIS Focus Off"])
+        guard controlBlock(step) == nil else { return false }
+        return await macAgent.run(step).succeeded
     }
 
     private static let speedKey = "jarvis.speed.v3"
@@ -1232,6 +1381,8 @@ final class AmbientRuntime: ObservableObject {
         case .catchUp: return .init(await catchUp())
         case .clipboard: return await clipboardAnswer(request)
         case .listen: return await listenNow(source: step.arguments["source"] ?? "room", question: request)
+        case .recall: return await recall(step, request: request)
+        case .focus: return await focusStep(step)
         case .undo:
             guard !undoSteps.isEmpty else { return .init("There is nothing recent I can undo.") }
             let steps = undoSteps
@@ -1357,6 +1508,7 @@ final class AmbientRuntime: ObservableObject {
     func stopAll() {
         sounds.play(.dismiss)
         if preferences.earsEnabled || preferences.macSoundEnabled { setEarsPaused(true) }
+        endFocus()
         missions.stopAll()
         cancelSessionWork(); intelligence.stopGeneration(); voice.stopSpeaking(); hud.dismissAll(); voicePanel.hide(); showVoicePanel = false
         Task { await voice.cancelListening(); await intelligence.emergencyStopComputerControl() }
@@ -1725,6 +1877,8 @@ final class AmbientRuntime: ObservableObject {
     }
     @discardableResult
     private func notify(_ card: HUDPresentation, requested: Bool = false) -> Bool {
+        // Meetings still get through. Everything else waits until the focus session ends.
+        if focus != nil, !requested, preferences.proactive, card.topic != .calendar { focus?.hold(card.speech); return true }
         guard (requested || preferences.proactive), canNotify, card.valid else { return false }
         // Unlike durable generated panels, notifications expire after 45 seconds unless pinned.
         // Keep a snapshot in the current chat so nothing depends on the transient window.
@@ -1813,6 +1967,7 @@ final class AmbientRuntime: ObservableObject {
             repeatedFailure: failures?.key,
             repeatedFailureCount: failures?.value.count ?? 0,
             inMeeting: inMeeting,
+            focusActive: focus != nil,
             screenSharing: screenOpen,
             quietHours: quietNow,
             userBusy: busy()
@@ -1836,7 +1991,7 @@ final class AmbientRuntime: ObservableObject {
             noteAwareness(category: .activity, summary: "Held an offer", spoke: false, reason: limited)
             return
         }
-        guard let offer = AwarenessEngine.propose(snapshot, learning: awarenessLearning, preferences: prefs, recentOffers: awarenessOffered) else { return }
+        guard let offer = AwarenessEngine.propose(snapshot, learning: awarenessLearning, preferences: prefs, recentOffers: awarenessOffered) ?? habitOffer() else { return }
         awarenessOffered = awarenessOffered.filter { now.timeIntervalSince($0.value) < AwarenessEngine.repeatInterval }
         awarenessOffered[offer.id] = now
         if offer.category == .activity { recentFailures.removeAll() }

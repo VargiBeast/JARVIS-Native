@@ -100,7 +100,16 @@ struct AmbientSettings: View {
                         }
                     }
                     Toggle("Observer may read chats and mail windows", isOn: $runtime.preferences.observerReadsChats)
-                    Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes stay in memory on this Mac and disappear when JARVIS closes. Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes disappear when JARVIS closes, unless you turn on Rewind. Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Group {
+                        Toggle("Rewind: save the text I see so I can look back", isOn: $runtime.preferences.rewindEnabled)
+                        Picker("Delete Rewind history after", selection: $runtime.preferences.rewindDays) {
+                            ForEach(Array(Set([1, 3, 7, 14, 30, runtime.preferences.rewindDays])).sorted(), id: \.self) { Text($0 == 1 ? "1 day" : "\($0) days").tag($0) }
+                        }
+                        Toggle("Sort each day into a short summary with the Observer model", isOn: $runtime.preferences.nightSorting).disabled(!runtime.preferences.rewindEnabled)
+                        Toggle("Notice habits and offer to take them over", isOn: $runtime.preferences.habitsEnabled)
+                    }.disabled(!runtime.preferences.observerEnabled)
+                    Text("Rewind follows the Observer, including its light, pause and skipped windows. If chats are allowed above, they are saved too. It keeps text, not pictures, encrypted on this Mac and out of backups. Turning it off keeps what is saved until it expires. Delete it any time in Rewind. Habits keep app names and times only, for four weeks. For focus sessions, make two shortcuts named “JARVIS Focus On” and “JARVIS Focus Off” to silence other apps too.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Room listener: notice sounds while JARVIS is open", isOn: $runtime.preferences.earsEnabled)
                     Toggle("Hear sound from other apps on this Mac", isOn: $runtime.preferences.macSoundEnabled)
                     Picker("Local listening model", selection: $runtime.preferences.hearingModel) {

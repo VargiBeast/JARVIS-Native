@@ -31,9 +31,15 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] Interrupt mid-sentence (Live mic)
 - [ ] First word in about 1 second (faster turn-taking and sentence-by-sentence speech are written, the time is not measured)
 
+## Step 4: Memory
+
+- [x] Rewind (text only, encrypted, off by default, deleted after 7 days unless changed)
+- [x] Habits, with routines that open the same apps
+- [x] Night sorting, with memories the user keeps or discards
+- [x] Focus Guardian (other apps' notifications need the user's own macOS Focus shortcuts)
+
 ## Next
 
-- [ ] Step 4: Rewind, habits, night sorting, Focus Guardian
 - [ ] Step 5: 3D interface and gestures
 - [ ] Step 6: iPhone, Apple Watch, access away from home
 - [ ] Step 7: Optimize the UI for the best navigation, looks and ease, then verify it
@@ -63,3 +69,15 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [ ] Mac sound works while a video plays, and JARVIS's own voice is left out
 - [ ] A thinking pause ("open the, um…") does not end the request early
 - [ ] Time from the end of speech to the first word
+
+## Final bug test: step 4
+
+- [ ] Find a page from the day before by asking about it
+- [ ] Private windows, password managers and banks never show up in Rewind
+- [ ] Pausing the eye stops Rewind too
+- [ ] Deleting a moment, a day and everything really removes the files
+- [ ] History survives an app update (the Keychain key is still readable)
+- [ ] The day summary shows up the next morning
+- [ ] A habit is offered after four days, and the routine opens the apps
+- [ ] A focus session holds notices, reminds once on YouTube, and reports at the end
+- [ ] The Mac stays fast with Rewind on

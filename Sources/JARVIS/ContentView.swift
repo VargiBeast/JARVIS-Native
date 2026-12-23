@@ -187,6 +187,9 @@ struct ContentView: View {
         .sheet(isPresented: $runtime.showMissions) {
             utilitySheet("Missions") { MissionsView() } close: { runtime.showMissions = false }
         }
+        .sheet(isPresented: $runtime.showRewind) {
+            utilitySheet("Rewind") { RewindView() } close: { runtime.showRewind = false }
+        }
         .sheet(isPresented: $runtime.showAwareness) {
             utilitySheet("Awareness") { AwarenessView() } close: { runtime.showAwareness = false }
         }
@@ -493,6 +496,12 @@ struct ContentView: View {
                 Button("Manage memory", systemImage: "brain") { runtime.sounds.play(.navigate); memory = true }
                 Button("Activity log", systemImage: "list.bullet") { runtime.sounds.play(.navigate); showActivity = true }
                 Button("Missions", systemImage: "scope") { runtime.sounds.play(.navigate); runtime.showMissions = true }
+                Button("Rewind", systemImage: "clock.arrow.circlepath") { runtime.sounds.play(.navigate); runtime.showRewind = true }
+                if runtime.focus != nil {
+                    Button("End focus session", systemImage: "moon.zzz") { runtime.submit("stop focus") }
+                } else {
+                    Button("Focus for 45 minutes", systemImage: "moon") { Task { let reply = await runtime.startFocus("your work", minutes: 45); runtime.personalReply("Focus", reply) } }
+                }
                 Button("Awareness", systemImage: "eye") { runtime.sounds.play(.navigate); runtime.showAwareness = true }
                 Button("Assistant capabilities", systemImage: "info.circle") { runtime.submit("What can you do?") }
             } label: { Image(systemName: "ellipsis.circle").font(.system(size: 18)).frame(width: 27, height: 29) }

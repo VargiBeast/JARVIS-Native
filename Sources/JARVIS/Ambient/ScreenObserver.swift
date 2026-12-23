@@ -22,7 +22,14 @@ final class ScreenObserver: ObservableObject {
     var isBusy: () -> Bool = { false }
     var readsChats: () -> Bool = { false }
 
+    /// Rewind and habits. Both get only windows the Observer may read.
+    var record: ((ScreenContext, String?) -> Void)?
+    var used: ((ScreenContext) -> Void)?
+    /// Watching stopped for now, so the current moment must end.
+    var interrupted: (() -> Void)?
+
     private let agent: MacAgentService
+    private var nextRecord = Date.distantPast
     private var task: Task<Void, Never>?
     private var light: NSStatusItem?
     private var lastWindow = ""
@@ -50,19 +57,20 @@ final class ScreenObserver: ObservableObject {
     func stop() {
         task?.cancel(); task = nil
         state = .off
+        interrupted?()
         notes = []; lastWindow = ""; lastText = ""
     }
 
     func togglePause() {
-        if state == .paused { state = .watching; lastWindow = "" } else if state != .off { state = .paused }
+        if state == .paused { state = .watching; lastWindow = "" } else if state != .off { state = .paused; interrupted?() }
     }
 
     private func look() async {
-        guard state != .paused, state != .off, let window = await agent.frontWindow(),
-              window.bundleID != Bundle.main.bundleIdentifier else { return }
+        guard state != .paused, state != .off else { return }
+        guard let window = await agent.frontWindow(), window.bundleID != Bundle.main.bundleIdentifier else { interrupted?(); return }
         let access = ObserverPolicy.access(bundleID: window.bundleID, title: window.windowTitle)
         guard access == .allowed || access == .chat && readsChats() else {
-            state = .privateWindow; lastWindow = ""; return
+            state = .privateWindow; lastWindow = ""; interrupted?(); return
         }
         guard state != .paused, state != .off else { return }
         state = .watching
@@ -70,7 +78,13 @@ final class ScreenObserver: ObservableObject {
         let changedWindow = key != lastWindow
         if changedWindow {
             lastWindow = key; lastText = ""
+            nextRecord = Date().addingTimeInterval(2)
             add(window.windowTitle.isEmpty ? "Using \(window.appName)." : "\(window.appName): \(window.windowTitle)")
+        }
+        used?(window)
+        if record != nil, Date() >= nextRecord {
+            nextRecord = Date().addingTimeInterval(20)
+            await capture(window, access: access)
         }
         // The model only runs when the text changed, and never competes with an answer.
         guard let summarize, !isBusy(), Date().timeIntervalSince(lastSummary) >= 15,
@@ -80,6 +94,17 @@ final class ScreenObserver: ObservableObject {
         guard text != lastText else { return }
         lastText = text; lastSummary = .now
         if let sentence = await summarize(text), state == .watching, !Task.isCancelled { add(sentence) }
+    }
+
+    private func capture(_ window: ScreenContext, access: ObserverPolicy.Access) async {
+        // Nobody at the Mac: end the moment instead of stretching it.
+        guard let anyInput = CGEventType(rawValue: ~0), CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < 300 else { interrupted?(); return }
+        let page = await agent.frontPage()
+        // The window can change while it is being read, so it must still be the same and still allowed.
+        guard let screen = await agent.readScreen(), screen.bundleID == window.bundleID, screen.windowTitle == window.windowTitle,
+              ObserverPolicy.access(bundleID: screen.bundleID, title: screen.windowTitle) == access,
+              state == .watching, !Task.isCancelled else { return }
+        record?(screen, page)
     }
 
     private func add(_ text: String) {
