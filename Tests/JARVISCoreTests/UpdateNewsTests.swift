@@ -29,7 +29,9 @@ import Testing
             "browser_download_url": "https://github.com/VargiBeast/JARVIS-Native/releases/download/v\(version)/\(name)"]]]
     }
     let data = try JSONSerialization.data(withJSONObject: [release("3.1.0"), release("3.3.0"), release("3.4.0", preview: true), release("3.2.0"), release("3.0.0")])
-    let update = try #require(try ReleaseUpdateCatalog.latest(from: data, installed: #require(ReleaseVersion("3.1.0")), architecture: .arm64, includePreviews: false))
+    let installed = try #require(ReleaseVersion("3.1.0"))
+    let found = try ReleaseUpdateCatalog.latest(from: data, installed: installed, architecture: .arm64, includePreviews: false)
+    let update = try #require(found)
     #expect(update.version.description == "3.3.0" && update.notes.map(\.version) == ["3.3.0", "3.2.0"])
 }
 

@@ -32,7 +32,7 @@ jobs:
       - name: Package the app
         run: bash scripts/package-mac.sh
       - name: Update a real copy of the app, and break it on purpose
-        run: bash scripts/test-install-update.sh dist/JARVIS.app
+        run: bash scripts/test-install-update.sh "$(ls -dt .build/preview.*/JARVIS.app | head -1)"
       - run: plutil -lint Packaging/Info.plist
       - name: Take pictures of the interface
         run: bash scripts/picture-ui.sh "$RUNNER_TEMP/pictures"
