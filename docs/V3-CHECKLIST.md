@@ -61,7 +61,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] Tool Forge (text in, text out, in a closed-off process)
 - [ ] Final bug test on the Mac
 - [ ] 5× speed measured (Settings → Performance shows v3 times; type in your 2.0.1 times to compare)
-- [ ] Release
+- [x] Release: 3.0.0, published 2026-12-24
 
 ## Final bug test: step 1
 
