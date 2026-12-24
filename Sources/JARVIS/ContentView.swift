@@ -24,6 +24,9 @@ struct ContentView: View {
     @AppStorage("jarvis.guide.v3") private var guideSeen = false
     @State private var showGuide = false
     @State private var coreReady = false
+    /// Header and message field. Hidden only while the intro turns into the interface.
+    @State private var chrome = true
+    @State private var windowSize = CGSize.zero
     @State private var deckTurnID: UUID?
     @State private var deckSince = Date()
     @State private var deckWorkspace: WorkspaceKind?
@@ -47,12 +50,12 @@ struct ContentView: View {
 
     private var mainLayout: some View {
         VStack(spacing: 0) {
-            header
-            Rectangle().fill(.white.opacity(0.09)).frame(height: 1)
+            header.opacity(chrome ? 1 : 0).offset(y: chrome ? 0 : -14)
+            Rectangle().fill(.white.opacity(0.09)).frame(height: 1).opacity(chrome ? 1 : 0)
             if showDeck {
                 CommandDeck(battery: runtime.battery, popupKind: showStartup ? nil : deckKind,
                             animationEnabled: !showStartup || coreReady,
-                            awaitingLaunch: showStartup, popup: { deckPanel })
+                            awaitingLaunch: showStartup, chrome: chrome, window: windowSize, popup: { deckPanel })
             } else if items.isEmpty && !runtime.contextualBusy && !intelligence.isGenerating && runtime.workspace.embeddedKind == nil {
                 welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -61,9 +64,16 @@ struct ContentView: View {
             InputBar()
                 .frame(maxWidth: 860)
                 .padding(.horizontal, 28).padding(.bottom, 22).padding(.top, 11)
+                .opacity(chrome ? 1 : 0).offset(y: chrome ? 0 : 18)
         }
         .frame(minWidth: 760, minHeight: 620)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(name: "window")
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size, initial: true) { _, size in windowSize = size }
+            }
+        }
         .background {
             ZStack {
                 DesktopGlass()
@@ -87,9 +97,8 @@ struct ContentView: View {
                     if auroraMovie, let url = Soundscape.auroraURL("mp4") {
                         GeometryReader { geometry in
                             AuroraLaunch(url: url, target: anchor.map { geometry[$0] },
-                                         coreReady: $coreReady, finish: finishStartup)
+                                         coreReady: $coreReady, chrome: $chrome, finish: finishStartup)
                         }
-                        .clipped()
                     } else {
                         LaunchSequence(battery: runtime.battery, finish: finishStartup)
                     }
@@ -104,7 +113,7 @@ struct ContentView: View {
             if intelligence.isGenerating || runtime.contextualBusy { deckTurnID = latestDeckEvent?.id }
         }
         .onChange(of: showStartup) { _, showing in
-            if !showing { coreReady = false }
+            if !showing { coreReady = false; chrome = true }
         }
         .onChange(of: reduceMotion) { _, reduced in
             if reduced { appState.hasPresentedLaunch = true }
@@ -189,7 +198,8 @@ struct ContentView: View {
             utilitySheet("New in version 3") { FeatureGuide() } close: { showGuide = false }
         }
         .onChange(of: appState.hasPresentedLaunch, initial: true) { _, done in
-            if done && !guideSeen { showGuide = true }
+            // Let the interface arrive before anything covers it.
+            if done && !guideSeen { Task { try? await Task.sleep(for: .seconds(2.5)); showGuide = true } }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.settings") { runtime.showSettings = true }
             if done, let area = UserDefaults.standard.string(forKey: "jarvis.start.core").flatMap(SpaceCore.init) { go(area) }
         }
@@ -263,6 +273,8 @@ struct ContentView: View {
 
     private func finishStartup() {
         guard !appState.hasPresentedLaunch else { return }
+        runtime.space.skipIntro()
+        if !chrome { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.9)) { chrome = true } }
         if reduceMotion { appState.hasPresentedLaunch = true }
         else { withAnimation(.easeOut(duration: 0.35)) { appState.hasPresentedLaunch = true } }
     }

@@ -7,6 +7,9 @@ import JARVISServices
 struct SpaceStage: View {
     @ObservedObject var model: SpaceModel
     let core: CGRect?
+    /// The deck's place in the window, and the window itself.
+    let deck: CGRect
+    let window: CGSize
     let level: Double
     let busy: Bool
     let failed: Bool
@@ -17,9 +20,12 @@ struct SpaceStage: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if let core {
-                SpaceSurface(model: model, core: core, size: geometry.size, level: level, busy: busy, failed: failed,
+            if let core, window.width > 1 {
+                SpaceSurface(model: model, core: core, size: geometry.size, deck: deck, window: window, level: level, busy: busy, failed: failed,
                              showsAreas: showsAreas, still: reduced, paused: scenePhase != .active, unavailable: unavailable)
+                    // The space fills the window behind everything, so no edge shows where the deck begins.
+                    .frame(width: window.width, height: window.height)
+                    .offset(x: -deck.minX, y: -deck.minY)
             }
         }
         .allowsHitTesting(false)
@@ -35,6 +41,8 @@ private struct SpaceSurface: NSViewRepresentable {
     let model: SpaceModel
     let core: CGRect
     let size: CGSize
+    let deck: CGRect
+    let window: CGSize
     let level: Double
     let busy: Bool
     let failed: Bool
@@ -65,6 +73,7 @@ private struct SpaceSurface: NSViewRepresentable {
     func updateNSView(_ view: MTKView, context: Context) { apply(view, context.coordinator) }
 
     private func apply(_ view: MTKView, _ renderer: Renderer) {
+        model.origin = deck.origin; model.window = window
         model.core = core; model.size = size; model.targetLevel = level; model.busy = busy
         renderer.failed = failed; renderer.still = still; renderer.showsAreas = showsAreas
         // Without motion the picture is drawn only when something changes.
@@ -122,15 +131,16 @@ private struct SpaceSurface: NSViewRepresentable {
                   let drawable = view.currentDrawable, let command = queue.makeCommandBuffer(),
                   let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
             let scale = Double(view.drawableSize.width / view.bounds.width)
-            let camera = model.motion.camera, rings = model.ringAngles, target = camera.target
+            let camera = model.motion.camera, rings = model.ringAngles, target = camera.target, ball = model.ball
             func row(_ v: SpaceVector, _ w: Double) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), Float(w)) }
             func values(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> SIMD4<Float> { SIMD4(Float(a), Float(b), Float(c), Float(d)) }
             var space: [SIMD4<Float>] = [
                 values(model.time, model.level, scale, model.work),
-                values(Double(view.drawableSize.width) / 2, Double(view.drawableSize.height) / 2, model.center.x * scale, model.center.y * scale),
-                values(model.unit * scale, SpaceCamera.home, camera.distance, warmth),
+                values(Double(view.drawableSize.width) / 2, Double(view.drawableSize.height) / 2, (model.center.x + model.origin.x) * scale, (model.center.y + model.origin.y) * scale),
+                values(model.drawnUnit * scale, SpaceCamera.home, camera.distance, warmth),
                 row(camera.right, target.x), row(camera.down, target.y), row(camera.forward, target.z),
-                values(rings.x, rings.y, rings.z, 1)]
+                values(rings.x, rings.y, rings.z, 1),
+                values(ball.size, ball.x, ball.y, 0)]
             encoder.setVertexBytes(&space, length: MemoryLayout<SIMD4<Float>>.stride * space.count, index: 0)
             for (pipeline, count) in zip(pipelines, [SpaceShader.starPoints, SpaceShader.corePoints, SpaceShader.ringPoints]) {
                 encoder.setRenderPipelineState(pipeline)
@@ -145,11 +155,13 @@ private struct SpaceSurface: NSViewRepresentable {
                     encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: points, instanceCount: rows.count / 3)
                 }
                 var areas: [SIMD4<Float>] = [], moons: [SIMD4<Float>] = []
-                for area in SpaceCore.allCases {
-                    areas.append(row(model.position(area), 1)); areas.append(row(area.light, 0))
-                    areas.append(values(SpaceCore.radius, 1240, 259, area.lean))
+                for area in SpaceCore.allCases where model.shown(area) > 0.02 {
+                    // On the way out of the main core each one gathers its light, so they never pile up into a white spot.
+                    let gathered = min(1, max(0, model.shown(area) * 1.5 - 0.15))
+                    areas.append(row(model.position(area), gathered)); areas.append(row(area.light * gathered, 0))
+                    areas.append(values(SpaceCore.radius, (1240 * gathered).rounded(), 259, area.lean))
                 }
-                for mission in model.missions {
+                for mission in model.missions where model.shown(.missions) > 0.6 {
                     guard let place = model.position(mission.id) else { continue }
                     let look = MissionLook(mission.status)
                     moons.append(row(place, look.arc)); moons.append(row(look.light, look.active)); moons.append(values(0.10, 160, 79, 0.3))
@@ -246,7 +258,7 @@ struct SpaceOverlay: View {
             ZStack {
                 ForEach(SpaceCore.allCases) { area in
                     if let seen = model.screen(model.position(area)) {
-                        let state = status(area), ball = SpaceCore.radius * 2.5 * model.unit * seen.scale
+                        let state = status(area), ball = SpaceCore.radius * 2.5 * model.drawnUnit * seen.scale
                         Button { runtime.sounds.play(.navigate); model.fly(to: area) } label: {
                             VStack(spacing: 1) {
                                 Color.clear.frame(width: max(64, ball), height: ball)
@@ -258,6 +270,7 @@ struct SpaceOverlay: View {
                         }
                         .buttonStyle(.plain)
                         .onHover { model.hovering = $0 }
+                        .opacity(max(0, model.shown(area) * 4 - 3))
                         .position(x: seen.point.x, y: seen.point.y + 17)
                         .zIndex(seen.scale)
                         .help("Go to \(area.title)")

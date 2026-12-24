@@ -9,6 +9,7 @@ struct AuroraLaunch: View {
     let url: URL
     let target: CGRect?
     @Binding var coreReady: Bool
+    @Binding var chrome: Bool
     let finish: () -> Void
     @AppStorage("jarvis.space3d") private var space3D = true
     @State private var player: AVPlayer?
@@ -17,7 +18,7 @@ struct AuroraLaunch: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Color.black
+            Color.black.ignoresSafeArea()
             if let player {
                 GeometryReader { geometry in
                     let size = geometry.size
@@ -44,6 +45,7 @@ struct AuroraLaunch: View {
             .accessibilityLabel("Skip intro")
         }
         .opacity(revealing ? 0 : 1)
+        .allowsHitTesting(!revealing)
         .task { await play() }
         .onDisappear {
             player?.pause()
@@ -63,6 +65,7 @@ struct AuroraLaunch: View {
             runtime.sounds.detachMovie(movie)
         }
         movie.play()
+        if space3D { chrome = false; runtime.space.beginIntro() }
         // AVFoundation owns presentation and A/V sync. Only sample its clock
         // for the final dissolve and to avoid waiting forever on a failed decoder.
         var last = 0.0
@@ -71,19 +74,30 @@ struct AuroraLaunch: View {
             let time = movie.currentTime().seconds
             if time > last {
                 last = time
-                runtime.space.movieEpoch = ProcessInfo.processInfo.systemUptime - time
+                if time <= SpaceIntro.fadeStart + SpaceIntro.fadeLength { runtime.space.movieEpoch = ProcessInfo.processInfo.systemUptime - time }
                 progress = .now
             }
             if movie.currentItem?.status == .failed || progress.duration(to: .now) > .seconds(3) {
                 break
             }
-            // Warm the live mesh before any part of the deck becomes visible.
-            if time >= 12.4 && !coreReady { coreReady = true }
-            if time >= 13.26 && !docking {
-                withAnimation(.easeInOut(duration: max(0, 14.20 - time))) { docking = true }
-            }
-            if time >= 14.00 && !revealing {
-                withAnimation(.easeInOut(duration: max(0, 14.78 - time))) { revealing = true }
+            // Warm the live core before any part of it becomes visible.
+            if time >= (space3D ? 11 : 12.4) && !coreReady { coreReady = true }
+            if space3D {
+                // Nothing in the movie moves or shrinks here. The live core lies on top of the filmed one,
+                // the movie fades, and the interface grows out of the core.
+                if time >= SpaceIntro.fadeStart && !revealing {
+                    withAnimation(.linear(duration: SpaceIntro.fadeLength)) { revealing = true }
+                }
+                if time >= SpaceIntro.chrome && !chrome {
+                    withAnimation(.easeOut(duration: 1.1)) { chrome = true }
+                }
+            } else {
+                if time >= 13.26 && !docking {
+                    withAnimation(.easeInOut(duration: max(0, 14.20 - time))) { docking = true }
+                }
+                if time >= 14.00 && !revealing {
+                    withAnimation(.easeInOut(duration: max(0, 14.78 - time))) { revealing = true }
+                }
             }
             if time >= 14.80 { break }
             do { try await Task.sleep(for: .milliseconds(25)) } catch { return }

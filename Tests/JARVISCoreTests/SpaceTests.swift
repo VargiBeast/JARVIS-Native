@@ -9,8 +9,29 @@ import Testing
     #expect(center.x == 0 && center.y == 0 && center.scale == 1)
     #expect(abs(side.x - 1) < 1e-9 && abs(below.y - 1) < 1e-9)
     #expect(camera.project(SpaceVector(0, 0, -7)) == nil)
-    let angles = SpaceRings.angles(movieTime: SpaceRings.handoff)
-    #expect(abs(angles.x - 36 * .pi / 180) < 1e-9 && abs(angles.y - 29 * .pi / 180) < 1e-9)
+    // Measured in the movie, 13.4 seconds in.
+    let angles = SpaceRings.angles(movieTime: 13.4)
+    #expect(abs(angles.x - 26.5 * .pi / 180) < 1e-9 && abs(angles.y + 38.25 * .pi / 180) < 1e-9)
+}
+
+@Test func theIntroHandsOverWithoutAJump() {
+    let first = SpaceIntro.pose(13.4, width: 1100, height: 710)
+    #expect(abs(first.unit - 0.2232 * 710 / 1.955) < 0.01 && abs(first.y - (355 + (0.4567 - 0.5) * 710)) < 0.01)
+    // Everything that moves does so in small steps from frame to frame.
+    var time = 12.6
+    while time < 17 {
+        let now = SpaceRings.angles(movieTime: time), next = SpaceRings.angles(movieTime: time + 1.0 / 60)
+        for index in 0..<3 {
+            let step = abs(atan2(sin(next[index] - now[index]), cos(next[index] - now[index])))
+            #expect(step < 0.045, "ring \(index) at \(time)")
+        }
+        #expect(abs(SpaceIntro.settled(time + 1.0 / 60) - SpaceIntro.settled(time)) < 0.025)
+        time += 1.0 / 60
+    }
+    // The movie is gone before anything leaves its place, and all is at rest at the end.
+    #expect(SpaceIntro.settled(SpaceIntro.fadeStart) == 0 && SpaceIntro.out(0, SpaceIntro.fadeStart + SpaceIntro.fadeLength) == 0)
+    #expect(SpaceIntro.ball(SpaceIntro.end).size == 1 && SpaceIntro.ball(SpaceIntro.end).x == 0)
+    #expect(SpaceIntro.settled(SpaceIntro.end) == 1 && SpaceIntro.out(5, SpaceIntro.end) == 1)
 }
 
 @Test func theCameraFliesToAMissionAndBack() throws {

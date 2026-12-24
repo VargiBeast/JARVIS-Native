@@ -18,6 +18,12 @@ final class SpaceModel: ObservableObject {
     private(set) var cursor: CGPoint?
     /// Uptime at which the intro movie was at zero, so the rings continue from its last frame.
     var movieEpoch = ProcessInfo.processInfo.systemUptime - 60
+    /// The deck inside the window. Positions are kept in the deck, the picture covers the whole window.
+    var origin = CGPoint.zero
+    var window = CGSize.zero
+    private(set) var introducing = false
+    private var movieTime = 1000.0
+    private(set) var drawnUnit = 1.0
     var core = CGRect.zero
     var size = CGSize.zero
     var targetLevel = 0.0
@@ -44,14 +50,27 @@ final class SpaceModel: ObservableObject {
     }
     func position(_ place: SpaceCore) -> SpaceVector {
         let spread = SpaceCore.spread(width: size.width, above: core.midY, below: size.height - core.midY, unit: unit)
-        return place.position(across: spread.across, down: spread.down, time: orbitTime)
+        let own = place.position(across: spread.across, down: spread.down, time: orbitTime)
+        return introducing ? own * shown(place) : own
+    }
+    /// 0 while a core is still inside the main one, 1 when it has arrived.
+    func shown(_ place: SpaceCore) -> Double {
+        introducing ? SpaceIntro.out(SpaceCore.allCases.firstIndex(of: place) ?? 0, movieTime) : 1
+    }
+    /// The core's ball: size and offset. Only the intro changes it.
+    var ball: (size: Double, x: Double, y: Double) { introducing ? SpaceIntro.ball(movieTime) : (1, 0, 0) }
+    func beginIntro() { introducing = true; focused = nil; motion.reset() }
+    /// Skipping jumps to the moment where the movie lets go, so the end is the same.
+    func skipIntro() {
+        let now = ProcessInfo.processInfo.systemUptime, resume = SpaceIntro.fadeStart + 0.3
+        if introducing && now - movieEpoch < resume { movieEpoch = now - resume }
     }
     func position(_ id: UUID) -> SpaceVector? {
         missions.firstIndex { $0.id == id }.map { SpaceOrbit.moon(index: $0, count: missions.count, time: orbitTime, around: position(.missions)) }
     }
     func screen(_ position: SpaceVector) -> (point: CGPoint, scale: Double)? {
         guard let seen = motion.camera.project(position) else { return nil }
-        return (CGPoint(x: center.x + seen.x * unit, y: center.y + seen.y * unit), seen.scale)
+        return (CGPoint(x: center.x + seen.x * drawnUnit, y: center.y + seen.y * drawnUnit), seen.scale)
     }
 
     func step(_ now: Double, still: Bool) {
@@ -65,6 +84,15 @@ final class SpaceModel: ObservableObject {
         let away = abs(goal.x - center.x) + abs(goal.y - center.y)
         let share = still || center == .zero || focused == nil && away < 1 ? 1 : 1 - exp(-seconds * 7)
         center.x += (goal.x - center.x) * share; center.y += (goal.y - center.y) * share
+        drawnUnit = unit
+        movieTime = now - movieEpoch
+        if introducing {
+            let film = SpaceIntro.pose(movieTime, width: window.width, height: window.height), share = SpaceIntro.settled(movieTime)
+            let from = CGPoint(x: film.x - origin.x, y: film.y - origin.y)
+            center = CGPoint(x: from.x + (core.midX - from.x) * share, y: from.y + (core.midY - from.y) * share)
+            drawnUnit = film.unit + (unit - film.unit) * share
+            if movieTime >= SpaceIntro.end || still { introducing = false }
+        }
         let rising = targetLevel > level
         level += ((still ? 0 : targetLevel) - level) * (1 - exp(-seconds / (rising ? 0.045 : 0.20)))
         work += ((busy ? 1 : 0) - work) * (1 - exp(-seconds * 3))

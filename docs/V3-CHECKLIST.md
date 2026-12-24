@@ -102,7 +102,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 
 ## Final bug test: step 5
 
-- [ ] The intro flows into the space without a jump in size, place or rotation
+- [ ] You cannot see where the intro ends and the interface begins, also in full screen and when skipping
 - [ ] Dragging and pinching turn and zoom the space, and never start the microphone
 - [ ] Clicking a core flies to it, Back and Esc return, and Allow works in Missions
 - [ ] Turning off 3D space and Reduce Motion both still give a usable deck

@@ -22,6 +22,9 @@ struct CommandDeck<Popup: View>: View {
     let popupKind: DeckPopupKind?
     var animationEnabled = true
     var awaitingLaunch = false
+    /// False while the intro still owns the screen.
+    var chrome = true
+    var window = CGSize.zero
     let popup: () -> Popup
     @State private var samples: [SystemMetrics] = []
     @AppStorage("jarvis.space3d") private var space3D = true
@@ -92,13 +95,13 @@ struct CommandDeck<Popup: View>: View {
         .backgroundPreferenceValue(DeckCoreBounds.self) { anchor in
             if usesSpace && animationEnabled {
                 GeometryReader { geometry in
-                    SpaceStage(model: runtime.space, core: anchor.map { geometry[$0] }, level: level, busy: phase == .processing,
+                    SpaceStage(model: runtime.space, core: anchor.map { geometry[$0] }, deck: geometry.frame(in: .named("window")), window: window, level: level, busy: phase == .processing,
                                failed: phase == .error, showsAreas: showsAreas, unavailable: { spaceFailed = true })
                 }
             }
         }
         .overlay {
-            if !awaitingLaunch {
+            if !awaitingLaunch || usesSpace && chrome {
                 SpaceOverlay(model: runtime.space, center: runtime.missions, battery: battery, drawn: usesSpace, showsAreas: showsAreas)
             }
         }
@@ -124,7 +127,7 @@ struct CommandDeck<Popup: View>: View {
         }
     }
 
-    private var showsAreas: Bool { popupKind == nil && !awaitingLaunch }
+    private var showsAreas: Bool { popupKind == nil && (!awaitingLaunch || usesSpace) }
 
     private var panelTransition: AnyTransition { reduced ? .identity : .opacity.combined(with: .scale(scale: 0.98)) }
 
@@ -136,6 +139,7 @@ struct CommandDeck<Popup: View>: View {
                     .font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.5)
             }
             .foregroundStyle(CommandPalette.gold)
+            .opacity(chrome ? 1 : 0)
             .overlay(alignment: .trailing) {
                 if usesSpace && viewMoved {
                     Button("Reset view") { runtime.space.leave() }.buttonStyle(.plain).font(.caption).fixedSize()
@@ -179,6 +183,7 @@ struct CommandDeck<Popup: View>: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(CommandPalette.muted)
             }
+            .opacity(chrome ? 1 : 0)
             // In the space the cores themselves are the way in.
             if !compact && !usesSpace {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {

@@ -139,19 +139,61 @@ public enum SpaceOrbit {
     }
 }
 
-/// The rings pick up the exact angle and speed they have in the last second of the intro, then settle.
+/// How the intro movie becomes the interface. The numbers are measured in the movie, five times a second,
+/// so the live core lies exactly on top of the filmed one while they change places.
+public enum SpaceIntro {
+    static let start = 12.6, step = 0.2
+    /// Outer dial, as a share of the movie's height.
+    static let dial = [0.2562, 0.2502, 0.2418, 0.2329, 0.2232, 0.2130, 0.2033, 0.1945, 0.1864, 0.1801, 0.1765, 0.1751]
+    static let across = [0.0028, 0.0037, 0.0051, 0.0056, 0.0060, 0.0060, 0.0056, 0.0056, 0.0051, 0.0042, 0.0037, 0.0028]
+    static let down = [0.4240, 0.4301, 0.4380, 0.4468, 0.4567, 0.4672, 0.4771, 0.4857, 0.4933, 0.4999, 0.5043, 0.5060]
+
+    /// The filmed ball is larger than the live one and lies a little up and to the left of its rings.
+    static let ball = [1.189, 1.173, 1.156, 1.131, 1.106, 1.079, 1.058, 1.017, 0.997, 0.981, 0.961, 0.958]
+    /// Size of the ball and its offset in units.
+    public static func ball(_ time: Double) -> (size: Double, x: Double, y: Double) {
+        let left = 1 - settled(time)
+        return (1 + (value(ball, at: time) - 1) * left, -0.052 * left, -0.035 * left)
+    }
+
+    /// The movie fades between these times.
+    public static let fadeStart = 13.0, fadeLength = 0.6
+    /// Header and message field start to appear.
+    public static let chrome = 14.0
+    public static let end = 16.0
+
+    static func value(_ table: [Double], at time: Double) -> Double {
+        let place = min(Double(table.count - 1), max(0, (time - start) / step)), index = min(table.count - 2, Int(place))
+        return table[index] + (table[index + 1] - table[index]) * (place - Double(index))
+    }
+    static func ease(_ from: Double, _ to: Double, _ time: Double) -> Double {
+        let x = min(1, max(0, (time - from) / (to - from)))
+        return x * x * x * (x * (x * 6 - 15) + 10)
+    }
+
+    /// Where the filmed core is in a window: center and the size of one unit.
+    public static func pose(_ time: Double, width: Double, height: Double) -> (x: Double, y: Double, unit: Double) {
+        let movie = min(width, height)
+        return (width / 2 + value(across, at: time) * movie, height / 2 + (value(down, at: time) - 0.5) * movie, value(dial, at: time) * movie / 1.955)
+    }
+    /// 0 lies on the movie, 1 is the core's own place in the interface.
+    public static func settled(_ time: Double) -> Double { ease(13.4, 15.0, time) }
+    /// The other cores fly out of the main one, one after another.
+    public static func out(_ index: Int, _ time: Double) -> Double { ease(13.9 + 0.08 * Double(index), 15.4 + 0.08 * Double(index), time) }
+}
+
+/// The rings turn exactly as in the movie while it fades, then slow down.
 public enum SpaceRings {
-    /// Seconds into the movie where the angles were measured.
-    public static let handoff = 14.4
+    static let inner = [-17.25, -7.5, 2.0, 13.5, 25.0, 41.5, 51.75], middle = [64.5, 38.0, 11.75, -14.75, -40.25, -65.0, -88.5], outer = [-20.75, -10.25, 0.75, 12.5, 24.25, 38.25, 49.5]
+    static let last = SpaceIntro.start + 6 * SpaceIntro.step
     public static func angles(movieTime: Double) -> SIMD3<Double> {
-        let t = movieTime - handoff
-        func turn(_ start: Double, _ fast: Double, _ slow: Double) -> Double {
-            let settle = 1.1
-            let extra = t <= 0.4 ? t : 0.4 + settle * (1 - exp(-(t - 0.4) / settle))
-            let degrees = start + slow * t + (fast - slow) * extra
+        func turn(_ table: [Double], _ offset: Double, _ fast: Double, _ slow: Double) -> Double {
+            let after = max(0, movieTime - last), settle = 1.2
+            let extra = (fast - slow) * settle * (1 - exp(-after / settle))
+            let degrees = SpaceIntro.value(table, at: movieTime) + offset + slow * after + extra
             return degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
         }
-        return SIMD3(turn(36, 76, 7), turn(29, -100, -9), turn(37, 77, 5))
+        return SIMD3(turn(inner, 1.5, 60, 7), turn(middle, 2, -118, -9), turn(outer, 2, 62, 5))
     }
 }
 
@@ -174,6 +216,7 @@ public enum SpaceShader {
         float4 down;     // xyz, target y
         float4 forward;  // xyz, target z
         float4 rings;    // three angles, brightness
+        float4 ball;     // size, offset x, offset y
     };
     struct Dot { float4 position [[position]]; float size [[point_size]]; float4 tint; float soft; };
     static uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
@@ -200,7 +243,7 @@ public enum SpaceShader {
         float t = s.clock.x, amp = s.clock.y, scale = s.clock.z;
         if (id == 0) {
             float3 glow = mix(float3(1.0, 0.62, 0.26), float3(1.0, 0.32, 0.16), s.lens.w);
-            return place(float3(0), s.lens.x * (2.6 + amp * 0.5), glow, 0.30 + 0.20 * amp + 0.06 * s.clock.w, 1.0, s);
+            return place(float3(s.ball.yz, 0.0), s.lens.x * (2.6 + amp * 0.5), glow, 0.30 + 0.20 * amp + 0.06 * s.clock.w, 1.0, s);
         }
         float a = rnd(id * 5u + 1u) * 6.2831853, y = rnd(id * 5u + 2u) * 2.0 - 1.0, q = rnd(id * 5u + 3u), c = rnd(id * 5u + 4u), w = rnd(id * 5u + 5u);
         bool shell = q < 0.72;
@@ -214,7 +257,7 @@ public enum SpaceShader {
         color = mix(color, float3(1.0, 0.36, 0.18), s.lens.w * 0.75);
         float shine = 0.65 + 0.35 * sin(t * (1.0 + 2.0 * w) + w * 40.0);
         float size = scale * (shell ? 1.7 + 2.6 * w * w : 1.3 + 1.2 * w);
-        return place(n * r * (1.0 + wave), size, color, (0.16 + 0.62 * front) * shine * (shell ? 0.85 : 0.75), 0.0, s);
+        return place(n * r * (1.0 + wave) * s.ball.x + float3(s.ball.yz, 0.0), size, color, (0.16 + 0.62 * front) * shine * (shell ? 0.85 : 0.75), 0.0, s);
     }
 
     vertex Dot spaceRing(uint id [[vertex_id]], constant Space &s [[buffer(0)]]) {
