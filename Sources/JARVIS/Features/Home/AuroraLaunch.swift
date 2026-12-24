@@ -77,7 +77,9 @@ struct AuroraLaunch: View {
                 if time <= SpaceIntro.fadeStart + SpaceIntro.fadeLength { runtime.space.movieEpoch = ProcessInfo.processInfo.systemUptime - time }
                 progress = .now
             }
-            if movie.currentItem?.status == .failed || progress.duration(to: .now) > .seconds(3) {
+            // A cold start, such as right after login, can take a while to load the first frame.
+            let patience: Duration = last > 0 ? .seconds(3) : .seconds(8)
+            if movie.currentItem?.status == .failed || progress.duration(to: .now) > patience {
                 trace("stopped", movie, time)
                 break
             }

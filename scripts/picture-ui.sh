@@ -32,7 +32,7 @@ for group in general today memory devices missions mind voice; do picture "setti
 # The whole startup, from the movie to the interface.
 "$app/Contents/MacOS/JARVIS" -jarvis.cinematicStartup YES -jarvis.guide.v3 YES -jarvis.start.trace YES >"$out/intro.log" 2>&1 &
 id=$!; began=$(date +%s)
-for second in $(seq 1 24); do sleep 0.6; screencapture -x "$out/intro-$second.png"; echo "intro $second taken at $(( $(date +%s) - began )) s"; done
+for second in $(seq 1 24); do sleep 0.9; screencapture -x "$out/intro-$second.png"; echo "intro $second taken at $(( $(date +%s) - began )) s"; done
 grep "startup movie" "$out/intro.log" || echo "startup movie: no report"; tail -3 "$out/intro.log"
 for second in $(seq 1 24); do echo "=== intro $second"; "$out/read-ui" "$out/intro-$second.png" | awk '$2 > 170 && $2 < 860' | cut -c1-70 | head -12; done
 
