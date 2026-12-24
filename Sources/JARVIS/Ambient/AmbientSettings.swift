@@ -15,7 +15,7 @@ struct AmbientSettings: View {
                 VStack(alignment: .leading, spacing: 13) {
                     Toggle("Listen for a local double-clap", isOn: Binding(get: { runtime.preferences.wakeEnabled }, set: { runtime.enableClap($0) }))
                     Toggle("Also float contextual cards on desktop", isOn: $runtime.floatCards)
-                    Text(runtime.wakeStatus).font(.caption).foregroundStyle(.secondary)
+                    Text(runtime.wakeStatus).font(.callout).foregroundStyle(.secondary)
                     HStack {
                         Text("Sensitivity"); Slider(value: $runtime.preferences.sensitivity, in: 0.2...1)
                         Text(runtime.preferences.sensitivity.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit().font(.caption)
@@ -24,10 +24,10 @@ struct AmbientSettings: View {
                         Text("Clap interval"); Slider(value: $runtime.preferences.clapGap, in: 0.35...1.2, step: 0.05)
                         Text(String(format: "%.2fs", runtime.preferences.clapGap)).monospacedDigit().font(.caption)
                     }
-                    Text("Detection is local. The wake microphone pauses while recording, processing, or speaking. It cannot wake a sleeping or powered-off Mac.").font(.caption).foregroundStyle(.secondary)
+                    Text("Detection is local. The wake microphone pauses while recording, processing, or speaking. It cannot wake a sleeping or powered-off Mac.").font(.callout).foregroundStyle(.secondary)
                     HStack {
                         Text("Start at login"); Spacer()
-                        Text(runtime.loginStatus).font(.caption).foregroundStyle(.secondary)
+                        Text(runtime.loginStatus).font(.callout).foregroundStyle(.secondary)
                         Button("Enable") { runtime.setLogin(true) }
                         Button("Disable") { runtime.setLogin(false) }
                     }
@@ -40,7 +40,7 @@ struct AmbientSettings: View {
                     Toggle("JARVIS Everywhere: missions and questions from the paired iPhone", isOn: $runtime.preferences.everywhereEnabled)
                     Toggle("Let the enrolled iPhone and Apple Watch approve steps", isOn: $runtime.preferences.remoteApprovals)
                         .disabled(!runtime.preferences.everywhereEnabled)
-                    Text("The iPhone asks for Face ID before every yes. Away from home, install Tailscale on this Mac and the iPhone, then enter this Mac's Tailscale name in the iPhone app. Never open port \(String(RemoteWire.port)) to the internet.").font(.caption).foregroundStyle(.secondary)
+                    Text("The iPhone asks for Face ID before every yes. Away from home, install Tailscale on this Mac and the iPhone, then enter this Mac's Tailscale name in the iPhone app. Never open port \(String(RemoteWire.port)) to the internet.").font(.callout).foregroundStyle(.secondary)
                     BatterySettings(link: runtime.battery, enabled: runtime.preferences.phoneSharing, revoke: {
                         runtime.preferences.phoneSharing = false; runtime.battery.revoke()
                     })
@@ -52,10 +52,10 @@ struct AmbientSettings: View {
                     Toggle("Read Apple Mail when requested", isOn: $runtime.preferences.appleMail)
                     Toggle("Summarize mail with the local Ollama model", isOn: $runtime.preferences.localEmailSummary)
                     Toggle("AI-generated panels for connected data (local Ollama)", isOn: $runtime.generatedHUDEnabled)
-                    Text("JARVIS composes whole layouts and charts from validated components. Private source data stays on the Mac. Without an installed local model, source-only cards are labeled as fallback.").font(.caption).foregroundStyle(.secondary)
+                    Text("JARVIS composes whole layouts and charts from validated components. Private source data stays on the Mac. Without an installed local model, source-only cards are labeled as fallback.").font(.callout).foregroundStyle(.secondary)
                     Toggle("Recall matching long-term notes automatically", isOn: $runtime.preferences.automaticMemory)
                     Toggle("Allow contextual information in cloud voice", isOn: $runtime.preferences.cloudContextSpeech)
-                    Text("When disabled, connected personal information is spoken with a local voice. Contextual snapshots are not saved into chat history or sent to Gemini.").font(.caption).foregroundStyle(.secondary)
+                    Text("When disabled, connected personal information is spoken with a local voice. Contextual snapshots are not saved into chat history or sent to Gemini.").font(.callout).foregroundStyle(.secondary)
                     Toggle("Read Apple Music playback on request", isOn: $runtime.preferences.musicEnabled)
                     Toggle("Enable Open-Meteo weather requests", isOn: $runtime.preferences.weatherEnabled)
                     if runtime.preferences.weatherEnabled {
@@ -64,7 +64,7 @@ struct AmbientSettings: View {
                             TextField("Latitude", text: $runtime.preferences.latitude)
                             TextField("Longitude", text: $runtime.preferences.longitude)
                         }
-                        Text("Only the configured coordinates are sent to Open-Meteo on a weather request.").font(.caption).foregroundStyle(.secondary)
+                        Text("Only the configured coordinates are sent to Open-Meteo on a weather request.").font(.callout).foregroundStyle(.secondary)
                     }
                 }.textFieldStyle(.roundedBorder)
             }
@@ -87,7 +87,7 @@ struct AmbientSettings: View {
                     Toggle("Notify if the configured AI provider disconnects", isOn: $runtime.preferences.proactiveProvider)
                     Toggle("Remind me about upcoming Calendar events", isOn: $runtime.preferences.proactiveCalendar)
                     Toggle("Notify about unread Gmail important or starred messages", isOn: $runtime.preferences.proactiveMail)
-                    Text("Uses existing Gmail authorization only. No email contents are sent to an AI model for alerts.").font(.caption).foregroundStyle(.secondary)
+                    Text("Uses existing Gmail authorization only. No email contents are sent to an AI model for alerts.").font(.callout).foregroundStyle(.secondary)
                     Toggle("Show completed computer tasks", isOn: $runtime.preferences.proactiveTask)
                     Divider()
                     Toggle("Awareness: speak up when something needs you", isOn: $runtime.preferences.awarenessEnabled)
@@ -97,7 +97,7 @@ struct AmbientSettings: View {
                     Toggle("Mac memory, disk and load", isOn: $runtime.preferences.awarenessSystem)
                     Toggle("iPhone companion reports", isOn: $runtime.preferences.awarenessPhone)
                     Toggle("Repeated task failures", isOn: $runtime.preferences.awarenessActivity)
-                    Text("Awareness stays quiet in calendar meetings, JARVIS screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.caption).foregroundStyle(.secondary)
+                    Text("Awareness stays quiet in calendar meetings, JARVIS screen sharing and quiet hours. Say yes to act, no to decline, or “ikke nå” to snooze. Learning stays on this Mac.").font(.callout).foregroundStyle(.secondary)
                     Button("Reset awareness learning") { runtime.resetAwarenessLearning() }
                     Button("Show recent awareness") { runtime.showAwareness = true }
                     Button("Show briefing now") { runtime.present([.briefing], speak: false) }
@@ -115,7 +115,7 @@ struct AmbientSettings: View {
                         }
                     }
                     Toggle("Observer may read chats and mail windows", isOn: $runtime.preferences.observerReadsChats)
-                    Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes disappear when JARVIS closes, unless you turn on Rewind. Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Text("An eye in the menu bar shows when it is watching. Click it to pause. Password managers, banking and private browsing are skipped. Notes disappear when JARVIS closes, unless you turn on Rewind. Needs Accessibility permission.").font(.callout).foregroundStyle(.secondary)
                     Group {
                         Toggle("Rewind: save the text I see so I can look back", isOn: $runtime.preferences.rewindEnabled)
                         Picker("Delete Rewind history after", selection: $runtime.preferences.rewindDays) {
@@ -124,7 +124,7 @@ struct AmbientSettings: View {
                         Toggle("Sort each day into a short summary with the Observer model", isOn: $runtime.preferences.nightSorting).disabled(!runtime.preferences.rewindEnabled)
                         Toggle("Notice habits and offer to take them over", isOn: $runtime.preferences.habitsEnabled)
                     }.disabled(!runtime.preferences.observerEnabled)
-                    Text("Rewind follows the Observer, including its light, pause and skipped windows. If chats are allowed above, they are saved too. It keeps text, not pictures, encrypted on this Mac and out of backups. Turning it off keeps what is saved until it expires. Delete it any time in Rewind. Habits keep app names and times only, for four weeks. For focus sessions, make two shortcuts named “JARVIS Focus On” and “JARVIS Focus Off” to silence other apps too.").font(.caption).foregroundStyle(.secondary)
+                    Text("Rewind follows the Observer, including its light, pause and skipped windows. If chats are allowed above, they are saved too. It keeps text, not pictures, encrypted on this Mac and out of backups. Turning it off keeps what is saved until it expires. Delete it any time in Rewind. Habits keep app names and times only, for four weeks. For focus sessions, make two shortcuts named “JARVIS Focus On” and “JARVIS Focus Off” to silence other apps too.").font(.callout).foregroundStyle(.secondary)
                 }
             }
             case .hearing:
@@ -141,7 +141,7 @@ struct AmbientSettings: View {
                     }
                     Toggle("Let Gemini hear the sound itself, including your voice", isOn: $runtime.preferences.cloudAudio)
                     Toggle("Interrupt JARVIS by talking during Live mic", isOn: $runtime.preferences.interruptByTalking)
-                    Text("The last 20 seconds stay in memory and are overwritten, never saved. macOS shows its microphone or recording indicator while this is on. It can hear other people too, so tell them. Mac sound needs Screen Recording permission. A local listening model must accept sound, for example gemma4:e2b in Ollama.").font(.caption).foregroundStyle(.secondary)
+                    Text("The last 20 seconds stay in memory and are overwritten, never saved. macOS shows its microphone or recording indicator while this is on. It can hear other people too, so tell them. Mac sound needs Screen Recording permission. A local listening model must accept sound, for example gemma4:e2b in Ollama.").font(.callout).foregroundStyle(.secondary)
                 }
             }
             case .control:
@@ -149,7 +149,7 @@ struct AmbientSettings: View {
                 VStack(alignment: .leading, spacing: 13) {
                     Toggle("Ghost Mode: show every action and ask before it happens", isOn: $runtime.preferences.ghostMode)
                     Toggle("Let Gemini use screen notes and personal results", isOn: $runtime.preferences.cloudPersonalContext)
-                    Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.caption).foregroundStyle(.secondary)
+                    Text("When off, Gemini still understands requests and runs steps, but never receives screen text, calendar, mail, clipboard, file or command results. With a local main model nothing leaves the Mac.").font(.callout).foregroundStyle(.secondary)
                 }
             }
             case .council:
@@ -158,7 +158,7 @@ struct AmbientSettings: View {
                     Text("Say “ask the council” and these models debate, then give you one answer. Pick two to four.").foregroundStyle(.secondary)
                     ForEach(runtime.intelligence.localModels, id: \.self) { name in Toggle(name, isOn: member(name)) }
                     Toggle("Gemini (your question goes to Google)", isOn: member(AmbientRuntime.geminiMember))
-                    Text(runtime.preferences.councilModels.isEmpty ? "None picked. JARVIS uses: " + (runtime.councilMembers.isEmpty ? "no models yet" : runtime.councilMembers.joined(separator: ", ")) + "." : "A local model that is not in memory takes a while to load.").font(.caption).foregroundStyle(.secondary)
+                    Text(runtime.preferences.councilModels.isEmpty ? "None picked. JARVIS uses: " + (runtime.councilMembers.isEmpty ? "no models yet" : runtime.councilMembers.joined(separator: ", ")) + "." : "A local model that is not in memory takes a while to load.").font(.callout).foregroundStyle(.secondary)
                     Divider()
                     ForgedToolList(forge: runtime.forge)
                 }
@@ -182,7 +182,7 @@ private struct ForgedToolList: View {
     @ObservedObject var forge: ToolForge
     var body: some View {
         Text("Tools JARVIS wrote").font(.headline)
-        Text("They only turn text into text, without internet, files or control of the Mac. JARVIS asks before it keeps one.").font(.caption).foregroundStyle(.secondary)
+        Text("They only turn text into text, without internet, files or control of the Mac. JARVIS asks before it keeps one.").font(.callout).foregroundStyle(.secondary)
         if forge.tools.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
         ForEach(forge.tools) { tool in
             VStack(alignment: .leading, spacing: 6) {
@@ -207,7 +207,7 @@ private struct BatterySettings: View {
     @State private var pendingRemoval: DeviceRegistration?
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(link.status).font(.caption).foregroundStyle(.secondary)
+            Text(link.status).font(.callout).foregroundStyle(.secondary)
             if enabled {
                 if let key = link.secret {
                     Toggle("Reveal one-device enrollment key", isOn: $reveal)
@@ -216,7 +216,7 @@ private struct BatterySettings: View {
                         Button("Copy key", systemImage: "doc.on.doc") {
                             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(key, forType: .string)
                         }
-                        Text("Paste this key into the iPhone companion. It binds to the first authenticated installation; keep it private.").font(.caption).foregroundStyle(.secondary)
+                        Text("Paste this key into the iPhone companion. It binds to the first authenticated installation; keep it private.").font(.callout).foregroundStyle(.secondary)
                     }
                 } else {
                     Button("Enroll another iPhone", systemImage: "plus") { reveal = false; link.addEnrollment() }
@@ -234,7 +234,7 @@ private struct BatterySettings: View {
                                     Text((fresh ? "Current" : "Last known · stale") + " · " + phone.observedAt.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption2).foregroundStyle(.secondary)
                                 }
-                            } else { Text(row.deviceID == nil ? "Awaiting pairing" : "No report yet").font(.caption).foregroundStyle(.secondary) }
+                            } else { Text(row.deviceID == nil ? "Awaiting pairing" : "No report yet").font(.callout).foregroundStyle(.secondary) }
                             Button("Remove", systemImage: "xmark.circle") { pendingRemoval = row }
                                 .labelStyle(.iconOnly).buttonStyle(.plain).help("Revoke this device")
                         }
@@ -243,7 +243,7 @@ private struct BatterySettings: View {
                 Button("Revoke all device pairings", role: .destructive) { confirm = true }
                     .confirmationDialog("Revoke all devices and rotate pairing access?", isPresented: $confirm) { Button("Revoke", role: .destructive, action: revoke) }
             }
-            Text("The companion sends automatically while active and during iOS-permitted background refresh. Mac Ethernet works on the same LAN. Readings older than 45 seconds are retained as last known, not current.").font(.caption).foregroundStyle(.secondary)
+            Text("The companion sends automatically while active and during iOS-permitted background refresh. Mac Ethernet works on the same LAN. Readings older than 45 seconds are retained as last known, not current.").font(.callout).foregroundStyle(.secondary)
         }
         .confirmationDialog("Revoke this device?", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })) {
             Button("Revoke device", role: .destructive) {

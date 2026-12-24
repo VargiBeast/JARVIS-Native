@@ -56,7 +56,8 @@ public struct AmbientPreferences: Codable, Equatable, Sendable {
     /// A local model that accepts sound. Empty means measurements and sound labels only.
     public var hearingModel = ""
     public var cloudAudio = false
-    public var interruptByTalking = true
+    /// Off until tried: with loud speakers JARVIS may hear itself.
+    public var interruptByTalking = false
     /// Lets a cloud model see screen notes and personal results while it works.
     public var cloudPersonalContext = false
     /// Lets the enrolled iPhone and its Apple Watch say yes to a step.

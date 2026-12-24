@@ -133,7 +133,7 @@ private struct TalkPage: View {
                         .buttonStyle(.borderedProminent).controlSize(.large)
                     Button("What was that sound?", systemImage: "ear") { runtime.submit("What was that sound?") }.controlSize(.large)
                 }
-                Text(voice.status.phase == .idle ? "Talk and JARVIS answers. You can interrupt it at any time." : voice.status.phase.rawValue.capitalized).foregroundStyle(.secondary)
+                Text(voice.status.phase == .idle ? "Talk and JARVIS answers. Click the microphone to cut it off." : voice.status.phase.rawValue.capitalized).foregroundStyle(.secondary)
                 if let error = voice.status.lastError { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).textSelection(.enabled) }
                 if let heard = voice.status.lastTranscript, !heard.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -145,6 +145,7 @@ private struct TalkPage: View {
                     Text("JARVIS may listen to").font(.headline)
                     Toggle("Sounds in the room", isOn: $runtime.preferences.earsEnabled)
                     Toggle("Music, videos and other apps", isOn: $runtime.preferences.macSoundEnabled)
+                    Toggle("You, while JARVIS is talking, so you can interrupt it", isOn: $runtime.preferences.interruptByTalking)
                 }.toggleStyle(.switch)
             }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
         }

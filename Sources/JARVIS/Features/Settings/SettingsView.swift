@@ -213,7 +213,7 @@ struct SettingsView: View {
                     Toggle("Particle motion trails", isOn: $particleTrails)
                 }
                 Text("Turn off Aurora to use the live particle sequence. Reduce Motion skips both intros.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -234,7 +234,7 @@ struct SettingsView: View {
                         .disabled(isApplying)
                 }
                 if let geminiKeyStatus {
-                    Text(geminiKeyStatus).font(.caption).foregroundStyle(.secondary)
+                    Text(geminiKeyStatus).font(.callout).foregroundStyle(.secondary)
                 }
                 Button("Use Gemini 3.1 Flash-Lite") {
                     isApplying = true
@@ -251,7 +251,7 @@ struct SettingsView: View {
                 configurationField("Host URL", text: $host)
                 configurationField("Model name", text: $model)
                 Text("Use a loopback URL and an installed local tag from ollama list.")
-                    .font(.system(size: 10.5))
+                    .font(.callout)
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 HStack {
                     Spacer()
@@ -283,7 +283,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(intelligence.performanceProfile.description)
-                    .font(.system(size: 11))
+                    .font(.callout)
                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
                 Picker("Short requests", selection: $intelligence.fastModel) {
                     Text("Use primary model").tag("")
@@ -293,7 +293,7 @@ struct SettingsView: View {
                 }
                 .disabled(intelligence.isGenerating || intelligence.configuration.usesGemini)
                 Text("Turbo and Fast can route short prompts to a second installed chat model. Complex requests use the primary model.")
-                    .font(.system(size: 11))
+                    .font(.callout)
                     .foregroundStyle(JARVISTheme.Colors.textTertiary)
                 Button {
                     isWarming = true
@@ -321,13 +321,13 @@ struct SettingsView: View {
                 Toggle("Prefer live conversation", isOn: $runtime.prefersContinuousVoice)
                 Toggle("Recognize environmental sounds locally", isOn: $voice.soundAwarenessEnabled)
                 Text("Live mic uses Apple's on-device sound classifier for likely speech, music, laughter and other sounds. Ask ‘What can you hear?’ for recent estimates. No audio scene data is saved or sent to the AI provider. Changes take effect on the next listening turn.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
                 Text("Start via the orb or Continuous talk in the composer. JARVIS speaks and listens again after each reply. End the session at any time; the microphone never resumes automatically after lock, sleep or relaunch.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
 
                 Toggle("Allow Fish Audio (remember consent)", isOn: $voice.allowCloudSpeech)
                 Text("Fish sends spoken replies, including any recalled details, to api.fish.audio and may incur charges. This preference is saved; you can revoke it here. When disabled, local Kokoro is tried before system speech.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
                 if let ms = voice.status.metrics.transcriptionMs {
                     Text(String(format: "Transcription %.0f ms", ms)).monospacedDigit()
                 }
@@ -346,8 +346,8 @@ struct SettingsView: View {
                 Button("Check microphone permission") { Task { await voice.refreshMicrophonePermission() } }
                 if let health = voice.microphoneHealth {
                     Text("\(health.device) · \(health.sampleRate) Hz · \(health.channels) ch · \(health.frames) frames")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                } else { Text("Input uses the device selected in macOS Sound → Input. Start listening to verify audio frames.").font(.caption).foregroundStyle(.secondary) }
+                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                } else { Text("Input uses the device selected in macOS Sound → Input. Start listening to verify audio frames.").font(.callout).foregroundStyle(.secondary) }
                 DisclosureGroup("Advanced voice engines & credentials", isExpanded: $advancedVoice) {
                     VStack(alignment: .leading, spacing: 14) {
                         configurationField("Recognition language (auto, en, no, …)", text: $voice.configuration.whisperLanguage)
@@ -355,7 +355,7 @@ struct SettingsView: View {
                         configurationField("Whisper model path", text: $voice.configuration.whisperModelPath)
                         configurationField("Kokoro Python (optional absolute path)", text: $voice.configuration.kokoroPythonPath)
                         configurationField("Kokoro voice", text: $voice.configuration.kokoroVoice)
-                        Text("Provision Kokoro once using scripts/setup-kokoro.sh. Runtime synthesis stays offline.").font(.caption).foregroundStyle(.secondary)
+                        Text("Provision Kokoro once using scripts/setup-kokoro.sh. Runtime synthesis stays offline.").font(.callout).foregroundStyle(.secondary)
                         Button("Test local Kokoro", systemImage: "waveform") { voice.testKokoro() }
                         Picker("Speech-to-text", selection: $voice.configuration.primarySTT) {
                             ForEach(STTEngineKind.allCases) { engine in
@@ -414,13 +414,13 @@ struct SettingsView: View {
                             }
                             if let keySaveMessage {
                                 Text(keySaveMessage)
-                                    .font(.system(size: 10.5))
+                                    .font(.callout)
                                     .foregroundStyle(JARVISTheme.Colors.textSecondary)
                             }
                         }
         
                         Text("Voice \(JARVISVoiceIDs.fishPrimary). Keychain service: \(FishAudioCredentialStore.service) / account \(FishAudioCredentialStore.preferredAccount). Key value is never logged.")
-                            .font(.system(size: 10.5))
+                            .font(.callout)
                             .foregroundStyle(JARVISTheme.Colors.textTertiary)
         
                     }.padding(.top, 10)
@@ -437,7 +437,7 @@ struct SettingsView: View {
 
                 if let err = voice.status.lastError {
                     Text(err)
-                        .font(.system(size: 11))
+                        .font(.callout)
                         .foregroundStyle(JARVISTheme.Colors.statusError)
                         .textSelection(.enabled)
                 }
@@ -447,10 +447,10 @@ struct SettingsView: View {
 
     @ViewBuilder private var diagnosticsPage: some View {
         Button("Open diagnostic log", systemImage: "doc.text.magnifyingglass") { diagnostics = true }
-        Text("Private, rotating event log. No transcripts, pairing keys or credentials.").font(.caption).foregroundStyle(.secondary)
+        Text("Private, rotating event log. No transcripts, pairing keys or credentials.").font(.callout).foregroundStyle(.secondary)
         if let error = intelligence.lastError {
             Label(error, systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+                .font(.callout)
                 .foregroundStyle(JARVISTheme.Colors.statusError)
                 .textSelection(.enabled)
         }

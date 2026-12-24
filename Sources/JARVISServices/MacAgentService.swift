@@ -210,7 +210,6 @@ public actor MacAgentService {
         #endif
     }
 
-    /// App and window name only, cheap enough to poll.
     /// The address shown in the front browser window, if the browser shares it.
     public func frontPage() -> String? {
         #if os(macOS)
@@ -229,6 +228,7 @@ public actor MacAgentService {
         #endif
     }
 
+    /// App and window name only, cheap enough to poll.
     public func frontWindow() -> ScreenContext? {
         #if os(macOS)
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }

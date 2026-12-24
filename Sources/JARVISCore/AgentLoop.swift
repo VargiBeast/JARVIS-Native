@@ -171,6 +171,19 @@ public struct AgentRunState: Codable, Equatable, Sendable {
         return id.uuidString + "-" + String(hash, radix: 16)
     }
 
+    /// What the model gets to read. The task always stays; when the work grows long, the oldest results make room
+    /// and are replaced by a list of what was done, so a small local model never loses the goal.
+    public func recent(limit: Int = 16_000) -> [AgentMessage] {
+        guard let first = messages.first, messages.count > 2, messages.dropFirst().reduce(0, { $0 + $1.content.count }) > limit else { return messages }
+        var kept: [AgentMessage] = [], length = 0
+        for message in messages.dropFirst().reversed() {
+            guard kept.isEmpty || length + message.content.count <= limit else { break }
+            kept.append(message); length += message.content.count
+        }
+        let done = log.suffix(25).map { "- " + String($0.prefix(120)) }.joined(separator: "\n")
+        return [first, AgentMessage(fromUser: true, content: "EARLIER STEPS (results shortened away):\n" + done)] + kept.reversed()
+    }
+
     public init(request: String, prompt: String) {
         id = UUID(); self.request = request
         messages = [.init(fromUser: true, content: prompt)]
@@ -215,7 +228,7 @@ public struct AgentRunState: Codable, Equatable, Sendable {
             var decision: AgentDecision?
             for attempt in 0..<2 {
                 do {
-                    let raw = try await decide(state.messages + (attempt == 0 ? [] : [.init(fromUser: true, content: "That was not valid. Return only the JSON object described above.")]))
+                    let raw = try await decide(state.recent() + (attempt == 0 ? [] : [.init(fromUser: true, content: "That was not valid. Return only the JSON object described above.")]))
                     decision = AgentDecision.decode(raw)
                     if decision == nil, AgentDecision.isEarlyChat(raw) { decision = .init(mode: .chat) }
                     if let decision { state.messages.append(.init(fromUser: false, content: String(raw.prefix(decision.actions.contains { $0.tool == .draw } ? 400 : 3000)))); break }

@@ -141,3 +141,17 @@ import Testing
     #expect(text.contains("Flights & hotels") && text.contains("Oslo (https://example.com/a)") && text.contains("https://real.example/x"))
     #expect(!text.contains("bad"))
 }
+
+@Test func longWorkKeepsTheGoalAndTheLatestResult() {
+    var state = AgentRunState(request: "watch the price", prompt: "GOAL: watch the price")
+    #expect(state.recent() == state.messages)
+    for round in 0..<30 {
+        state.messages.append(.init(fromUser: false, content: "decision \(round)"))
+        state.messages.append(.init(fromUser: true, content: "result \(round) " + String(repeating: "x", count: 3000)))
+        state.log.append("Read page \(round)")
+    }
+    let sent = state.recent()
+    #expect(sent.first?.content.hasPrefix("GOAL") == true && sent.last?.content.hasPrefix("result 29") == true)
+    #expect(sent[1].content.contains("Read page 29") && sent.reduce(0) { $0 + $1.content.count } < 20_000)
+    #expect(state.messages.count == 61)
+}

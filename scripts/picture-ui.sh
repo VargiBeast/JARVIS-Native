@@ -19,16 +19,22 @@ picture() {
   ps -o %cpu=,rss=,time= -p "$id" | awk -v n="$name" '{printf "load %s cpu %s%% memory %d MB time %s\n", n, $1, $2/1024, $3}'
   kill "$id" 2>/dev/null; wait "$id" 2>/dev/null
 }
+# The test Mac starts with animations off. This one is thrown away afterwards, so turn them on.
+defaults write com.apple.universalaccess reduceMotion -bool false 2>&1 | head -2
+killall cfprefsd 2>/dev/null; sleep 1; echo "reduce motion is $(defaults read com.apple.universalaccess reduceMotion 2>/dev/null || echo unset)"
 osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>/dev/null || true
 for section in space chat; do picture "$section" -jarvis.guide.v3 YES -jarvis.start.section "$section"; done
 picture "flat-deck" -jarvis.guide.v3 YES -jarvis.space3d NO
 for core in today memory devices missions mind voice; do picture "core-$core" -jarvis.guide.v3 YES -jarvis.start.core "$core"; done
 picture guide -jarvis.guide.v3 NO
+picture palette -jarvis.guide.v3 YES -jarvis.start.palette YES
 for group in general today memory devices missions mind voice; do picture "settings-$group" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.group "$group"; done
 # The whole startup, from the movie to the interface.
 "$app/Contents/MacOS/JARVIS" -jarvis.cinematicStartup YES -jarvis.guide.v3 YES >"$out/intro.log" 2>&1 &
 id=$!
-sleep 9; shot intro-movie; sleep 16
+for second in $(seq 1 24); do sleep 0.6; screencapture -x "$out/intro-$second.png"; done
+for second in $(seq 1 24); do echo "=== intro $second"; "$out/read-ui" "$out/intro-$second.png" | awk '$2 > 170 && $2 < 860' | cut -c1-70 | head -12; done
+
 if kill -0 "$id" 2>/dev/null; then shot intro-done; else echo "=== intro ENDED EARLY"; tail -5 "$out/intro.log"; failed=1; fi
 kill "$id" 2>/dev/null; wait "$id" 2>/dev/null
 echo "=== tool worker"

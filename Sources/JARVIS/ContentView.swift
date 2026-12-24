@@ -201,6 +201,7 @@ struct ContentView: View {
             // Let the interface arrive before anything covers it.
             if done && !guideSeen { Task { try? await Task.sleep(for: .seconds(2.5)); showGuide = true } }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.settings") { runtime.showSettings = true }
+            if done && UserDefaults.standard.bool(forKey: "jarvis.start.palette") { palette = true }
             if done, let area = UserDefaults.standard.string(forKey: "jarvis.start.core").flatMap(SpaceCore.init) { go(area) }
         }
         .overlay {
@@ -761,13 +762,13 @@ CommandCore(level: voice.status.phase == .listening ? voice.status.inputLevel : 
                 .font(.caption2).foregroundStyle(.secondary)
         }.padding(16).frame(width: 340)
     }
-    private func utilitySheet<Body: View>(_ title: String, width: CGFloat = 780, @ViewBuilder content: () -> Body, close: @escaping () -> Void) -> some View {
+    private func utilitySheet<Body: View>(_ title: String, width: CGFloat = 740, @ViewBuilder content: () -> Body, close: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
             HStack { Text(title).font(.title2.weight(.semibold)); Spacer(); Button("Done", action: close).keyboardShortcut(.cancelAction) }
                 .padding(18)
             Divider()
             content()
-        }.frame(minWidth: 640, idealWidth: width, minHeight: 480, idealHeight: 680)
+        }.frame(width: width, height: 640)
             .background(.regularMaterial)
     }
 }

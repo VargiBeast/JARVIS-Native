@@ -22,7 +22,7 @@ struct SpaceStage: View {
         GeometryReader { geometry in
             if let core, window.width > 1 {
                 SpaceSurface(model: model, core: core, size: geometry.size, deck: deck, window: window, level: level, busy: busy, failed: failed,
-                             showsAreas: showsAreas, still: reduced, paused: scenePhase != .active, unavailable: unavailable)
+                             showsAreas: showsAreas, still: reduced, paused: scenePhase == .background, calm: scenePhase != .active, unavailable: unavailable)
                     // The space fills the window behind everything, so no edge shows where the deck begins.
                     .frame(width: window.width, height: window.height)
                     .offset(x: -deck.minX, y: -deck.minY)
@@ -49,6 +49,8 @@ private struct SpaceSurface: NSViewRepresentable {
     let showsAreas: Bool
     let still: Bool
     let paused: Bool
+    /// Another app is in front, so fewer pictures a second are enough.
+    let calm: Bool
     let unavailable: () -> Void
 
     func makeCoordinator() -> Renderer { Renderer(model: model) }
@@ -78,6 +80,7 @@ private struct SpaceSurface: NSViewRepresentable {
         renderer.failed = failed; renderer.still = still; renderer.showsAreas = showsAreas
         // Without motion the picture is drawn only when something changes.
         view.enableSetNeedsDisplay = still
+        view.preferredFramesPerSecond = calm ? 20 : 60
         view.isPaused = still || paused || !renderer.ready
         if still { view.needsDisplay = true }
     }
