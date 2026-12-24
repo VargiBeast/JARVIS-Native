@@ -286,6 +286,9 @@ public struct Picture: Codable, Equatable, Sendable {
     }
 }
 
+/// Another framework has a Picture as well.
+public typealias DrawnPicture = Picture
+
 public enum DrawingPrompt {
     public static let schema = #"{"type":"object","properties":{"background":{"type":"string","description":"six-digit hex color"},"shapes":{"type":"array","items":{"type":"object","properties":{"part":{"type":"string","description":"what this shape is, for example left ear"},"d":{"type":"string","description":"SVG path"},"fill":{"type":"string"},"fill2":{"type":"string","description":"second color, bottom of the shape"},"stroke":{"type":"string"},"width":{"type":"number"},"opacity":{"type":"number"}},"required":["part","d","fill","stroke","width"]}}},"required":["background","shapes"]}"#
     public static let reviewSchema = #"{"type":"object","properties":{"seen":{"type":"string","description":"what the picture shows, as someone who does not know the request"},"matches":{"type":"boolean"},"fixes":{"type":"string","description":"the most important changes, with coordinates"}},"required":["seen","matches","fixes"]}"#

@@ -985,7 +985,7 @@ final class AmbientRuntime: ObservableObject {
 
     // MARK: Drawing
 
-    private struct LastDrawing { var turn: UUID?; var subject: String; var picture: Picture }
+    private struct LastDrawing { var turn: UUID?; var subject: String; var picture: DrawnPicture }
 
     private func startDrawing(_ text: String, brief: RequestBrief, voiceTurn: Bool) {
         cancelContext(); intelligence.stopGeneration()
