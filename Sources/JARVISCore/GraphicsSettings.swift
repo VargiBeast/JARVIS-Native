@@ -105,12 +105,16 @@ public struct GraphicsPace: Equatable, Sendable {
     public private(set) var share = 1.0
     public private(set) var milliseconds = 0.0
     private var count = 0
+    private var seen = 0
     public init() {}
 
     /// True when the resolution should change. Steps are coarse, so the picture does not keep changing size.
     public mutating func note(_ seconds: Double, frameRate: Int, adaptive: Bool) -> Bool {
         guard seconds.isFinite, seconds > 0, seconds < 5 else { return false }
-        let now = seconds * 1000
+        // The first pictures include getting ready, and one slow picture says little.
+        seen += 1
+        guard seen > 10 else { return false }
+        let now = milliseconds == 0 ? seconds * 1000 : min(seconds * 1000, milliseconds * 2.5)
         milliseconds = milliseconds == 0 ? now : milliseconds + (now - milliseconds) * 0.12
         guard adaptive else { let changed = share != 1; share = 1; return changed }
         count += 1
@@ -118,6 +122,7 @@ public struct GraphicsPace: Equatable, Sendable {
         // Slow chips are helped at once, extra room is used carefully.
         if count >= 12, milliseconds > room * 0.70, share > 0.4 { change(to: max(0.4, share * min(0.9, max(0.6, (room * 0.5 / milliseconds).squareRoot())))); return true }
         if count >= 240, milliseconds < room * 0.32, share < 1 { change(to: min(1, share * 1.12)); return true }
+        if count >= 40, milliseconds < room * 0.12, share < 1 { change(to: min(1, share * 1.4)); return true }
         return false
     }
     private mutating func change(to next: Double) {

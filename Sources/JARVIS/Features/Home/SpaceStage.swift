@@ -105,7 +105,6 @@ private struct SpaceSurface: NSViewRepresentable {
         private var warmth = 0.0
         private var painter: SpacePainter?
         private var pace = GraphicsPace()
-        private var paced = GraphicsSettings()
         /// The lit picture comes up softly once it is compiled.
         private var arrived = 0.0
         private var lastDraw = 0.0
@@ -187,7 +186,6 @@ private struct SpaceSurface: NSViewRepresentable {
             var painted = false
             if cover > 0, let painter {
                 let settings = model.graphics
-                if settings != paced { paced = settings; pace = GraphicsPace() }
                 let share = min(2, settings.resolution * pace.share * (yielding ? 0.7 : 1))
                 let width = Int((Double(view.drawableSize.width) * share / 8).rounded()) * 8
                 let height = Int((Double(width) * Double(view.drawableSize.height / view.drawableSize.width)).rounded())
