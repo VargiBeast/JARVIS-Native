@@ -110,12 +110,14 @@ final class UpdateController: ObservableObject {
                 // Asking for updates by hand brings a skipped version back.
                 if !automatic, self.store.skippedUpdate != nil { self.store.saveSkippedUpdate(nil) }
                 self.state = .available(found)
+                Self.trace("found \(found.version), \(found.preferred.filename), can install: \(self.canAutoInstall)")
                 let version = found.version.description
                 if self.store.skippedUpdate != version {
                     if self.store.announcedUpdate != version { self.store.saveAnnouncedUpdate(version); self.onNewVersion?() }
                     self.fetchQuietly()
                 }
             } catch {
+                Self.trace("check failed: \(error)")
                 guard let self, !Task.isCancelled else { return }
                 self.checking = false; self.checkTask = nil
                 // A missed connection must not erase a version that was already found, or nag about it.
@@ -134,7 +136,8 @@ final class UpdateController: ObservableObject {
             // Reading a large file to check it is not work for the interface.
             let done = await Task.detached(priority: .utility) { () -> Bool in
                 GitHubUpdateService.cleanCache(keeping: [artifact.filename])
-                return (try? await service.download(artifact, quiet: true)) != nil
+                do { _ = try await service.download(artifact, quiet: true) { done, total in if done == total { Self.trace("fetched \(done) bytes") } }; return true }
+                catch { Self.trace("download failed: \(error)"); return false }
             }.value
             guard let self, !Task.isCancelled else { return }
             self.quietTask = nil
@@ -249,6 +252,12 @@ final class UpdateController: ObservableObject {
         window = true
     }
     func seen() { finished = nil }
+
+    /// Only for the update test, which starts the app with this flag.
+    nonisolated private static func trace(_ text: String) {
+        guard UserDefaults.standard.bool(forKey: "jarvis.start.trace") else { return }
+        FileHandle.standardError.write(Data(("update " + text + "\n").utf8))
+    }
 
     static func explain(_ error: Error) -> String {
         if let known = error as? URLError {

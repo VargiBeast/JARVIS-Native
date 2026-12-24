@@ -3,7 +3,7 @@
 set -uo pipefail
 app="$1"; parent="$HOME/Applications"; target="$parent/JARVIS.app"; binary="$target/Contents/MacOS/JARVIS"
 [ -e "$target" ] && { echo "There is already a JARVIS in $parent; not touching it."; exit 1; }
-mkdir -p "$parent"; failed=0
+mkdir -p "$parent"; failed=0; stage=/nonexistent
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
 count() { ps -axo args= | grep -F "$binary" | grep -v "grep" | wc -l | tr -d ' '; }
 flags() { ps -axo args= | grep -F "$binary" | grep -v "grep" | head -1; }
@@ -21,9 +21,10 @@ check "the old app runs" "$(count)" 1
 
 echo "== downloading ahead of time"
 stop; cache="$HOME/Library/Caches/com.jarvis.native/Updates"; rm -rf "$cache"
-/usr/bin/open -n "$target" --args -jarvis.cinematicStartup NO -jarvis.start.pretendVersion 3.1.0
+said="$(mktemp)"
+"$binary" -jarvis.cinematicStartup NO -jarvis.start.pretendVersion 3.1.0 -jarvis.start.trace YES 2>"$said" &
 for _ in $(seq 1 60); do [ -n "$(ls "$cache" 2>/dev/null)" ] && break; sleep 2; done
-ls -l "$cache"; check "a verified update is ready" "$(ls "$cache" 2>/dev/null | grep -c '^JARVIS-3.*zip$')" 1
+ls -l "$cache"; grep "^update" "$said"; check "a verified update is ready" "$(ls "$cache" 2>/dev/null | grep -c '^JARVIS-3.*zip$')" 1
 rm -rf "$cache"
 
 echo "== a normal update, with an old app that will not quit by itself"
