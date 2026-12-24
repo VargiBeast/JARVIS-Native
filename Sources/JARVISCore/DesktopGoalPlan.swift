@@ -95,7 +95,10 @@ public struct DesktopGoalPlan: Codable, Sendable {
             guard let range = lower.range(of: marker) else { continue }
             let prefix = lower[..<range.lowerBound]
             guard prefix.isEmpty || prefix.contains("google") || video || prefix == "please " || prefix == "can you " else { continue }
-            let query = String(cleaned.dropFirst(lower.distance(from: lower.startIndex, to: range.upperBound))).trimmingCharacters(in: .whitespacesAndNewlines)
+            var query = String(cleaned.dropFirst(lower.distance(from: lower.startIndex, to: range.upperBound))).trimmingCharacters(in: .whitespacesAndNewlines)
+            query = query.replacingOccurrences(of: #"^(?:the (?:web|internet)|online|google|youtube) for "#, with: "", options: [.regularExpression, .caseInsensitive])
+            // "Search my email for the dentist" is about the user's own things. It must never be sent to Google.
+            guard query.range(of: #"^(?:through |in )?(?:my|mine|our|this|the (?:mail|email|inbox|calendar|notes|files?|page|document))\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
             guard !query.isEmpty, !query.lowercased().contains(" and "), !query.lowercased().contains(" on youtube"), !query.lowercased().contains(" on google") else { continue }
             let plan = Self(steps: [.init(kind: video ? .searchVideo : .searchWeb, target: query)])
             if plan.valid(for: goal) { return plan }

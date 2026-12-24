@@ -16,7 +16,7 @@ public enum SemanticInterpreter {
         if ConfirmationSpeech.isNo(normalized) {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .confirmNo)])
         }
-        if ["stop", "cancel", "emergency stop", "stopp", "avbryt"].contains(lower.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))) {
+        if StopSpeech.isStop(normalized) {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .stop)])
         }
 
@@ -119,14 +119,16 @@ public enum SemanticInterpreter {
     }
 
     private static func teachTurn(original: String, normalized: String, lower: String, words: Set<String>) -> NaturalTurn? {
-        if ["watch what i do", "watch me", "start teach mode", "teach mode", "se hva jeg gjør", "se hva jeg gjor", "følg med", "folg med"].contains(where: { lower.contains($0) }) {
+        // Whole phrases only. "Watch Mean Girls" is a film, and "improve my skills" is not a list.
+        let command = TextPattern.withoutPoliteness(lower)
+        if ["watch me", "teach mode", "start teach mode", "følg med", "folg med", "følg med nå"].contains(command)
+            || ["watch what i do", "watch what i'm doing", "se hva jeg gjør", "se hva jeg gjor"].contains(where: { command.hasPrefix($0) }) {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .teachStart)])
         }
-        if ["stop watching", "that's the skill", "thats the skill", "done teaching", "stopp undervisning"].contains(where: { lower.contains($0) })
-            || ["ferdig", "jeg er ferdig", "i'm done", "im done"].contains(TextPattern.withoutPoliteness(lower)) {
+        if ["stop watching", "stop watching me", "that's the skill", "thats the skill", "done teaching", "i'm done teaching", "stopp undervisning", "ferdig", "jeg er ferdig", "i'm done", "im done"].contains(command) {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .teachStop)])
         }
-        if ["list skills", "my skills", "learned skills", "hvilke skills", "vis skills", "hva har du lært", "hva har du laert"].contains(where: { lower.contains($0) }) {
+        if TextPattern.captures("^(?:(?:list|show|vis)(?: me)?(?: all)?(?: the| my| your| mine)?(?: learned)? skills|(?:my|learned|your) skills|(?:which|what|hvilke) skills(?: (?:do you have|do you know|have you learned|har du(?: lært)?|kan du))?|hva har du l(?:æ|ae)rt(?: deg)?)$", in: command) != nil {
             return NaturalTurn(original: original, normalized: normalized, steps: [.init(tool: .skillList)])
         }
         if lower.hasPrefix("rename skill ") || lower.hasPrefix("rename ") && lower.contains("skill") {
@@ -152,12 +154,15 @@ public enum SemanticInterpreter {
     }
 
     private static func isMail(_ lower: String, _ words: Set<String>) -> Bool {
-        ["email", "emails", "epost", "e-post", "mail", "inbox", "innboks", "gmail"].contains(where: { words.contains($0) || lower.contains($0) })
-            && !IrreversibleAction.matches(lower)
+        // "Mailchimp" is not the inbox.
+        let named = words.contains { word in ["mail", "mails", "mailen", "mailene", "mailer"].contains(word) || ["email", "epost", "inbox", "innboks", "gmail"].contains { word.hasPrefix($0) } }
+        return (named || lower.contains("e-post")) && !IrreversibleAction.matches(lower)
     }
 
     private static func isWeather(_ lower: String, _ words: Set<String>) -> Bool {
-        ["weather", "forecast", "været", "vaeret", "temperatur"].contains(where: { words.contains($0) || lower.contains($0) })
+        ["weather", "forecast", "været", "vaeret", "værmeldingen"].contains(where: { words.contains($0) || lower.contains($0) })
+            || lower.contains("temperatur") && ["ute", "outside", "today", "tomorrow", "i dag", "i morgen", "nå", "now"].contains { TextPattern.captures("\\b" + $0 + "\\b", in: lower) != nil }
+            || TextPattern.captures(#"\b(?:will it|is it going to|kommer det til å|blir det) (?:rain|snow|regne?|snø|sol)\b"#, in: lower) != nil
     }
 
     private static func isMusic(_ lower: String, _ words: Set<String>) -> Bool {
@@ -185,7 +190,7 @@ public enum SemanticInterpreter {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let cut = target.range(of: " and ") { target = String(target[..<cut.lowerBound]) }
             if let cut = target.range(of: " og ") { target = String(target[..<cut.lowerBound]) }
-            target = target.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+            target = TextPattern.withoutPoliteness(target)
             if ["it", "that", "den", "det", "the other one", "den andre"].contains(target) {
                 return resolveReference(target, focus: focus) ?? "?"
             }

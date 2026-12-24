@@ -39,6 +39,7 @@ public enum AgentTool: String, Codable, Sendable, CaseIterable {
     case council
     case forge
     case useTool
+    case remind
     case chat
 }
 
@@ -80,30 +81,40 @@ public struct NaturalTurn: Equatable, Sendable {
         switch step.tool {
         case .calendar, .mail, .weather, .music, .phoneBattery, .system, .clipboard:
             // A longer sentence may only mention the word, so the model reads it.
-            return normalized.split(separator: " ").count <= 6
+            return normalized.split(separator: " ").count <= 6 && !Self.wantsMore(lower)
         case .teachStart, .teachStop, .skillList, .undo, .catchUp:
             return true
         case .openApp:
             let words = (step.arguments["app"] ?? "").split(separator: " ").map(String.init)
+            // "Don't open Safari" and "how do I open Safari" are not orders to open it.
+            guard TextPattern.captures("^(?:open|launch|start|start opp|åpne|apne) ", in: TextPattern.withoutPoliteness(normalized)) != nil else { return false }
             return (1...3).contains(words.count) && Set(words).isDisjoint(with: ["my", "the", "that", "this", "a", "an", "i", "min", "mitt", "en", "et", "den", "det", "for", "with", "med"])
         default: return false
         }
     }
 }
 
+extension NaturalTurn {
+    /// "Write an email" and "what is a meeting" mention mail and meetings, but showing the inbox or the calendar is no answer.
+    static func wantsMore(_ text: String) -> Bool {
+        TextPattern.captures(#"\b(?:write|draft|compose|reply|respond|create|add|make|book|plan|move|change|reschedule|cancel|clear|empty|explain|define|means?|meaning|why|not|don't|dont|never|does|works?|better|best|should|skriv|skrive|svar|lag|lage|opprett|legg|flytt|endre|avlys|tøm|forklar|betyr|hvorfor|ikke|aldri|virker|fungerer|bør|koker|boil|boils)\b"#, in: text) != nil
+            || TextPattern.captures(#"^\s*(?:schedule|set up|sett opp|planlegg)\b|\b(?:what is|what's|whats|hva er) (?:a|an|en|et)\b"#, in: text) != nil
+    }
+}
+
 public enum ConfirmationSpeech {
+    private static func plain(_ raw: String) -> String {
+        SpeechNormalizer.normalize(TextPattern.withoutPoliteness(raw)).lowercased().replacingOccurrences(of: ",", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!? "))
+    }
     public static func isYes(_ raw: String) -> Bool {
-        let text = SpeechNormalizer.normalize(raw).lowercased()
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-        return ["yes", "yeah", "yep", "ok", "okay", "do it", "go ahead", "confirm",
-                "ja", "jepp", "gjør det", "kjør", "greit", "okey"].contains(text)
+        return ["yes", "yeah", "yep", "yup", "ok", "okay", "do it", "yes do it", "go ahead", "yes go ahead", "go for it", "confirm", "sure", "of course", "absolutely",
+                "ja", "jepp", "joda", "ja gjør det", "gjør det", "kjør", "kjør på", "greit", "det er greit", "okey", "ja greit", "selvfølgelig", "klart det"].contains(plain(raw))
     }
 
     public static func isNo(_ raw: String) -> Bool {
-        let text = SpeechNormalizer.normalize(raw).lowercased()
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-        return ["no", "nope", "cancel", "stop", "don't", "do not",
-                "nei", "ikke", "avbryt"].contains(text)
+        return ["no", "nope", "nah", "no way", "cancel", "stop", "don't", "do not", "don't do it", "never mind", "nevermind", "forget it", "leave it",
+                "nei", "ikke", "avbryt", "stopp", "ikke gjør det", "nei ikke gjør det", "glem det", "la være"].contains(plain(raw))
     }
 }
 

@@ -7,6 +7,8 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
     private struct Failure: LocalizedError {
         let message: String
         var status = 0
+        /// Seconds Gemini asked to wait. Negative when waiting does not help today.
+        var pause: Double?
         var errorDescription: String? { message }
     }
 
@@ -29,22 +31,61 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
         return request
     }
 
-    private func validate(_ response: URLResponse) throws {
+    private func validate(_ response: URLResponse, body: Data = Data()) throws {
         guard let status = (response as? HTTPURLResponse)?.statusCode else {
             throw Failure(message: "Invalid Gemini API response.")
         }
+        guard !(200..<300).contains(status) else { return }
+        let problem = Self.problem(status: status, body: body)
+        throw Failure(message: problem.text, status: status, pause: problem.pause)
+    }
+
+    /// Says what is wrong and what helps, from Gemini's own answer.
+    static func problem(status: Int, body: Data) -> (text: String, pause: Double?) {
+        let json = try? JSONSerialization.jsonObject(with: body)
+        let error = ((json as? [String: Any]) ?? (json as? [[String: Any]])?.first)?["error"] as? [String: Any]
+        let said = String(((error?["message"] as? String) ?? "").prefix(160)), details = (error?["details"] as? [[String: Any]]) ?? []
         switch status {
-        case 200..<300: return
-        case 400, 401, 403: throw Failure(message: "Gemini rejected the request. Check your API key and project access.", status: status)
-        case 429: throw Failure(message: "Gemini quota or rate limit reached. Retry later or switch to Ollama.", status: status)
-        default: throw Failure(message: "Gemini API returned HTTP \(status).", status: status)
+        case 400 where said.localizedCaseInsensitiveContains("api key"), 401:
+            return ("Gemini does not accept your API key. Paste a new one in Settings → AI Provider.", nil)
+        case 400: return ("Gemini could not read the request." + (said.isEmpty ? "" : " It said: " + said), nil)
+        case 403: return ("Your Gemini key is not allowed to do this. Check that the Gemini API is turned on for its project.", nil)
+        case 404: return ("This Gemini model is not open to your key. Choose another under Settings → AI Provider.", nil)
+        case 429:
+            let quotas = details.flatMap { ($0["violations"] as? [[String: Any]]) ?? [] }.compactMap { $0["quotaId"] as? String }
+            if quotas.contains(where: { $0.contains("PerDay") }) { return ("Today's Gemini quota is used up. Wait until tomorrow, or choose a local model in Settings.", -1) }
+            let wait = details.compactMap { ($0["retryDelay"] as? String).flatMap { Double($0.replacingOccurrences(of: "s", with: "")) } }.first
+            return ("Gemini wants a short break" + (wait.map { ", about \(Int($0.rounded(.up))) seconds" } ?? "") + ". Too many requests in a row.", wait)
+        default: return ("Gemini is overloaded or down right now (\(status)). Try again in a moment.", nil)
         }
     }
 
+    /// Seconds before the next try, or nil when trying again won't help.
+    static func pause(after status: Int, asked: Double?, attempt: Int) -> Double? {
+        guard attempt < 3 else { return nil }
+        switch status {
+        case 429:
+            guard let asked else { return Double(attempt) * 2 }
+            return asked >= 0 && asked <= 12 ? asked + 0.3 : nil
+        case 500, 502, 503, 504: return Double(attempt) * 1.2
+        // The connection dropped before Gemini answered.
+        case 0: return Double(attempt) * 0.6
+        default: return nil
+        }
+    }
+
+    /// One connection for every call. Building a new one each time costs a round of handshakes before the first word.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 120
+        configuration.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: configuration)
+    }()
+
     public func checkAvailability(configuration: ModelConfiguration) async -> ProviderAvailability {
         do {
-            let (_, response) = try await URLSession.shared.data(for: request(method: "GET", model: configuration.usesGemini ? configuration.model : ModelConfiguration.gemini.model), delegate: NoRedirect())
-            try validate(response)
+            let (body, response) = try await Self.session.data(for: request(method: "GET", model: configuration.usesGemini ? configuration.model : ModelConfiguration.gemini.model), delegate: NoRedirect())
+            try validate(response, body: body)
             return ProviderAvailability(backendStatus: .connected, installedModels: [configuration.model])
         } catch {
             return ProviderAvailability(backendStatus: .disconnected, errorMessage: error.localizedDescription)
@@ -89,7 +130,7 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
     private func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelResponseChunk, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
-                var model = request.configuration.usesGemini ? request.configuration : .gemini, schema = request.schema != nil
+                var model = request.configuration.usesGemini ? request.configuration : .gemini, schema = request.schema != nil, attempt = 1
                 while true {
                     var sent = false
                     do {
@@ -97,10 +138,15 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
                         for try await chunk in stream(call) { sent = true; continuation.yield(chunk) }
                         continuation.finish(); return
                     } catch {
-                        guard !sent, !Task.isCancelled, let failure = error as? Failure, let other = Self.next(after: failure.status, model: model, schema: schema) else {
+                        let failure = error as? Failure
+                        let dropped = (error as? URLError).map { [URLError.Code.networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed].contains($0.code) } ?? false
+                        guard !sent, !Task.isCancelled, failure != nil || dropped else { continuation.finish(throwing: error); return }
+                        if let failure, let other = Self.next(after: failure.status, model: model, schema: schema) { (model, schema) = other; continue }
+                        guard dropped || (failure?.status ?? 0) > 0, let wait = Self.pause(after: failure?.status ?? 0, asked: failure?.pause, attempt: attempt) else {
                             continuation.finish(throwing: error); return
                         }
-                        (model, schema) = other
+                        attempt += 1
+                        do { try await Task.sleep(for: .seconds(wait)) } catch { continuation.finish(throwing: error); return }
                     }
                 }
             }
@@ -112,11 +158,12 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let configuration = URLSessionConfiguration.ephemeral
-                    configuration.timeoutIntervalForResource = 120
-                    let session = URLSession(configuration: configuration)
-                    defer { session.invalidateAndCancel() }
-                    let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirect())
+                    let (bytes, response) = try await Self.session.bytes(for: request, delegate: NoRedirect())
+                    if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+                        var body = Data()
+                        for try await byte in bytes { body.append(byte); if body.count >= 16_000 { break } }
+                        try validate(response, body: body)
+                    }
                     try validate(response)
                     for try await line in bytes.lines {
                         try Task.checkCancellation()
@@ -124,12 +171,12 @@ public struct GeminiProvider: ModelProvider, SceneAnalyzing {
                         let data = Data(line.dropFirst(5).utf8)
                         let event = try JSONDecoder().decode(Event.self, from: data)
                         if event.error != nil || event.promptFeedback?.blockReason != nil {
-                            throw Failure(message: "Gemini could not process this request.")
+                            throw Failure(message: event.promptFeedback?.blockReason != nil ? "Gemini declined to answer this one." : "Gemini had a problem in the middle of the answer. Try again.")
                         }
                         guard let candidate = event.candidates?.first else { continue }
                         let final = candidate.finishReason != nil
                         if let reason = candidate.finishReason, !["STOP", "MAX_TOKENS"].contains(reason) {
-                            throw Failure(message: "Gemini stopped without a usable completion.")
+                            throw Failure(message: ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"].contains(reason) ? "Gemini declined to answer this one." : "Gemini stopped before it was finished. Try again.")
                         }
                         let text = candidate.content?.parts?.filter { $0.thought != true }
                             .compactMap(\.text).joined() ?? ""

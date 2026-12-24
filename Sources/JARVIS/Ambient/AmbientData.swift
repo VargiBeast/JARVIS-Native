@@ -68,34 +68,6 @@ enum AmbientData {
         } catch { return nil }
     }
 
-    static func weather(latitude: Double, longitude: Double, label: String) async throws -> HUDPresentation {
-        guard latitude.isFinite, longitude.isFinite, (-90...90).contains(latitude), (-180...180).contains(longitude) else { throw WorkspaceFailure("Set valid weather coordinates in Ambient settings.") }
-        var parts = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
-        parts.queryItems = [.init(name: "latitude", value: String(latitude)), .init(name: "longitude", value: String(longitude)),
-                            .init(name: "current", value: "temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code"),
-                            .init(name: "timezone", value: "auto")]
-        guard let url = parts.url else { throw WorkspaceFailure("Invalid weather location.") }
-        var request = URLRequest(url: url); request.timeoutInterval = 12
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count < 100_000 else { throw WorkspaceFailure("Weather provider did not return current data.") }
-        struct Current: Decodable {
-            let temperature_2m: Double; let relative_humidity_2m: Double; let apparent_temperature: Double; let wind_speed_10m: Double; let weather_code: Int
-        }
-        struct Weather: Decodable { let current: Current }
-        let weather = try JSONDecoder().decode(Weather.self, from: data).current
-        let temp = String(format: "%.0f °C", weather.temperature_2m), feels = String(format: "%.0f °C", weather.apparent_temperature)
-        let humidity = String(format: "%.0f%%", weather.relative_humidity_2m), wind = String(format: "%.0f km/h", weather.wind_speed_10m)
-        let condition: String
-        switch weather.weather_code {
-        case 0: condition = "Clear"; case 1...3: condition = "Cloudy"; case 45, 48: condition = "Fog"; case 51...67, 80...82: condition = "Rain"; case 71...77, 85, 86: condition = "Snow"; case 95...99: condition = "Thunderstorm"; default: condition = "Conditions unavailable"
-        }
-        let location = label.isEmpty ? String(format: "%.2f, %.2f", latitude, longitude) : String(label.prefix(100))
-        return .init(topic: .weather, subtitle: location + " · Open-Meteo", speech: "In \(location), it's \(temp), \(condition.lowercased()). Feels like \(feels).",
-            metrics: [.init("Temperature", temp), .init("Conditions", condition), .init("Feels like", feels), .init("Humidity", humidity), .init("Wind", wind)])
-    }
-
     static func findFiles(named name: String) async throws -> HUDPresentation {
         let term = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty, term.count <= 100 else { throw WorkspaceFailure("Enter a file name.") }

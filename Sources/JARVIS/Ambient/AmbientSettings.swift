@@ -7,6 +7,20 @@ enum AmbientSettingsSection { case availability, devices, privacy, briefing, obs
 struct AmbientSettings: View {
     var section: AmbientSettingsSection
     @EnvironmentObject private var runtime: AmbientRuntime
+    @State private var city = ""
+    @State private var cityNote = ""
+    @State private var findingCity = false
+
+    private func saveCity() {
+        let name = city.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !findingCity else { return }
+        findingCity = true
+        Task {
+            do { cityNote = try await runtime.setHome(name); city = "" } catch { cityNote = error.localizedDescription }
+            findingCity = false
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             switch section {
@@ -57,14 +71,15 @@ struct AmbientSettings: View {
                     Toggle("Allow contextual information in cloud voice", isOn: $runtime.preferences.cloudContextSpeech)
                     Text("When disabled, connected personal information is spoken with a local voice. Contextual snapshots are not saved into chat history or sent to Gemini.").font(.callout).foregroundStyle(.secondary)
                     Toggle("Read Apple Music playback on request", isOn: $runtime.preferences.musicEnabled)
-                    Toggle("Enable Open-Meteo weather requests", isOn: $runtime.preferences.weatherEnabled)
+                    Toggle("Weather for my city", isOn: $runtime.preferences.weatherEnabled)
                     if runtime.preferences.weatherEnabled {
-                        TextField("Location label", text: $runtime.preferences.weatherLabel)
                         HStack {
-                            TextField("Latitude", text: $runtime.preferences.latitude)
-                            TextField("Longitude", text: $runtime.preferences.longitude)
+                            TextField("City, for example Oslo", text: $city).onSubmit { saveCity() }
+                            Button(findingCity ? "Finding…" : "Use this city") { saveCity() }
+                                .disabled(findingCity || city.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
-                        Text("Only the configured coordinates are sent to Open-Meteo on a weather request.").font(.callout).foregroundStyle(.secondary)
+                        Text(cityNote.isEmpty ? (runtime.preferences.latitude.isEmpty ? "No city chosen yet." : "Now: " + (runtime.preferences.weatherLabel.isEmpty ? "saved coordinates" : runtime.preferences.weatherLabel)) : cityNote).font(.callout)
+                        Text("Only the place you ask about is sent to Open-Meteo, and only when you ask for the weather.").font(.callout).foregroundStyle(.secondary)
                     }
                 }.textFieldStyle(.roundedBorder)
             }

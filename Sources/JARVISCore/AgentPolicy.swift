@@ -40,12 +40,21 @@ enum TextPattern {
         if unit.hasPrefix("d") { return n * 86_400 }
         return nil
     }
-    static func withoutPoliteness(_ raw: String) -> String {
+    /// "Hey Jarvis, could you please open Notes" starts at "open".
+    static func withoutAddress(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["jarvis, ", "jarvis ", "please ", "can you ", "could you ", "kan du "] where text.lowercased().hasPrefix(prefix) {
-            text = String(text.dropFirst(prefix.count))
+        while let range = text.range(of: #"^(?:(?:hey|hi|hei|ok|okay|okei)[, ]+|jarvis[,.!: ]+|please[, ]+|can you |could you |kan du |kunne du |vær så snill(?: og| å)?[, ]+)(?=\S)"#, options: [.regularExpression, .caseInsensitive]) {
+            text = String(text[range.upperBound...])
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+        return text
+    }
+    static func withoutPoliteness(_ raw: String) -> String {
+        let marks = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?"))
+        var text = withoutAddress(raw).trimmingCharacters(in: marks)
+        while let range = text.range(of: #"(?<=\S)[, ]+(?:please|thanks|thank you|takk|er du snill|vær så snill|jarvis)$"#, options: [.regularExpression, .caseInsensitive]) {
+            text = String(text[..<range.lowerBound]).trimmingCharacters(in: marks)
+        }
+        return text
     }
 }
 
@@ -109,17 +118,29 @@ public enum TimerRequest {
     /// "set a timer for 5 minutes", "sett en timer på 10 minutter", "5 minute timer"
     public static func seconds(in raw: String) -> Int? {
         let text = TextPattern.withoutPoliteness(raw)
-        let unit = "(seconds?|sekund(?:er)?|minutes?|minutt(?:er)?|min|hours?|timer|time)"
+        let verb = "(?:(?:set|start|make|give me|sett|sett på|lag|gi meg)(?: up)? )?"
         let patterns = [
-            "^(?:(?:set|start|sett) )?(?:a |en )?timer (?:for |på )?([0-9]{1,4}) ?" + unit + "$",
-            "^(?:(?:set|start) )?(?:a |an )?([0-9]{1,4})[ -](seconds?|minutes?|hours?) timer$"
+            "^" + verb + "(?:(?:a|an|the|en|ny|new) )*(?:timer|countdown|nedtelling)(?: (?:for|of|på|til))? (" + SpokenDuration.pattern + ")$",
+            "^" + verb + "(" + SpokenDuration.pattern + ") (?:timer|countdown|nedtelling)$",
+            "^" + verb + "(?:a|an|en) (" + SpokenDuration.pattern + ") (?:timer|countdown|nedtelling)$"
         ]
         for pattern in patterns {
-            if let match = TextPattern.captures(pattern, in: text), let value = TextPattern.seconds(match[1], unit: match[2]) {
+            if let match = TextPattern.captures(pattern, in: text), let value = SpokenDuration.seconds(match[1]) {
                 return value <= 86_400 ? value : nil
             }
         }
         return nil
+    }
+    public static func isCancel(_ raw: String) -> Bool {
+        TextPattern.captures("^(?:cancel|stop|end|turn off|stopp|avbryt|avslutt|slå av|skru av) (?:(?:the|my|min) )?(?:timer|timeren|countdown|nedtellingen|nedtelling)$", in: TextPattern.withoutPoliteness(raw)) != nil
+    }
+    /// "How long is left on the timer?"
+    public static func isQuestion(_ raw: String) -> Bool {
+        let text = TextPattern.withoutPoliteness(raw)
+        return text.count <= 80 && text.rangeOfCharacter(from: .decimalDigits) == nil
+            && TextPattern.captures("\\b(?:timer|timeren|countdown|nedtelling(?:en)?)\\b", in: text) != nil
+            && TextPattern.captures("\\b(?:how long|how much|time left|remaining|hvor lenge|hvor mye|hvor lang tid)\\b", in: text) != nil
+            && TextPattern.captures("\\b(?:left|remaining|igjen)\\b", in: text) != nil
     }
 }
 
@@ -130,8 +151,8 @@ public enum ExplicitCommand {
         if PersonalWorkIntent.parse(raw) != nil || TimerRequest.seconds(in: raw) != nil { return true }
         if WorkspaceIntent.parse(raw, hasPanel: false) != nil { return true }
         let lower = TextPattern.withoutPoliteness(raw).lowercased()
-        if ["share screen", "open live view", "start screen sharing", "open camera", "show camera", "start camera",
-            "cancel timer", "stop timer"].contains(lower) { return true }
+        if ["share screen", "open live view", "start screen sharing", "open camera", "show camera", "start camera"
+            ].contains(lower) || TimerRequest.isCancel(raw) || TimerRequest.isQuestion(raw) { return true }
         if ["find file ", "find a file named ", "find files named ", "search my documents for ",
             "draw ", "sketch ", "illustrate ", "tegn "].contains(where: { lower.hasPrefix($0) }) { return true }
         if lower.contains(" and draw ") || lower.contains(" og tegn ") { return true }

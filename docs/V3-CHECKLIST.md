@@ -65,6 +65,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [x] Graphics: ray-traced space, presets and sliders (3.1.0)
 - [x] Steered in code: request briefs, checked results, illustrator, Gemini 3.5 and 3.8 (3.2.0)
 - [x] Updating rebuilt, with an end-to-end test (3.3.0)
+- [x] Everyday speech, reminders, weather for any place and a steadier Gemini (3.4.0)
 
 ## Final bug test: step 1
 

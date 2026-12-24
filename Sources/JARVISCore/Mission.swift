@@ -36,7 +36,7 @@ public enum MissionPolicy {
     /// Missions run while the user works, so they never touch the screen, mouse or keyboard.
     public static func allows(_ tool: AgentTool) -> Bool {
         switch tool {
-        case .webRead, .wait, .calendar, .mail, .weather, .music, .phoneBattery, .system, .catchUp, .files, .shell, .skillList: return true
+        case .webRead, .wait, .calendar, .mail, .weather, .music, .phoneBattery, .system, .catchUp, .files, .shell, .skillList, .remind: return true
         default: return false
         }
     }

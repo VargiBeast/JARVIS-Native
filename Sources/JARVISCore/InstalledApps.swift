@@ -16,6 +16,11 @@ public enum InstalledApps {
         if ["browser", "my browser", "the browser", "web browser"].contains(query), let defaultBrowser { query = defaultBrowser.lowercased() }
         if query.hasPrefix("canvas.apps.") { query = String(query.dropFirst("canvas.apps.".count)) }
         // Resolve only actual exact installed metadata, not a fuzzy guessed app.
+        let short = ["chrome": "google chrome", "vscode": "visual studio code", "vs code": "visual studio code", "word": "microsoft word", "excel": "microsoft excel", "powerpoint": "microsoft powerpoint",
+                     "outlook": "microsoft outlook", "teams": "microsoft teams", "edge": "microsoft edge", "brave": "brave browser", "settings": "system settings", "system preferences": "system settings", "zoom": "zoom.us",
+                     "innstillinger": "system settings", "systeminnstillinger": "system settings", "notater": "notes", "kalkulator": "calculator", "bilder": "photos", "meldinger": "messages", "musikk": "music",
+                     "kart": "maps", "påminnelser": "reminders", "forhåndsvisning": "preview", "klokke": "clock", "aktivitetsmonitor": "activity monitor", "podkaster": "podcasts"]
+        if let full = short[query], !apps.contains(where: { $0.name.lowercased() == query }) { query = full }
         let hits = apps.filter { $0.name.lowercased() == query || $0.bundleID.lowercased() == query ||
             ($0.name.lowercased() == "google chrome" && query == "chrome") }
         let ids = Set(hits.map(\.bundleID))

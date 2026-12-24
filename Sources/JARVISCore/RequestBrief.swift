@@ -140,7 +140,7 @@ public struct RequestBrief: Codable, Equatable, Sendable {
         case .act, .open: return !did.isEmpty
         }
     }
-    private static let sources: Set<String> = ["webRead", "browser", "weather", "council", "useTool"]
+    private static let sources: Set<String> = ["webRead", "browser", "weather", "council", "useTool", "calendar", "mail", "recall", "system"]
 
     // MARK: Holding the model to it
 
@@ -185,6 +185,7 @@ public extension AgentTool {
         case .appleScript: return ["source"]
         case .shortcut, .useTool: return ["name"]
         case .forge: return ["name", "code", "tests"]
+        case .remind: return ["text"]
         default: return []
         }
     }
@@ -196,11 +197,11 @@ public extension AgentTool {
 /// The exact shape Gemini must answer in. The API enforces it, so a wrong tool name or a sentence instead of a step can't come back.
 public enum AgentSchema {
     private static let arguments: [(String, String)] = [
-        ("app", "openApp"), ("target", "browser or webRead: address or search words"), ("label", "axClick: exact text from the screen"), ("text", "axType"),
+        ("app", "openApp"), ("target", "browser or webRead: address or search words"), ("label", "axClick: exact text from the screen"), ("text", "axType. remind: what to say"), ("at", "remind: YYYY-MM-DD HH:MM"), ("city", "weather"),
         ("key", "key: return, tab, escape, space, up, down, left, right"), ("subject", "draw: what the picture shows"), ("details", "draw: colors, mood, surroundings"),
         ("place", "draw: here, browser or a website"), ("query", "files or recall"), ("action", "files: find, rename, delete. focus: start, stop, status"),
-        ("name", "files, forge, useTool, shortcut or skillReplay"), ("command", "shell"), ("source", "listen: room or mac. appleScript: the script"), ("day", "recall"),
-        ("topic", "focus"), ("minutes", "focus or wait"), ("question", "council"), ("input", "useTool or forge"), ("purpose", "forge"), ("code", "forge"), ("tests", "forge: a JSON array as text"), ("use", "forge")]
+        ("name", "files, forge, useTool, shortcut or skillReplay"), ("command", "shell"), ("source", "listen: room or mac. appleScript: the script"), ("day", "recall or weather"),
+        ("topic", "focus"), ("minutes", "focus, wait or remind"), ("question", "council"), ("input", "useTool or forge"), ("purpose", "forge"), ("code", "forge"), ("tests", "forge: a JSON array as text"), ("use", "forge")]
     /// Written as text because the order of the fields matters: the mode comes first.
     public static let decision: String = {
         let tools = AgentTool.allCases.filter(\.offeredToModel).map { "\"\($0.rawValue)\"" }.joined(separator: ",")

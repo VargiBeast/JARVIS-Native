@@ -8,13 +8,10 @@ public enum PersonalWorkIntent: Equatable, Sendable {
     case meetingBrief, draftMail(String), organizeDownloads, applyDownloads
     case screenHelp
 
-    public static func parse(_ raw: String) -> Self? {
+    public static func parse(_ raw: String, now: Date = .now) -> Self? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count <= 2500 else { return nil }
-        for prefix in ["jarvis, ", "jarvis ", "please ", "can you ", "could you "] where text.lowercased().hasPrefix(prefix) {
-            text = String(text.dropFirst(prefix.count))
-        }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = TextPattern.withoutAddress(text).trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = text.lowercased()
         let command = lower.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
         func tail(_ prefix: String) -> String? {
@@ -22,8 +19,12 @@ public enum PersonalWorkIntent: Equatable, Sendable {
             let value = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             return value.isEmpty ? nil : value
         }
-        if let note = tail("remember that ") ?? tail("remember ") { return .remember(note) }
-        if let query = tail("what do you remember about ") ?? tail("recall ") { return .recall(query) }
+        // "Remember when we talked about Oslo?" is a question, not a note.
+        if let note = tail("remember that ") ?? tail("remember ") ?? tail("husk at "), !lower.hasSuffix("?"),
+           !["remember when ", "remember how ", "remember me"].contains(where: { lower.hasPrefix($0) }) { return .remember(note) }
+        if let query = tail("what do you remember about ") ?? tail("hva husker du om ") ?? tail("recall ") {
+            return .recall(query.trimmingCharacters(in: CharacterSet(charactersIn: "?")))
+        }
         if ["my routines", "show routines", "list routines"].contains(command) { return .routines }
         if let name = tail("forget routine ") ?? tail("delete routine ") { return .removeRoutine(name) }
         if let definition = tail("save routine "), let colon = definition.firstIndex(of: ":") {
@@ -31,9 +32,9 @@ public enum PersonalWorkIntent: Equatable, Sendable {
         }
         if let name = tail("start routine ") ?? tail("run routine ") { return .runRoutine(name) }
         if command == "start work mode" || command == "work mode" { return .runRoutine("work") }
-        if ["show tasks", "my tasks", "background tasks", "what are you working on"].contains(command) { return .tasks }
+        if ["show tasks", "my tasks", "background tasks", "what are you working on", "my reminders", "show my reminders", "what are my reminders", "mine påminnelser", "vis påminnelser", "vis påminnelsene mine"].contains(command) { return .tasks }
         if ["watch this task", "watch this task and tell me when it’s finished", "watch this task and tell me when it's finished", "notify me when this task is finished", "tell me when this task is done"].contains(command) { return .watchCurrent }
-        if ["cancel background tasks", "clear pending tasks", "cancel all reminders"].contains(command) { return .cancelTasks }
+        if ["cancel background tasks", "clear pending tasks", "cancel all reminders", "cancel my reminders", "avbryt alle påminnelser", "slett alle påminnelser"].contains(command) { return .cancelTasks }
         if let name = tail("cancel task ") { return .cancelJob(name) }
         if let name = tail("watch downloads for ") ?? tail("watch my downloads for ") { return .watchFile(name) }
         if let match = text.range(of: #"^remind me in [0-9]{1,4} (?:seconds?|minutes?|hours?|days?) to "#, options: [.regularExpression, .caseInsensitive]) {
@@ -56,6 +57,7 @@ public enum PersonalWorkIntent: Equatable, Sendable {
         }
         if let found = spokenReminder, let seconds = TextPattern.seconds(found.amount, unit: found.unit),
            seconds <= 2_592_000, found.task.count <= 300 { return .reminder(seconds, found.task) }
+        if let timed = ReminderRequest.parse(text, now: now) { return .reminder(timed.seconds, timed.task) }
         if ["organize my downloads", "organize my downloads folder", "organise my downloads", "organise my downloads folder", "preview downloads organization"].contains(command) { return .organizeDownloads }
         if ["apply downloads plan", "organize downloads now"].contains(command) { return .applyDownloads }
         if ["help with my screen", "help me with what's on my screen", "help me with my screen", "what should i do on this screen"].contains(command) { return .screenHelp }

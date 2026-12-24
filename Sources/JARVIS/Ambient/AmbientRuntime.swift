@@ -444,7 +444,7 @@ final class AmbientRuntime: ObservableObject {
             lifecycle.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.resume() } })
         }
         if preferences.phoneSharing { battery.enable() }
-        restorePersonalWork(); startWorkMonitor()
+        restorePersonalWork(); startWorkMonitor(); restoreTimer()
         updateLoginStatus(); reconcileWake(); configureProactive()
         updater.beforeRestart = { [weak self] in
             guard let self else { return }
@@ -772,7 +772,17 @@ final class AmbientRuntime: ObservableObject {
         }
         if ["stop talking", "end conversation", "stop listening", "stop continuous voice", "stop live mic"].contains(voiceCommand),
            continuousVoiceActive { stopContinuousVoice(); return }
-        if ["stop", "cancel", "emergency stop"].contains(voiceCommand) { stopAll(); return }
+        // "Cancel" to a question means no. Everywhere else a stop word ends everything.
+        let asked = (waitingRun != nil || pendingNaturalTurn != nil || proposedMission != nil) && !contextualBusy && !intelligence.isGenerating
+        if StopSpeech.isStop(text), !(asked && ["cancel", "avbryt"].contains(voiceCommand)) { stopAll(); return }
+        if StopSpeech.isQuiet(text) { voice.stopSpeaking(); voice.markProcessingComplete(); reconcileWake(); return }
+        if let city = WeatherQuery.home(in: text), !preferences.weatherEnabled || !voiceCommand.contains("live in") && !voiceCommand.contains("bor i") {
+            runPersonal(text) { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.setHome(city)
+            }
+            return
+        }
         if let until = pendingAwarenessUntil, until < Date() { pendingAwareness = nil }
         if pendingNaturalTurn == nil, waitingRun == nil, pendingAwareness != nil, let reply = AwarenessEngine.reply(from: text) {
             let offer = pendingAwareness
@@ -853,6 +863,8 @@ final class AmbientRuntime: ObservableObject {
             pendingNaturalTurn = nil
         }
         guard !approving, !switchingToTarget, !camera.busy else {
+            // A message must never just disappear.
+            updateTurn(beginTurn(text), response: camera.busy ? "I'm still looking at the last picture. Ask again in a moment." : "I'm in the middle of a step on your Mac. Say “stop” to end it, or ask again in a moment.", state: .failed)
             voice.markProcessingComplete(); reconcileWake(); return
         }
         // The answer is sourced only from short-lived local audio evidence,
@@ -903,7 +915,7 @@ final class AmbientRuntime: ObservableObject {
         if !bypassAgent, teachMode.recording, SemanticInterpreter.interpret(text).steps.first?.tool != .teachStop { teachMode.note(text) }
         // The main AI understands the request. Only exact, instant commands skip it.
         if !bypassAgent, !suspended, !cameraAttached, intelligence.configuration.isLocalEndpoint || intelligence.configuration.usesGemini,
-           !AgentRouting.isLocalCommand(text), !SemanticInterpreter.interpret(text, focus: conversationFocus).isConfident {
+           !AgentRouting.isLocalCommand(text), !isKnownCommand(text) {
             let brief = RequestBrief.read(text, afterDrawing: lastDrawing.map { $0.turn == toolTurns.last?.id } ?? false)
             // A picture and nothing else goes straight to the illustrator, so no model can turn it into a search.
             if let brief, brief.alone, brief.kind == .draw || brief.kind == .redraw { startDrawing(text, brief: brief, voiceTurn: voiceTurn); return }
@@ -960,6 +972,14 @@ final class AmbientRuntime: ObservableObject {
             return
         }
         intelligence.sendMessage(text, voiceTurn: voiceTurn)
+    }
+
+    /// A plain command that runs at once. An app that isn't installed is left to the main AI, which may know the website.
+    private func isKnownCommand(_ text: String) -> Bool {
+        let turn = SemanticInterpreter.interpret(text, focus: conversationFocus)
+        guard turn.isConfident else { return false }
+        if let step = turn.steps.first, step.tool == .openApp { return InstalledApps.resolveInstalled(step.arguments["app"] ?? "") != nil }
+        return true
     }
 
     // MARK: Understanding loop
@@ -1557,7 +1577,8 @@ final class AmbientRuntime: ObservableObject {
     }
 
     private func read(_ topic: AmbientTopic, _ request: String) async -> AgentOutcome {
-        .init(await retrieve(topic, request: request).speech)
+        let card = await retrieve(topic, request: request)
+        return .init(card.speech, succeeded: topic != .weather || !card.unavailable)
     }
 
     private func perform(_ step: AgentStep, request: String) async -> AgentOutcome {
@@ -1565,7 +1586,18 @@ final class AmbientRuntime: ObservableObject {
         switch step.tool {
         case .calendar: return await read(.calendar, request)
         case .mail: return await read(.mail, request)
-        case .weather: return await read(.weather, request)
+        case .weather:
+            // The model names the place and day itself. Only a plain weather question is read here.
+            let city = step.arguments["city"] ?? "", day = step.arguments["day"] ?? ""
+            if !city.isEmpty || !day.isEmpty { return await read(.weather, "weather" + (city.isEmpty ? "" : " in " + city) + " " + day) }
+            return await read(.weather, SemanticInterpreter.interpret(request).isConfident ? request : "weather")
+        case .remind:
+            let text = (step.arguments["text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let seconds = step.arguments["at"].flatMap { ReminderRequest.seconds(at: $0) } ?? Double(step.arguments["minutes"] ?? "").flatMap { $0 > 0 && $0 <= 43_200 ? max(1, Int($0 * 60)) : nil }
+            guard !text.isEmpty, text.count <= 300, let seconds else { return .init("A reminder needs text, and minutes or at as YYYY-MM-DD HH:MM within 30 days.", succeeded: false) }
+            let job = PersonalJob(kind: .reminder, title: text, due: Date().addingTimeInterval(Double(seconds)))
+            guard appendJob(job) else { return .init("There are too many reminders waiting. Cancel some first.", succeeded: false) }
+            return .init("Reminder set for " + job.due.formatted(date: .abbreviated, time: .shortened) + ": " + text)
         case .music: return await read(.music, request)
         case .phoneBattery: return await read(.phoneBattery, request)
         case .system: return await read(.system, request)
@@ -1831,33 +1863,71 @@ final class AmbientRuntime: ObservableObject {
         }
     }
 
+    private func startTimer(until end: Date) {
+        timerTask?.cancel(); timerEnd = end
+        // An update or a restart must not lose a running timer.
+        UserDefaults.standard.set(end.timeIntervalSince1970, forKey: "jarvis.timer.end")
+        timerTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow))) } catch { return }
+            self?.timerFinished("Your timer is finished.")
+        }
+    }
+
+    private func restoreTimer() {
+        let saved = UserDefaults.standard.double(forKey: "jarvis.timer.end")
+        guard saved > 0 else { return }
+        let end = Date(timeIntervalSince1970: saved)
+        if end > .now, end.timeIntervalSinceNow <= 86_400 { startTimer(until: end) }
+        else {
+            UserDefaults.standard.removeObject(forKey: "jarvis.timer.end")
+            if Date().timeIntervalSince(end) < 3600 { timerFinished("Your timer finished at \(end.formatted(date: .omitted, time: .shortened)), while I was closed.") }
+        }
+    }
+
+    private func timerFinished(_ speech: String) {
+        timerEnd = nil
+        UserDefaults.standard.removeObject(forKey: "jarvis.timer.end")
+        guard !suspended else { return }
+        let card = HUDPresentation(topic: .timer, subtitle: "Finished", speech: speech)
+        let turn = beginTurn("Timer")
+        updateTurn(turn, response: card.speech, state: .complete, cards: [card])
+        if let doc = DynamicHUDDocument.fallback(request: "Timer finished", cards: [card]) {
+            updateTurn(turn, response: card.speech, state: .complete, document: doc)
+            if !mainWindowVisible || floatCards { generatedWindows.present(doc) }
+        }
+        sounds.play(.notice)
+        // The user asked for this moment, so quiet hours don't silence it.
+        if shouldSpeakReplies && !intelligence.isGenerating && !contextualBusy && voice.status.phase == .idle { voice.speak(card.speech, permitCloudForUtterance: false) }
+    }
+
+    /// Where the weather is for when no place is named.
+    func setHome(_ city: String) async throws -> String {
+        let place = try await WeatherService.find(city)
+        let name = place.name.components(separatedBy: ", ").first ?? place.name
+        preferences.weatherLabel = name
+        preferences.latitude = String(place.latitude); preferences.longitude = String(place.longitude)
+        preferences.weatherEnabled = true
+        return "Got it, \(place.name). Ask me about the weather any time."
+    }
+
+    private func weatherPlace(_ name: String?) async throws -> WeatherService.Place {
+        if let name { return try await WeatherService.find(name) }
+        guard preferences.weatherEnabled, let latitude = Double(preferences.latitude), let longitude = Double(preferences.longitude) else {
+            throw WorkspaceFailure("I don't know where you are. Say “my city is Oslo”, or ask for a place, like “weather in Oslo”.")
+        }
+        return .init(name: preferences.weatherLabel.isEmpty ? "your place" : String(preferences.weatherLabel.prefix(60)), latitude: latitude, longitude: longitude)
+    }
+
     private func handle(_ text: String) -> Bool {
         let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if ["stop", "cancel", "emergency stop"].contains(lower) { stopAll(); return true }
+        if StopSpeech.isStop(text) { stopAll(); return true }
         if let work = PersonalWorkIntent.parse(text) { handlePersonalWork(work, request: text); return true }
-        if lower == "cancel timer" || lower == "stop timer" {
-            timerTask?.cancel(); timerEnd = nil; hud.dismiss(.timer); updateTurn(beginTurn(text), response: "Timer cancelled.", state: .complete); voice.markProcessingComplete(); return true
+        if TimerRequest.isCancel(text) {
+            timerTask?.cancel(); timerEnd = nil; UserDefaults.standard.removeObject(forKey: "jarvis.timer.end"); hud.dismiss(.timer); updateTurn(beginTurn(text), response: "Timer cancelled.", state: .complete); voice.markProcessingComplete(); return true
         }
+        if TimerRequest.isQuestion(text) { present([.timer], speak: shouldSpeakReplies, request: text); return true }
         if let seconds = TimerRequest.seconds(in: text) {
-            timerTask?.cancel(); timerEnd = Date().addingTimeInterval(Double(seconds))
-            timerTask = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-                guard let self else { return }
-                self.timerEnd = nil
-                if !self.suspended {
-                    let card = HUDPresentation(topic: .timer, subtitle: "Finished", speech: "Your timer is finished.")
-                    let turn = self.beginTurn("Timer")
-                    self.updateTurn(turn, response: card.speech, state: .complete, cards: [card])
-                    if let doc = DynamicHUDDocument.fallback(request: "Timer finished", cards: [card]) {
-                        self.updateTurn(turn, response: card.speech, state: .complete, document: doc)
-                        if !self.mainWindowVisible || self.floatCards { self.generatedWindows.present(doc) }
-                    }
-                    if self.shouldSpeakReplies && !self.intelligence.isGenerating && !self.contextualBusy && self.voice.status.phase == .idle &&
-                        !QuietHours(start: self.preferences.quietStart, end: self.preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now)) {
-                        self.voice.speak(card.speech, permitCloudForUtterance: false)
-                    }
-                }
-            }
+            startTimer(until: Date().addingTimeInterval(Double(seconds)))
             present([.timer], speak: shouldSpeakReplies, request: text); return true
         }
         for prefix in ["find file ", "find a file named ", "find files named ", "search my documents for "] where lower.hasPrefix(prefix) {
@@ -2081,10 +2151,8 @@ final class AmbientRuntime: ObservableObject {
                 let scope = CalendarQuery.resolve(request)
                 return AmbientData.calendar(try await workspace.calendarRows(scope: scope), scope: scope)
             case .weather:
-                guard preferences.weatherEnabled, let latitude = Double(preferences.latitude), let longitude = Double(preferences.longitude) else {
-                    return .unavailable(topic, "Enable weather and configure coordinates in Ambient settings.")
-                }
-                return try await AmbientData.weather(latitude: latitude, longitude: longitude, label: preferences.weatherLabel)
+                let query = WeatherQuery.read(request)
+                return try await WeatherService.report(try await weatherPlace(query.place), span: query.span)
             case .music:
                 guard preferences.musicEnabled else { return .unavailable(topic, "Enable read-only Apple Music access in Ambient settings.") }
                 return try await AmbientData.music()
@@ -2114,7 +2182,7 @@ final class AmbientRuntime: ObservableObject {
                 let seconds = max(0, Int(ceil(timerEnd.timeIntervalSinceNow)))
                 let remaining = String(format: "%02d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
                 return .init(topic: topic, subtitle: "Ends " + timerEnd.formatted(date: .omitted, time: .shortened),
-                             speech: "Timer has \(seconds) seconds remaining.", metrics: [.init("Remaining", remaining)])
+                             speech: SpokenDuration.text(seconds) + " left on your timer.", metrics: [.init("Remaining", remaining)])
             case .briefing:
                 let date = Date().formatted(date: .complete, time: .omitted)
                 return .init(topic: topic, subtitle: date, speech: "Good morning. Today is \(date).", entries: [])
@@ -2126,15 +2194,18 @@ final class AmbientRuntime: ObservableObject {
     }
 
     private var canNotify: Bool {
+        isFree && !QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now))
+    }
+    /// Nothing else is going on in JARVIS.
+    private var isFree: Bool {
         !suspended && !contextualBusy && !intelligence.isGenerating && !capturingVoice &&
-        voice.status.phase == .idle && !approving && !switchingToTarget && !camera.busy &&
-        !QuietHours(start: preferences.quietStart, end: preferences.quietEnd).contains(hour: Calendar.current.component(.hour, from: .now))
+        voice.status.phase == .idle && !approving && !switchingToTarget && !camera.busy
     }
     @discardableResult
-    private func notify(_ card: HUDPresentation, requested: Bool = false) -> Bool {
+    private func notify(_ card: HUDPresentation, requested: Bool = false, evenInQuietHours: Bool = false) -> Bool {
         // Meetings still get through. Everything else waits until the focus session ends.
         if focus != nil, !requested, preferences.proactive, card.topic != .calendar { focus?.hold(card.speech); return true }
-        guard (requested || preferences.proactive), canNotify, card.valid else { return false }
+        guard (requested || preferences.proactive), evenInQuietHours ? isFree : canNotify, card.valid else { return false }
         // Unlike durable generated panels, notifications expire after 45 seconds unless pinned.
         // Keep a snapshot in the current chat so nothing depends on the transient window.
         let turn = beginTurn(card.topic.title)
@@ -2399,9 +2470,14 @@ private extension AmbientRuntime {
         }
         // Ready entries survive quiet hours, sleep and relaunch until presented.
         let ready = personalJobs.filter { $0.state == .ready }
-        if !ready.isEmpty && notify(.init(topic: .task, subtitle: "Background work",
-            speech: "\(ready.count) task\(ready.count == 1 ? "" : "s") ready.",
-            entries: ready.prefix(20).map { .init(id: $0.id.uuidString, title: $0.title, subtitle: $0.kind == .download ? "File found in Downloads" : "Reminder due") }), requested: true) {
+        let reminders = ready.prefix(20).filter { $0.kind == .reminder }.map(\.title), files = ready.prefix(20).filter { $0.kind == .download }.map(\.title)
+        let speech = [reminders.isEmpty ? "" : (reminders.count == 1 ? "Reminder: " : "Reminders: ") + reminders.joined(separator: "; ") + ".",
+                      files.isEmpty ? "" : "In Downloads now: " + files.joined(separator: ", ") + "."].filter { !$0.isEmpty }.joined(separator: " ")
+        // The user chose the time of a reminder, so it comes at that time, also in quiet hours.
+        if !ready.isEmpty && notify(.init(topic: .task, subtitle: reminders.isEmpty ? "Background work" : "Reminder",
+            speech: String(speech.prefix(3900)),
+            entries: ready.prefix(20).map { .init(id: $0.id.uuidString, title: $0.title, subtitle: $0.kind == .download ? "File found in Downloads" : "Reminder due") }), requested: true, evenInQuietHours: !reminders.isEmpty) {
+            if shouldSpeakReplies, !reminders.isEmpty { voice.speak(String(speech.prefix(500)), permitCloudForUtterance: false) }
             let ids = Set(ready.prefix(20).map(\.id))
             for index in personalJobs.indices where ids.contains(personalJobs[index].id) { personalJobs[index].state = .completed }
             savePersonalWork()
@@ -2510,7 +2586,7 @@ private extension AmbientRuntime {
         case .reminder(let seconds, let title):
             let job = PersonalJob(kind: .reminder, title: title, due: Date().addingTimeInterval(Double(seconds)))
             let saved = appendJob(job)
-            personalReply(request, saved ? "Reminder saved for " + job.due.formatted(date: .abbreviated, time: .shortened) + "." : "Task limit reached. Cancel pending tasks first.", succeeded: saved)
+            personalReply(request, saved ? "Reminder set for " + job.due.formatted(date: .abbreviated, time: .shortened) + ": " + title : "Task limit reached. Cancel pending tasks first.", succeeded: saved)
         case .watchFile(let name):
             guard PersonalJob.safeFilename(name), let folder = downloadsFolder else {
                 personalReply(request, "Give a single exact filename in Downloads, not a path.", succeeded: false); return

@@ -469,7 +469,7 @@ public final class ApplicationCore: ObservableObject {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !deleting.contains(activeConversationID), let conversationIndex = conversationIndex(activeConversationID) else { return }
 
-        if ["stop", "cancel", "emergency stop"].contains(text.lowercased()), isGenerating || autonomyProgress?.needsApproval == true || text.lowercased() == "emergency stop" {
+        if StopSpeech.isStop(text), isGenerating || autonomyProgress?.needsApproval == true || text.lowercased() == "emergency stop" {
             stopGeneration()
             Task { await emergencyStopComputerControl() }
             return

@@ -18,6 +18,8 @@ jobs:
       - run: python3 scripts/render-soundscape.py "$RUNNER_TEMP/soundscape"
       - run: python3 scripts/test-soundscape.py "$RUNNER_TEMP/soundscape"
       - run: swift test
+        env:
+          JARVIS_LIVE_TESTS: "1"
       - run: swift build -Xswiftc -strict-concurrency=complete
       - name: Verify stable designated requirement across two signed builds
         run: |
