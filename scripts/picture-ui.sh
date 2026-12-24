@@ -1,20 +1,42 @@
 #!/bin/bash
-# Opens the packaged app on each main screen and takes a picture, so layout can be reviewed without a personal Mac.
+# Opens the packaged app on each main screen, takes a picture, reads the text on it and notes load and crashes.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 out="$1"; mkdir -p "$out"
 app="$(ls -dt .build/preview.*/JARVIS.app | head -1)"
+swiftc -O scripts/read-ui.swift -o "$out/read-ui" || exit 1
+crashes() { ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c '^JARVIS' || true; }
+before="$(crashes)"
+failed=0
+shot() { screencapture -x "$out/$1.png"; echo "=== $1"; "$out/read-ui" "$out/$1.png"; }
 picture() {
   local name="$1"; shift
   "$app/Contents/MacOS/JARVIS" -jarvis.cinematicStartup NO "$@" >"$out/$name.log" 2>&1 &
   local id=$!
   sleep 14
-  kill -0 "$id" 2>/dev/null && echo "$name: running" || echo "$name: ended early"
-  screencapture -x "$out/$name.png"
+  if ! kill -0 "$id" 2>/dev/null; then echo "=== $name ENDED EARLY"; tail -5 "$out/$name.log"; failed=1; return; fi
+  shot "$name"
+  ps -o %cpu=,rss=,time= -p "$id" | awk -v n="$name" '{printf "load %s cpu %s%% memory %d MB time %s\n", n, $1, $2/1024, $3}'
   kill "$id" 2>/dev/null; wait "$id" 2>/dev/null
 }
+osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>/dev/null || true
 for section in space chat; do picture "$section" -jarvis.guide.v3 YES -jarvis.start.section "$section"; done
+picture "flat-deck" -jarvis.guide.v3 YES -jarvis.space3d NO
 for core in today memory devices missions mind voice; do picture "core-$core" -jarvis.guide.v3 YES -jarvis.start.core "$core"; done
 picture guide -jarvis.guide.v3 NO
-for group in general voice; do picture "settings-$group" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.group "$group"; done
-echo '{"code":"function run(i) { return i.toUpperCase(); }","input":"forge works"}' | "$app/Contents/MacOS/JARVIS" --forge-worker | tee "$out/forge.txt"
+for group in general today memory devices missions mind voice; do picture "settings-$group" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.group "$group"; done
+# The whole startup, from the movie to the interface.
+"$app/Contents/MacOS/JARVIS" -jarvis.cinematicStartup YES -jarvis.guide.v3 YES >"$out/intro.log" 2>&1 &
+id=$!
+sleep 9; shot intro-movie; sleep 16
+if kill -0 "$id" 2>/dev/null; then shot intro-done; else echo "=== intro ENDED EARLY"; tail -5 "$out/intro.log"; failed=1; fi
+kill "$id" 2>/dev/null; wait "$id" 2>/dev/null
+echo "=== tool worker"
+echo '{"code":"function run(i) { return i.toUpperCase(); }","input":"forge works"}' | "$app/Contents/MacOS/JARVIS" --forge-worker | tee "$out/forge.txt"; echo
+grep -q "FORGE WORKS" "$out/forge.txt" || failed=1
+start=$(date +%s)
+echo '{"code":"function run(i) { while (true) {} }","input":""}' | "$app/Contents/MacOS/JARVIS" --forge-worker >/dev/null 2>&1
+echo "endless loop ended after $(( $(date +%s) - start )) s"
+after="$(crashes)"; echo "=== crash reports before $before, after $after"
+rm -f "$out/read-ui"
+exit $failed
