@@ -496,6 +496,8 @@ final class AmbientRuntime: ObservableObject {
             await intelligence.refreshAvailability()
             missions.resumeAll()
         }
+        // A timer that ended while the Mac slept is told now.
+        if timerEnd == nil { restoreTimer() }
     }
     func enableClap(_ enable: Bool) {
         guard enable else { preferences.wakeEnabled = false; return }
@@ -1880,14 +1882,15 @@ final class AmbientRuntime: ObservableObject {
         if end > .now, end.timeIntervalSinceNow <= 86_400 { startTimer(until: end) }
         else {
             UserDefaults.standard.removeObject(forKey: "jarvis.timer.end")
-            if Date().timeIntervalSince(end) < 3600 { timerFinished("Your timer finished at \(end.formatted(date: .omitted, time: .shortened)), while I was closed.") }
+            if Date().timeIntervalSince(end) < 3600 { timerFinished("Your timer finished at \(end.formatted(date: .omitted, time: .shortened)), while I was away.") }
         }
     }
 
     private func timerFinished(_ speech: String) {
         timerEnd = nil
-        UserDefaults.standard.removeObject(forKey: "jarvis.timer.end")
+        // Asleep or locked: the saved time stays, so it is told on waking.
         guard !suspended else { return }
+        UserDefaults.standard.removeObject(forKey: "jarvis.timer.end")
         let card = HUDPresentation(topic: .timer, subtitle: "Finished", speech: speech)
         let turn = beginTurn("Timer")
         updateTurn(turn, response: card.speech, state: .complete, cards: [card])
