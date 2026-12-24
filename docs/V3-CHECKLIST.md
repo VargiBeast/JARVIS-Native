@@ -63,6 +63,7 @@ A tick means the code is written on the `v3` branch. Nothing here is proven unti
 - [ ] 5× speed measured (Settings → Performance shows v3 times; type in your 2.0.1 times to compare)
 - [x] Release: 3.0.0, published 2026-12-24
 - [x] Graphics: ray-traced space, presets and sliders (3.1.0)
+- [x] Steered in code: request briefs, checked results, illustrator, Gemini 3.5 and 3.8 (3.2.0)
 
 ## Final bug test: step 1
 
