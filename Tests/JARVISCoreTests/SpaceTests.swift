@@ -135,7 +135,7 @@ private func hand(_ x: Double, _ y: Double, gap: Double, fingers: Int = 0) -> Ha
     for _ in 0..<2000 { if pace.note(0.040 * pace.share * pace.share, frameRate: 60, adaptive: true) { changes += 1 } }
     #expect(changes < 8, "\(settled) \(pace.share)")
     var fast = GraphicsPace()
-    for _ in 0..<600 { #expect(!fast.note(0.004, frameRate: 60, adaptive: true)) }
+    for _ in 0..<600 { let changed = fast.note(0.004, frameRate: 60, adaptive: true); #expect(!changed) }
     #expect(fast.share == 1)
 }
 
