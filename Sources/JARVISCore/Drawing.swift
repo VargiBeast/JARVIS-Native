@@ -116,8 +116,8 @@ public enum VectorPath {
                     arc(from: here, to: to, rx: abs(rx), ry: abs(ry), turn: turn * .pi / 180, large: large, sweep: sweep, pieces: pieces).forEach(line)
                 default: return nil
                 }
-                lastCubic = cubic; lastQuad = quad
                 if reader.at == kept { break }
+                lastCubic = cubic; lastQuad = quad
                 first = false; total += 1
                 if total > 600 { return nil }
             }

@@ -8,7 +8,13 @@ swiftc -O scripts/read-ui.swift -o "$out/read-ui" || exit 1
 crashes() { ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c '^JARVIS' || true; }
 before="$(crashes)"
 failed=0
-shot() { screencapture -x "$out/$1.png"; echo "=== $1"; "$out/read-ui" "$out/$1.png"; }
+shot() { screencapture -x "$out/$1.png"; echo "=== $1"; "$out/read-ui" "$out/$1.png" | tee "$out/$1.txt"; }
+# The top bar and the message field belong on every main screen. Nothing may cover them.
+framed() {
+  for words in "assistant" "Ask J" "Chat"; do
+    grep -qi "$words" "$out/$1.txt" || { echo "=== $1 IS MISSING “$words”"; failed=1; }
+  done
+}
 picture() {
   local name="$1"; shift
   "$app/Contents/MacOS/JARVIS" -jarvis.cinematicStartup NO "$@" >"$out/$name.log" 2>&1 &
@@ -16,6 +22,7 @@ picture() {
   sleep 14
   if ! kill -0 "$id" 2>/dev/null; then echo "=== $name ENDED EARLY"; tail -5 "$out/$name.log"; failed=1; return; fi
   shot "$name"
+  case "$name" in space*|core-*|graphics|flat-deck) framed "$name";; esac
   ps -o %cpu=,rss=,time= -p "$id" | awk -v n="$name" '{printf "load %s cpu %s%% memory %d MB time %s\n", n, $1, $2/1024, $3}'
   kill "$id" 2>/dev/null; wait "$id" 2>/dev/null
 }

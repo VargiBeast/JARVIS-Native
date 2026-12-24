@@ -139,6 +139,7 @@ struct CommandDeck<Popup: View>: View {
                     .font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.5)
             }
             .foregroundStyle(CommandPalette.gold)
+            .shadow(color: .black, radius: 3).shadow(color: .black.opacity(0.8), radius: 6)
             .opacity(chrome ? 1 : 0)
             .overlay(alignment: .trailing) {
                 if usesSpace && viewMoved {
@@ -183,6 +184,7 @@ struct CommandDeck<Popup: View>: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(CommandPalette.muted)
             }
+            .shadow(color: .black, radius: 3).shadow(color: .black.opacity(0.8), radius: 6)
             .opacity(chrome ? 1 : 0)
             // In the space the cores themselves are the way in.
             if !compact && !usesSpace {

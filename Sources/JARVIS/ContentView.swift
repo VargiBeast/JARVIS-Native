@@ -50,8 +50,9 @@ struct ContentView: View {
 
     private var mainLayout: some View {
         VStack(spacing: 0) {
-            header.opacity(chrome ? 1 : 0).offset(y: chrome ? 0 : -14)
-            Rectangle().fill(.white.opacity(0.09)).frame(height: 1).opacity(chrome ? 1 : 0)
+            // The space paints the whole window, so everything around it has to lie above it.
+            header.opacity(chrome ? 1 : 0).offset(y: chrome ? 0 : -14).zIndex(2)
+            Rectangle().fill(.white.opacity(0.09)).frame(height: 1).opacity(chrome ? 1 : 0).zIndex(2)
             if showDeck {
                 CommandDeck(battery: runtime.battery, popupKind: showStartup ? nil : deckKind,
                             animationEnabled: !showStartup || coreReady,
@@ -64,7 +65,7 @@ struct ContentView: View {
             InputBar()
                 .frame(maxWidth: 860)
                 .padding(.horizontal, 28).padding(.bottom, 22).padding(.top, 11)
-                .opacity(chrome ? 1 : 0).offset(y: chrome ? 0 : 18)
+                .opacity(chrome ? 1 : 0).offset(y: chrome ? 0 : 18).zIndex(2)
         }
         .frame(minWidth: 760, minHeight: 620)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
