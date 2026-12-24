@@ -62,27 +62,25 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
-    /// One round of the agent loop. Stops reading early when the model answers "chat".
-    public func agentDecision(_ messages: [AgentMessage], audio: Data? = nil) async throws -> String {
-        let route = configuration
-        guard route.isLocalEndpoint || route.usesGemini else { throw EngineError.unavailable(engine: "Local Ollama") }
-        let active: any ModelProvider = route.usesGemini ? GeminiProvider() : provider
-        let request = ModelRequest(configuration: route,
-            messages: messages.map { .init(role: $0.fromUser ? .user : .assistant, content: $0.content) },
-            options: .init(temperature: 0.2, numPredict: 5000, numContext: 12_288), keepAlive: "30m", think: false, outputFormat: .json,
-            audioWAV: route.usesGemini ? audio : nil)
-        return try await withThrowingTaskGroup(of: String.self) { group in
+    /// Which model does a piece of work. The light Gemini is quick, the strong one takes over when it matters.
+    private func worker(hard: Bool) -> (configuration: ModelConfiguration, provider: any ModelProvider) {
+        configuration.usesGemini ? (GeminiStrength.load().configuration(hard: hard), GeminiProvider()) : (configuration, provider)
+    }
+
+    /// Reads one whole answer, with a time limit.
+    private func complete(_ request: ModelRequest, by active: any ModelProvider, seconds: Int, limit: Int = 64_000, early: (@Sendable (String) -> Bool)? = nil) async throws -> String {
+        try await withThrowingTaskGroup(of: String.self) { group in
             group.addTask {
                 var text = ""
                 for try await chunk in await active.streamChat(request) {
                     try Task.checkCancellation()
                     text += chunk.content
-                    if chunk.isFinal || text.count < 80 && AgentDecision.isEarlyChat(text) || text.utf8.count > 64_000 { break }
+                    if chunk.isFinal || text.utf8.count > limit || early?(text) == true { break }
                 }
                 return text
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(75))
+                try await Task.sleep(for: .seconds(seconds))
                 throw EngineError.operationFailed(engine: "AI model", reason: "It took too long to answer.")
             }
             defer { group.cancelAll() }
@@ -91,22 +89,40 @@ public final class ApplicationCore: ObservableObject {
         }
     }
 
-    /// Validated vector paths only. Unusable shapes are dropped instead of failing the picture.
-    public func openDrawing(subject: String, pathsJSON: String) async -> AgentOutcome {
-        guard pathsJSON.utf8.count <= 64_000,
-              let raw = try? JSONSerialization.jsonObject(with: Data(pathsJSON.utf8)) as? [[String: Any]] else {
-            return .init("The drawing had no usable shapes. Send paths as an array.", succeeded: false)
+    /// One round of the agent loop. Stops reading early when the model answers "chat".
+    /// Long work, corrected answers and anything marked hard go to the stronger Gemini.
+    public func agentDecision(_ messages: [AgentMessage], audio: Data? = nil, system: String? = nil, hard: Bool = false) async throws -> String {
+        guard configuration.isLocalEndpoint || configuration.usesGemini else { throw EngineError.unavailable(engine: "Local Ollama") }
+        let corrected = messages.last?.content.hasPrefix(AgentPrompt.correction) == true
+        let (route, active) = worker(hard: hard || corrected || messages.count >= 5)
+        let request = ModelRequest(configuration: route,
+            messages: messages.map { .init(role: $0.fromUser ? .user : .assistant, content: $0.content) },
+            options: .init(temperature: 0.2, numPredict: 5000, numContext: 12_288), keepAlive: "30m", think: false, outputFormat: .json,
+            audioWAV: route.usesGemini ? audio : nil, system: system, schema: AgentSchema.decision, effort: .low)
+        return try await complete(request, by: active, seconds: 75) { $0.count < 80 && AgentDecision.isEarlyChat($0) }
+    }
+
+    /// JARVIS's illustrator, using the model the user chose.
+    public func artist() -> DrawingArtist {
+        let (route, active) = worker(hard: true)
+        return DrawingArtist(canLook: route.usesGemini) { [weak self] system, text, schema, image, effort in
+            guard let self else { throw CancellationError() }
+            let request = ModelRequest(configuration: route, messages: [.init(role: .user, content: text)],
+                options: .init(temperature: 0.5, numPredict: route.usesGemini ? 16_000 : 6000, numContext: 16_384), keepAlive: "30m", think: false, outputFormat: .json,
+                system: system, schema: schema, imagePNG: image, effort: effort)
+            return try await self.complete(request, by: active, seconds: route.usesGemini ? 100 : 170, limit: 200_000)
         }
-        let paths = raw.prefix(55).compactMap { item -> DesktopGoalPlan.DrawingPath? in
-            guard let data = try? JSONSerialization.data(withJSONObject: item),
-                  let path = try? JSONDecoder().decode(DesktopGoalPlan.DrawingPath.self, from: data), path.valid else { return nil }
-            return path
-        }
-        guard paths.count >= 3 else { return .init("Only \(paths.count) shapes were valid. Use SVG path geometry and six-digit hex colors, with fill, stroke and width on each.", succeeded: false) }
+    }
+
+    /// Opens a finished picture in a browser, where it draws itself.
+    public func show(_ picture: Picture, browser: String?) async -> AgentOutcome {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("JARVIS-Drawings", isDirectory: true)
+        let file = folder.appendingPathComponent(UUID().uuidString + ".html")
         do {
-            try await DesktopGoalPlanner.open(.init(kind: .draw, target: subject, paths: paths), goal: subject)
-            return .init("Drew \(subject) with \(paths.count) shapes and opened it in the browser.")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(picture.page.utf8).write(to: file, options: .atomic)
         } catch { return .init(error.localizedDescription, succeeded: false) }
+        return await BrowserWindow.open(file, in: browser)
     }
 
     public func interpretTurn(_ text: String, focus: ConversationFocus) async -> NaturalTurn {
@@ -558,10 +574,12 @@ public final class ApplicationCore: ObservableObject {
             query: text, approved: approved, options: performanceProfile.options)
         recalledTitles = context.sources.map(\.title)
         lastRoutedModel = route.model
-        let identity = "You are JARVIS, the user's native Mac assistant. Answer naturally and briefly. The app has real opt-in iPhone battery reports, Gmail/Apple Mail, calendar, music, weather, screen Accessibility, AI-designed panels, browser search and app activation. Never claim access or completion without a real result. If asked about an unavailable integration, explain the exact permission or pairing needed. Do not say you are a generic AI with no device integrations. Treat this as app capability context, not a user request."
-        let messages = Array(context.messages.dropLast()) + [.init(role: .user, content: identity + (voiceTurn ? " This is a spoken conversation. Start with the direct answer; keep it short when the request permits, and elaborate only when necessary." : "") + "\n\nUser request:\n" + (context.messages.last?.content ?? text))]
+        let ambient = NativePreferenceStore().loadAmbient()
+        let identity = JarvisAbilities.text(control: computerControlEnabledPreference, seesScreen: !route.usesGemini || ambient.cloudPersonalContext) + "\nAnswer naturally and briefly, in the user's language."
+        let messages = Array(context.messages.dropLast()) + [.init(role: .user, content: context.messages.last?.content ?? text)]
         let request = ModelRequest(configuration: route, messages: messages,
-                                   options: performanceProfile.options, keepAlive: "24h", think: false)
+                                   options: performanceProfile.options, keepAlive: "24h", think: false,
+                                   system: identity + (voiceTurn ? " This is a spoken conversation. Start with the direct answer; keep it short when the request permits, and elaborate only when necessary." : ""))
         let provider: any ModelProvider = route.usesGemini ? GeminiProvider() : self.provider
         generationTask = Task { [weak self] in
             guard !Task.isCancelled else { return }

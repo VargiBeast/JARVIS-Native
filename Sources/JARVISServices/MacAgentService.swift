@@ -333,8 +333,10 @@ public actor MacAgentService {
         #endif
     }
 
-    private func click(_ label: String) -> AgentOutcome {
+    private func click(_ raw: String) -> AgentOutcome {
         #if os(macOS)
+        // Models copy the mark from the screen text along with the name.
+        let label = raw.replacingOccurrences(of: #"^\s*\[[A-Za-z ]+\]\s*"#, with: "", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " \"“”"))
         guard !label.isEmpty else { return failure("No control name was given.") }
         guard AXIsProcessTrusted() else { return failure("Accessibility permission is required to click UI elements.") }
         guard let app = NSWorkspace.shared.frontmostApplication else { return failure("No frontmost app.") }
@@ -349,6 +351,108 @@ public actor MacAgentService {
             ? .init("Pressed \(label).") : failure("Found \(label) but could not press it.")
         #else
         return failure("UI control requires macOS.")
+        #endif
+    }
+
+    // MARK: Drawing with the mouse
+
+    #if os(macOS)
+    private func page(_ element: AXUIElement, depth: Int, visited: inout Int) -> AXUIElement? {
+        guard depth < 25, visited < 900 else { return nil }
+        visited += 1
+        if text(element, kAXRoleAttribute) == "AXWebArea" { return element }
+        var children: AnyObject?
+        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+        for child in (children as? [AXUIElement]) ?? [] { if let found = page(child, depth: depth + 1, visited: &visited) { return found } }
+        return nil
+    }
+    /// Where the web page is on the screen, without the browser's own bars.
+    private func pageFrame(_ app: NSRunningApplication) -> CGRect? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetMessagingTimeout(root, 1)
+        var focused: AnyObject?
+        AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focused)
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        var visited = 0
+        guard let area = page(focused as! AXUIElement, depth: 0, visited: &visited) else { return nil }
+        var position: AnyObject?, extent: AnyObject?
+        AXUIElementCopyAttributeValue(area, kAXPositionAttribute as CFString, &position)
+        AXUIElementCopyAttributeValue(area, kAXSizeAttribute as CFString, &extent)
+        guard let position, let extent, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(extent) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(extent as! AXValue, .cgSize, &size), size.width > 300, size.height > 250 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+    private func tap(_ key: CGKeyCode) {
+        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)?.post(tap: .cghidEventTap)
+        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)?.post(tap: .cghidEventTap)
+    }
+    #endif
+
+    /// Draws pen lines on a website the user asked for. It stops at once when the user takes the mouse, another window comes in front or the task is cancelled.
+    public func sketch(_ lines: [VectorPath.Line], site host: String, browser: String?) async -> AgentOutcome {
+        #if os(macOS)
+        guard AXIsProcessTrusted() else { return failure("I need Accessibility permission to draw with the mouse. Turn JARVIS on in System Settings → Privacy & Security → Accessibility.") }
+        guard let url = URL(string: "https://" + host), WebAddress.isPublic(url) else { return failure("I can't draw on \(host).") }
+        let opened = await BrowserWindow.open(url, in: browser)
+        guard opened.succeeded else { return opened }
+        let browsers = ["safari", "chrome", "firefox", "edgemac", "brave", "thebrowser", "opera", "vivaldi"]
+        var frame: CGRect?, app: NSRunningApplication?, steady = 0
+        for _ in 0..<60 {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return failure("Stopped.") }
+            guard let front = NSWorkspace.shared.frontmostApplication, browsers.contains(where: (front.bundleIdentifier ?? "").lowercased().contains) else { steady = 0; continue }
+            // The right page has to be there, not whatever was open before.
+            guard let now = pageFrame(front), frontPage()?.lowercased().contains(host.lowercased()) != false else { steady = 0; continue }
+            steady = now == frame ? steady + 1 : 0
+            frame = now; app = front
+            if steady >= 8 { break }
+        }
+        guard let app, steady >= 8 else { return failure("I opened \(host), but I couldn't find its drawing area.") }
+        if host.contains("canvas.apps.chrome") {
+            for label in ["New drawing", "New Drawing", "Ny tegning"] where click(label).succeeded { break }
+        } else if host.contains("excalidraw") {
+            // The pen.
+            tap(53); try? await Task.sleep(for: .milliseconds(150)); tap(35)
+        }
+        do { try await Task.sleep(for: .milliseconds(700)) } catch { return failure("Stopped.") }
+        guard let area = pageFrame(app) else { return failure("The drawing area went away.") }
+        let side = min(area.width, area.height) * 0.68, corner = CGPoint(x: area.midX - side / 2, y: area.midY - side / 2 + area.height * 0.02), scale = side / CGFloat(Picture.side)
+        func place(_ p: SIMD2<Double>) -> CGPoint { CGPoint(x: corner.x + CGFloat(p.x) * scale, y: corner.y + CGFloat(p.y) * scale) }
+        func send(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+        var drawn = 0
+        for line in lines {
+            guard let first = line.points.first else { continue }
+            if Task.isCancelled { return failure("Stopped after \(drawn) lines.") }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return failure("Another window came in front, so I stopped after \(drawn) lines.") }
+            send(.mouseMoved, place(first))
+            try? await Task.sleep(for: .milliseconds(12))
+            send(.leftMouseDown, place(first))
+            var last = place(first), away = 0
+            // Even steps, so a long straight line is drawn and not jumped.
+            var way: [CGPoint] = []
+            for (a, b) in zip(line.points, line.points.dropFirst()) {
+                let from = place(a), to = place(b), count = max(1, Int((hypot(to.x - from.x, to.y - from.y) / 9).rounded(.up)))
+                for i in 1...count { way.append(CGPoint(x: from.x + (to.x - from.x) * CGFloat(i) / CGFloat(count), y: from.y + (to.y - from.y) * CGFloat(i) / CGFloat(count))) }
+            }
+            for (index, next) in way.enumerated() {
+                guard hypot(next.x - last.x, next.y - last.y) >= 3 || index == way.count - 1 else { continue }
+                send(.leftMouseDragged, next)
+                try? await Task.sleep(for: .milliseconds(5))
+                // The pointer is somewhere else only if a hand moved it.
+                if let real = CGEvent(source: nil)?.location, hypot(real.x - next.x, real.y - next.y) > 70 { away += 1 } else { away = 0 }
+                if away >= 3 { break }
+                last = next
+                if Task.isCancelled { break }
+            }
+            send(.leftMouseUp, last)
+            if away >= 3 { return failure("You took the mouse, so I stopped after \(drawn) lines.") }
+            drawn += 1
+            try? await Task.sleep(for: .milliseconds(18))
+        }
+        return .init("Drew \(drawn) lines on \(host).")
+        #else
+        return failure("Drawing with the mouse requires macOS.")
         #endif
     }
 

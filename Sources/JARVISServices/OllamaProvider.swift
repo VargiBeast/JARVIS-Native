@@ -185,7 +185,7 @@ public struct OllamaProvider: ModelProvider {
 
         let body = OllamaChatRequest(
             model: request.configuration.model,
-            messages: request.messages.map {
+            messages: (request.system.map { [OllamaChatRequest.Message(role: "system", content: $0)] } ?? []) + request.messages.map {
                 OllamaChatRequest.Message(role: $0.role.rawValue, content: $0.content)
             },
             stream: true,

@@ -91,6 +91,9 @@ final class AmbientRuntime: ObservableObject {
     let missions = MissionCenter()
     @Published var showMissions = false
     let rewind = RewindCenter()
+    private var lastDrawing: LastDrawing?
+    /// The finished picture, until its turn shows it.
+    private var drawnImage: Data?
     let space = SpaceModel()
     let forge = ToolForge()
     @Published var showRewind = false
@@ -899,7 +902,10 @@ final class AmbientRuntime: ObservableObject {
         // The main AI understands the request. Only exact, instant commands skip it.
         if !bypassAgent, !suspended, !cameraAttached, intelligence.configuration.isLocalEndpoint || intelligence.configuration.usesGemini,
            !AgentRouting.isLocalCommand(text), !SemanticInterpreter.interpret(text, focus: conversationFocus).isConfident {
-            startAgent(text, voiceTurn: voiceTurn); return
+            let brief = RequestBrief.read(text, afterDrawing: lastDrawing.map { $0.turn == toolTurns.last?.id } ?? false)
+            // A picture and nothing else goes straight to the illustrator, so no model can turn it into a search.
+            if let brief, brief.alone, brief.kind == .draw || brief.kind == .redraw { startDrawing(text, brief: brief, voiceTurn: voiceTurn); return }
+            startAgent(text, brief: brief, voiceTurn: voiceTurn); return
         }
         let localTurn = ExplicitCommand.matches(text)
             ? NaturalTurn(original: text, normalized: text, isChat: true)
@@ -972,9 +978,72 @@ final class AmbientRuntime: ObservableObject {
             ownTools: forge.lines)
     }
 
-    private func startAgent(_ text: String, voiceTurn: Bool) {
+    private func startAgent(_ text: String, brief: RequestBrief?, voiceTurn: Bool) {
         pendingClip = voiceTurn && mainModelHears ? voice.lastUtterance : nil
-        runAgent(AgentRunState(request: text, prompt: AgentPrompt.build(request: text, context: agentContext())), voiceTurn: voiceTurn)
+        runAgent(AgentRunState(request: text, prompt: AgentPrompt.build(request: text, context: agentContext(), brief: brief)), voiceTurn: voiceTurn)
+    }
+
+    // MARK: Drawing
+
+    private struct LastDrawing { var turn: UUID?; var subject: String; var picture: Picture }
+
+    private func startDrawing(_ text: String, brief: RequestBrief, voiceTurn: Bool) {
+        cancelContext(); intelligence.stopGeneration()
+        let turn = beginTurn(text), token = requestRevision, began = Date(), conversation = intelligence.activeConversationID
+        contextTurnID = turn; contextualBusy = true
+        updateTurn(turn, response: "Planning the picture…", state: .running)
+        reconcileWake()
+        contextTask = Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.makeDrawing(brief, request: text, details: "", turn: turn, token: token)
+            guard !Task.isCancelled, self.requestRevision == token else { return }
+            let image = self.drawnImage
+            self.drawnImage = nil
+            self.contextTurnID = nil; self.contextTask = nil; self.contextualBusy = false
+            self.updateTurn(turn, response: outcome.message, state: outcome.succeeded ? .complete : .failed, image: image)
+            self.contextualResponse = outcome.message
+            self.agentHistory.append((conversation, "User asked: \(String(text.prefix(200))). JARVIS did: \(outcome.succeeded ? "drew \(self.lastDrawing?.subject ?? "a picture")" : "tried to draw, but failed"). Result: \(String(outcome.message.prefix(200)))"))
+            if self.agentHistory.count > 40 { self.agentHistory.removeFirst() }
+            self.recordSpeed("Drawing", since: began)
+            if self.shouldSpeakReplies { self.voice.speak(String(outcome.message.prefix(300))) }
+            self.voice.markProcessingComplete()
+            self.reconcileWake()
+        }
+    }
+
+    /// Draws, shows and remembers one picture. The planner's draw tool and a plain request both end here.
+    private func makeDrawing(_ brief: RequestBrief, request: String, details: String, turn: UUID?, token: UUID) async -> AgentOutcome {
+        let redraw = brief.kind == .redraw ? lastDrawing : nil
+        guard let subject = redraw?.subject ?? brief.subject else { return .init("What should I draw?", succeeded: false) }
+        // Moving the mouse and opening a browser follow the same switches as everything else on the Mac.
+        if brief.place != .here, let blocked = controlBlock(.init(tool: .draw, arguments: ["subject": subject])) { return blocked }
+        var order = DrawingArtist.Order(subject: subject)
+        order.details = details; order.colors = brief.colors; order.style = brief.style
+        if case .site = brief.place { order.lineArt = true }
+        if let redraw, !order.lineArt { order.previous = redraw.picture; order.wish = request }
+        do {
+            let result = try await intelligence.artist().draw(order) { [weak self] step in
+                guard let self, self.requestRevision == token else { return }
+                self.updateTurn(turn ?? self.contextTurnID, response: step + "…", state: .running)
+            }
+            guard !Task.isCancelled, requestRevision == token else { return .init("Stopped.", succeeded: false) }
+            lastDrawing = LastDrawing(turn: turn ?? contextTurnID, subject: subject, picture: result.picture)
+            drawnImage = result.png
+            // Says what was really checked, nothing more.
+            let checked = result.confirmed ? "" : result.looked && !result.seen.isEmpty ? " I'm not fully happy with it: to me it looks like \(result.seen). Tell me what to change, or say “try again”." : " Tell me if something should be different."
+            switch brief.place {
+            case .here: return .init((redraw == nil ? "Here is \(subject)." : "I changed it.") + checked)
+            case .browser(let bundle):
+                let shown = await intelligence.show(result.picture, browser: bundle)
+                return shown.succeeded ? .init("I drew \(subject) and opened it in the browser." + checked) : .init("I drew \(subject), but the browser didn't open: " + shown.message)
+            case .site(let host):
+                updateTurn(turn ?? contextTurnID, response: "Drawing on \(host). Move the mouse to stop me…", state: .running)
+                let sketched = await macAgent.sketch(result.picture.mouseLines(), site: host, browser: brief.browser)
+                return sketched.succeeded ? .init("I drew \(subject) on \(host) with the mouse. I can't check how it turned out there, so have a look.") : .init(sketched.message + " The picture I planned is here instead.", succeeded: true)
+            }
+        } catch {
+            return .init(Task.isCancelled ? "Stopped." : "I couldn't draw that. " + error.localizedDescription, succeeded: false)
+        }
     }
 
     private func runAgent(_ start: AgentRunState, approved: Bool = false, voiceTurn: Bool) {
@@ -982,13 +1051,14 @@ final class AmbientRuntime: ObservableObject {
         contextualBusy = true; reconcileWake()
         let token = requestRevision, began = Date()
         if approved { contextTurnID = beginTurn(start.request); updateTurn(contextTurnID, response: "Continuing…", state: .running) }
-        let engine = AgentEngine(
+        let brief = RequestBrief.read(start.request)
+        var engine = AgentEngine(
             decide: { [weak self] messages in
                 guard let self else { throw CancellationError() }
                 let asked = Date()
                 let clip = self.pendingClip
                 self.pendingClip = nil
-                let raw = try await self.intelligence.agentDecision(messages, audio: clip)
+                let raw = try await self.intelligence.agentDecision(messages, audio: clip, system: AgentPrompt.rules)
                 self.recordSpeed("Understanding", since: asked)
                 return raw
             },
@@ -996,6 +1066,7 @@ final class AmbientRuntime: ObservableObject {
                 guard let self else { return true }
                 // Preview and blocked steps change nothing, so there is nothing to approve.
                 if self.controlBlock(step) != nil { return false }
+                if step.tool == .draw, !self.preferences.ghostMode { return false }
                 if self.preferences.ghostMode, step.tool.controlsMac, !(step.tool == .files && step.arguments["action"] ?? "find" == "find") {
                     await self.bringTargetForward()
                     let target = step.tool == .axClick ? await self.macAgent.locate(step.arguments["label"] ?? "") : nil
@@ -1021,7 +1092,15 @@ final class AmbientRuntime: ObservableObject {
                 if let next = state.queue.first { lines.append("→ " + AgentStepText.describe(next) + "…") }
                 self.updateTurn(self.contextTurnID, response: lines.joined(separator: "\n"), state: .running)
             })
-        contextTask = Task { [weak self] in
+        engine.brief = brief
+        engine.mayAskForScreen = true
+        engine.look = { [weak self] in
+            guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+            let seen = await self.macAgent.run(.init(tool: .observe))
+            return seen.succeeded ? seen.message : nil
+        }
+        drawnImage = nil
+        contextTask = Task { [weak self, engine] in
             let result = await engine.advance(start, approved: approved)
             guard let self, !Task.isCancelled, self.requestRevision == token else { return }
             self.contextTask = nil; self.contextualBusy = false
@@ -1053,14 +1132,15 @@ final class AmbientRuntime: ObservableObject {
             }
             if result.status == .needsApproval, let step = result.queue.first {
                 self.waitingRun = result
-                reply = Self.confirmationQuestion(.init(original: start.request, normalized: start.request, steps: [Self.markedForApproval(step)]))
+                reply = result.asksForScreen == true ? "To do this, Gemini has to read the text in the window in front. Password fields and private windows are never read. Is that OK for this task? (You can always allow it in Settings → Missions.)" : Self.confirmationQuestion(.init(original: start.request, normalized: start.request, steps: [Self.markedForApproval(step)]))
             }
             if !result.undo.isEmpty { self.undoSteps = result.undo }
             self.remember(result, reply: reply)
             self.recordSpeed("Whole request", since: began)
             let turn = self.contextTurnID ?? self.beginTurn(start.request)
             self.contextTurnID = nil
-            self.updateTurn(turn, response: reply, state: result.status == .failed ? .failed : .complete)
+            self.updateTurn(turn, response: reply, state: result.status == .failed ? .failed : .complete, image: self.drawnImage)
+            if self.drawnImage != nil { self.lastDrawing?.turn = turn; self.drawnImage = nil }
             self.contextualResponse = reply
             if self.shouldSpeakReplies { self.voice.speak(String(reply.prefix(500)), permitCloudForUtterance: result.answers.isEmpty && Set(result.log).isDisjoint(with: [AgentStepText.describe(.init(tool: .observe)), "Listen", "Listen to the Mac's sound"]) && !result.log.contains { $0.hasPrefix("Look back") }) }
             self.voice.markProcessingComplete()
@@ -1083,14 +1163,16 @@ final class AmbientRuntime: ObservableObject {
     }
 
     private func performAgentStep(_ step: AgentStep, request: String) async -> AgentOutcome {
+        if step.tool == .draw {
+            // What the user wrote decides. The model only fills in what the words leave open.
+            var brief = RequestBrief.read(request).flatMap { $0.kind == .draw ? $0 : nil } ?? RequestBrief(kind: .draw)
+            if brief.subject == nil { brief.subject = step.arguments["subject"] }
+            if brief.place == .here, let place = step.arguments["place"]?.lowercased(), place.contains("browser") { brief.place = .browser(nil) }
+            return await makeDrawing(brief, request: request, details: step.arguments["details"] ?? "", turn: contextTurnID, token: requestRevision)
+        }
         if let blocked = controlBlock(step) { return blocked }
         if [.observe, .axClick, .axType, .key].contains(step.tool) { await bringTargetForward() }
-        let outcome: AgentOutcome
-        if step.tool == .draw {
-            outcome = await intelligence.openDrawing(subject: step.arguments["subject"] ?? "a picture", pathsJSON: step.arguments["paths"] ?? "[]")
-        } else {
-            outcome = await perform(step, request: request)
-        }
+        let outcome = await perform(step, request: request)
         if outcome.succeeded && step.tool.changesScreen { await waitForScreen() }
         return outcome
     }
@@ -1647,7 +1729,7 @@ final class AmbientRuntime: ObservableObject {
     private func remoteState(_ text: String) -> RemoteState {
         var items: [RemoteItem] = []
         if let run = waitingRun, let step = run.queue.first {
-            items.append(.init(id: run.id, title: String(run.request.prefix(200)), status: "needsApproval", step: String(AgentStepText.describe(step).prefix(400)), token: run.stepToken))
+            items.append(.init(id: run.id, title: String(run.request.prefix(200)), status: "needsApproval", step: run.asksForScreen == true ? "Let Gemini read the window in front, for this task" : String(AgentStepText.describe(step).prefix(400)), token: run.stepToken))
         }
         let open = missions.missions.filter { !$0.isFinished }, recent = missions.missions.filter(\.isFinished).prefix(8)
         for mission in open.prefix(12) + recent {

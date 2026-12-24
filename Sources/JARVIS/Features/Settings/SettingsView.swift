@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage("jarvis.cinematicStartup") private var cinematicStartup = true
     @AppStorage("jarvis.particleQuality") private var particleQuality = LaunchParticleQuality.adaptive
     @AppStorage("jarvis.particleTrails") private var particleTrails = true
+    @AppStorage(GeminiStrength.key) private var geminiStrength = GeminiStrength.automatic
     @State private var host = "http://localhost:11434"
     @State private var model = "qwen3.5:9b"
     @State private var geminiKey = ""
@@ -246,7 +247,10 @@ struct SettingsView: View {
                 if let geminiKeyStatus {
                     Text(geminiKeyStatus).font(.callout).foregroundStyle(.secondary)
                 }
-                Button("Use Gemini 3.1 Flash-Lite") {
+                Picker("Which Gemini", selection: $geminiStrength) { ForEach(GeminiStrength.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+                Text("Automatic uses the quick 3.5 Flash-Lite, and 3.8 Flash for drawing, long tasks and second tries. 3.8 Flash costs more per word if your key is billed. If it is full, the light one takes over.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("Use Gemini") {
                     isApplying = true
                     Task {
                         await intelligence.configure(.gemini)

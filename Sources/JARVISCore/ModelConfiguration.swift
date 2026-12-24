@@ -2,11 +2,13 @@ import Foundation
 
 public struct ModelConfiguration: Equatable, Sendable {
     public static let gemini = ModelConfiguration(
-        host: "https://generativelanguage.googleapis.com", model: "gemini-3.1-flash-lite"
+        host: "https://generativelanguage.googleapis.com", model: "gemini-3.5-flash-lite"
     )
+    /// For drawing, long tasks and second tries. It thinks longer and costs more.
+    public static let geminiStrong = ModelConfiguration(host: gemini.host, model: "gemini-3.8-flash")
     public var providerName: String { usesGemini ? "Gemini" : "Ollama" }
-    public var displayName: String { usesGemini ? "Gemini 3.1 Flash-Lite" : model }
-    public var usesGemini: Bool { self == Self.gemini }
+    public var displayName: String { self == Self.geminiStrong ? "Gemini 3.8 Flash" : usesGemini ? "Gemini 3.5 Flash-Lite" : model }
+    public var usesGemini: Bool { self == Self.gemini || self == Self.geminiStrong }
 
     public let host: String
     public let model: String
@@ -152,6 +154,19 @@ public struct ModelRequestMessage: Equatable, Sendable {
     }
 }
 
+/// How much a model may think before it answers.
+public enum ModelEffort: String, Sendable, Equatable { case minimal, low, medium, high }
+
+/// Which Gemini does the work.
+public enum GeminiStrength: String, CaseIterable, Identifiable, Sendable {
+    case automatic, strong, light
+    public var id: String { rawValue }
+    public var title: String { self == .automatic ? "Automatic" : self == .strong ? "Always strong" : "Always light" }
+    public static let key = "jarvis.gemini.strength"
+    public static func load(_ store: UserDefaults = .standard) -> GeminiStrength { store.string(forKey: key).flatMap(GeminiStrength.init) ?? .automatic }
+    public func configuration(hard: Bool) -> ModelConfiguration { self == .strong || self == .automatic && hard ? .geminiStrong : .gemini }
+}
+
 public enum ModelOutputFormat: String, Sendable, Equatable { case json }
 
 public struct ModelRequest: Equatable, Sendable {
@@ -165,6 +180,13 @@ public struct ModelRequest: Equatable, Sendable {
     public let outputFormat: ModelOutputFormat?
     /// Sound for a model that can hear. Ignored by text-only providers.
     public let audioWAV: Data?
+    /// Rules that stand apart from the conversation.
+    public let system: String?
+    /// The shape the answer must have, as JSON Schema text. Used by providers that can enforce it.
+    public let schema: String?
+    /// A picture for a model that can see.
+    public let imagePNG: Data?
+    public let effort: ModelEffort?
 
     public init(
         configuration: ModelConfiguration,
@@ -173,7 +195,11 @@ public struct ModelRequest: Equatable, Sendable {
         keepAlive: String = "24h",
         think: Bool? = false,
         outputFormat: ModelOutputFormat? = nil,
-        audioWAV: Data? = nil
+        audioWAV: Data? = nil,
+        system: String? = nil,
+        schema: String? = nil,
+        imagePNG: Data? = nil,
+        effort: ModelEffort? = nil
     ) {
         self.configuration = configuration
         self.messages = messages
@@ -182,6 +208,7 @@ public struct ModelRequest: Equatable, Sendable {
         self.think = think
         self.outputFormat = outputFormat
         self.audioWAV = audioWAV
+        self.system = system; self.schema = schema; self.imagePNG = imagePNG; self.effort = effort
     }
 }
 

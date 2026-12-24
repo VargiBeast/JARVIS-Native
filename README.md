@@ -4,7 +4,7 @@ A local-first, voice-reactive macOS assistant built in SwiftUI. One Liquid Glass
 
 ![Apple SDK verification](https://github.com/VargiBeast/JARVIS-Native/actions/workflows/m7-apple-verification.yml/badge.svg?branch=main)
 
-**JARVIS Native 3.1.0** · [Release notes](docs/RELEASE-3.1.0.md) · [Hardware test plan](docs/V2-HARDWARE-TEST-PLAN.md)
+**JARVIS Native 3.2.0** · [Release notes](docs/RELEASE-3.2.0.md) · [Hardware test plan](docs/V2-HARDWARE-TEST-PLAN.md)
 
 ### Talk freely — try these
 
@@ -69,7 +69,7 @@ Open **Desktop HUD** from the menu-bar icon for an independent draggable live da
 
 ## Connect your services
 
-- **AI:** Select an installed Ollama model (default tag `qwen3.5:9b`) in Settings or the top bar. The app never downloads models automatically. Optional Gemini 3.1 Flash-Lite uses your own API key; requests and recent ordinary chat turns are sent to Google. Check provider quotas and billing. Private connected-data panels and mail summarization use local Ollama only.
+- **AI:** Select an installed Ollama model (default tag `qwen3.5:9b`) in Settings or the top bar. The app never downloads models automatically. Optional Gemini (3.5 Flash-Lite, with 3.8 Flash for harder work) uses your own API key; requests and recent ordinary chat turns are sent to Google. Check provider quotas and billing. Private connected-data panels and mail summarization use local Ollama only.
 - **Voice and wake:** Click the orb or microphone. Enable double-clap listening, launch at login and briefings in Ambient settings if desired. Fish Audio, Kokoro and system speech are supported; cloud speech consent is separate from connected-context consent. [Voice setup](docs/VOICE.md)
 - **Gmail:** [Connect your account](docs/GMAIL.md). Mail is read-only.
 - **iPhone:** [Install and enroll the companion](docs/IPHONE-SETUP.md). Battery/charging reports are encrypted across your local network (Mac can use Ethernet). The companion must be active to guarantee fresh reports.
