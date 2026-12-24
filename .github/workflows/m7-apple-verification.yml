@@ -60,4 +60,4 @@ jobs:
           persist-credentials: false
       - run: brew install xcodegen
       - run: cd Companion && xcodegen generate
-      - run: cd Companion && xcodebuild -project JARVISPhone.xcodeproj -scheme JARVISPhone -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+      - run: cd Companion && xcodebuild -project JARVISPhone.xcodeproj -scheme JARVISPhone -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build

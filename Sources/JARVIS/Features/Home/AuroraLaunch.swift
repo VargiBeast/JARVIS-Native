@@ -78,6 +78,7 @@ struct AuroraLaunch: View {
                 progress = .now
             }
             if movie.currentItem?.status == .failed || progress.duration(to: .now) > .seconds(3) {
+                trace("stopped", movie, time)
                 break
             }
             // Warm the live core before any part of it becomes visible.
@@ -99,11 +100,19 @@ struct AuroraLaunch: View {
                     withAnimation(.easeInOut(duration: max(0, 14.78 - time))) { revealing = true }
                 }
             }
-            if time >= 14.80 { break }
+            if time >= 14.80 { trace("complete", movie, time); break }
             do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
         }
         if !Task.isCancelled { finish() }
     }
+}
+
+/// Only for the screen check, which starts the app with this flag.
+@MainActor private func trace(_ event: String, _ movie: AVPlayer, _ time: Double) {
+    guard UserDefaults.standard.bool(forKey: "jarvis.start.trace") else { return }
+    let item = movie.currentItem
+    let line = "startup movie \(event) at \(String(format: "%.2f", time)) s, status \(item?.status.rawValue ?? -1), \(item?.error?.localizedDescription ?? "no error")\n"
+    FileHandle.standardError.write(Data(line.utf8))
 }
 
 private struct MovieSurface: NSViewRepresentable {
