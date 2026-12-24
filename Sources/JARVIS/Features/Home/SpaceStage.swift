@@ -69,6 +69,7 @@ private struct SpaceSurface: NSViewRepresentable {
             return view
         }
         view.delegate = context.coordinator
+        context.coordinator.redraw = { [weak view] in if view?.enableSetNeedsDisplay == true { view?.needsDisplay = true } }
         apply(view, context.coordinator)
         return view
     }
@@ -80,7 +81,9 @@ private struct SpaceSurface: NSViewRepresentable {
         renderer.failed = failed; renderer.still = still; renderer.showsAreas = showsAreas
         // Without motion the picture is drawn only when something changes.
         view.enableSetNeedsDisplay = still
-        view.preferredFramesPerSecond = calm ? 20 : 60
+        let yielding = model.graphics.isTraced && model.graphics.yields && busy
+        view.preferredFramesPerSecond = calm ? 20 : yielding ? 30 : model.graphics.isTraced ? model.graphics.frameRate : 60
+        renderer.yielding = yielding; renderer.frameRate = view.preferredFramesPerSecond
         view.isPaused = still || paused || !renderer.ready
         if still { view.needsDisplay = true }
     }
@@ -97,7 +100,16 @@ private struct SpaceSurface: NSViewRepresentable {
         var failed = false
         var still = false
         var showsAreas = true
+        var yielding = false
+        var frameRate = 60
         private var warmth = 0.0
+        private var painter: SpacePainter?
+        private var pace = GraphicsPace()
+        private var paced = GraphicsSettings()
+        /// The lit picture comes up softly once it is compiled.
+        private var arrived = 0.0
+        private var lastDraw = 0.0
+        private var frame = 0
         var ready: Bool { pipelines.count == 4 && queue != nil }
 
         init(model: SpaceModel) { self.model = model }
@@ -122,7 +134,40 @@ private struct SpaceSurface: NSViewRepresentable {
                 built.append(state)
             }
             self.queue = queue; pipelines = built
+            struct Chip: @unchecked Sendable { let device: MTLDevice }
+            let chip = Chip(device: device)
+            Task { [weak self] in
+                let parts = await Task.detached(priority: .userInitiated) { try? SpacePainter.build(chip.device, format: format) }.value
+                // Without it the dots stay, so the space always works.
+                if let parts { self?.painter = SpacePainter(parts); self?.redraw?() }
+            }
             return true
+        }
+        var redraw: (() -> Void)?
+
+        private func note(_ seconds: Double) {
+            _ = pace.note(seconds, frameRate: frameRate, adaptive: model.graphics.adaptive)
+            model.graphicsReport.milliseconds = pace.milliseconds
+        }
+
+        private func view(_ width: Double, _ height: Double, scale: Double) -> SpaceView {
+            var view = SpaceView()
+            view.time = model.time; view.level = model.level; view.work = model.work; view.error = warmth
+            view.width = width; view.height = height; view.pixels = scale; view.unit = model.drawnUnit * scale
+            view.center = SIMD2((model.center.x + model.origin.x) * scale, (model.center.y + model.origin.y) * scale)
+            view.camera = model.motion.camera; view.rings = model.ringAngles; view.ball = model.ball; view.frame = frame
+            guard showsAreas else { return view }
+            for (index, area) in SpaceCore.allCases.enumerated() where model.shown(area) > 0.02 {
+                let gathered = min(1, max(0, model.shown(area) * 1.5 - 0.15))
+                view.balls.append(.init(place: model.position(area), radius: max(0.001, SpaceCore.radius * gathered), light: area.light, kind: Double(index), lean: area.lean,
+                                        arc: 1, active: 0, spin: model.time * 0.10 + Double(index)))
+            }
+            for mission in model.missions where model.shown(.missions) > 0.6 {
+                guard let place = model.position(mission.id) else { continue }
+                let look = MissionLook(mission.status)
+                view.balls.append(.init(place: place, radius: 0.10, light: look.light, kind: 6, lean: 0.3, arc: look.arc, active: look.active, spin: model.time * 0.2))
+            }
+            return view
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -130,10 +175,38 @@ private struct SpaceSurface: NSViewRepresentable {
         func draw(in view: MTKView) {
             model.step(ProcessInfo.processInfo.systemUptime, still: still)
             warmth += ((failed ? 1 : 0) - warmth) * (still ? 1 : 0.06)
-            guard ready, view.bounds.width > 1, view.bounds.height > 1, let queue, let pass = view.currentRenderPassDescriptor,
-                  let drawable = view.currentDrawable, let command = queue.makeCommandBuffer(),
-                  let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
-            let scale = Double(view.drawableSize.width / view.bounds.width)
+            // Nothing is drawn while other windows cover this one.
+            if let window = view.window, !window.occlusionState.contains(.visible) { return }
+            guard ready, view.bounds.width > 1, view.bounds.height > 1, let queue, let command = queue.makeCommandBuffer() else { return }
+            let scale = Double(view.drawableSize.width / view.bounds.width), now = ProcessInfo.processInfo.systemUptime
+            frame += 1
+            arrived = still ? 1 : min(1, arrived + (painter != nil && model.graphics.isTraced ? min(0.1, now - lastDraw) / 0.9 : 0)); lastDraw = now
+            if !model.graphics.isTraced { arrived = 0 }
+            var cover = arrived * model.solid
+            cover = cover * cover * (3 - 2 * cover)
+            var painted = false
+            if cover > 0, let painter {
+                let settings = model.graphics
+                if settings != paced { paced = settings; pace = GraphicsPace() }
+                let share = min(2, settings.resolution * pace.share * (yielding ? 0.7 : 1))
+                let width = Int((Double(view.drawableSize.width) * share / 8).rounded()) * 8
+                let height = Int((Double(width) * Double(view.drawableSize.height / view.drawableSize.width)).rounded())
+                painted = painter.paint(self.view(Double(view.drawableSize.width), Double(view.drawableSize.height), scale: scale), settings: settings, width: width, height: height, into: command)
+                model.graphicsReport.width = painter.size.width; model.graphicsReport.height = painter.size.height
+                command.addCompletedHandler { @Sendable [weak self] done in
+                    let seconds = done.gpuEndTime - done.gpuStartTime
+                    Task { @MainActor in self?.note(seconds) }
+                }
+            }
+            // Asked for last, so the screen's picture is held as briefly as possible.
+            guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+            defer {
+                if painted { painter?.finish(encoder, cover: cover) }
+                encoder.endEncoding()
+                command.present(drawable)
+                command.commit()
+            }
+            if painted && cover > 0.999 { return }
             let camera = model.motion.camera, rings = model.ringAngles, target = camera.target, ball = model.ball
             func row(_ v: SpaceVector, _ w: Double) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), Float(w)) }
             func values(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> SIMD4<Float> { SIMD4(Float(a), Float(b), Float(c), Float(d)) }
@@ -172,9 +245,6 @@ private struct SpaceSurface: NSViewRepresentable {
                 draw(areas, points: SpaceShader.areaPoints)
                 draw(moons, points: SpaceShader.moonPoints)
             }
-            encoder.endEncoding()
-            command.present(drawable)
-            command.commit()
         }
     }
 }
@@ -261,13 +331,14 @@ struct SpaceOverlay: View {
             ZStack {
                 ForEach(SpaceCore.allCases) { area in
                     if let seen = model.screen(model.position(area)) {
-                        let state = status(area), ball = SpaceCore.radius * 2.5 * model.drawnUnit * seen.scale
+                        let state = status(area), ball = SpaceCore.radius * (model.graphics.isTraced ? 3.3 : 2.5) * model.drawnUnit * seen.scale
                         Button { runtime.sounds.play(.navigate); model.fly(to: area) } label: {
                             VStack(spacing: 1) {
                                 Color.clear.frame(width: max(64, ball), height: ball)
                                 Text(area.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(CommandPalette.ivory)
                                 Text(state.text).font(.system(size: 11)).foregroundStyle(state.urgent ? Color.orange : CommandPalette.muted).lineLimit(1)
                             }
+                            .shadow(color: .black.opacity(0.9), radius: 4)
                             .frame(maxWidth: 160)
                             .contentShape(Rectangle())
                         }

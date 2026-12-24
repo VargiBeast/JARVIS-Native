@@ -2,6 +2,7 @@ import Foundation
 import Metal
 import Testing
 @testable import JARVISCore
+@testable import JARVISServices
 
 @Test func theCoreStaysWhereTheIntroLeftIt() throws {
     let camera = SpaceCamera()
@@ -110,5 +111,76 @@ private func hand(_ x: Double, _ y: Double, gap: Double, fingers: Int = 0) -> Ha
 @Test func theSpaceShaderCompiles() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { return }
     let library = try device.makeLibrary(source: SpaceShader.source, options: nil)
-    for name in ["spaceCore", "spaceRing", "spaceStar", "spaceArea", "spaceLight"] { #expect(library.makeFunction(name: name) != nil) }
+    for name in ["spaceCore", "spaceRing", "spaceStar", "spaceArea", "spaceLight", "spaceDeep"] { #expect(library.makeFunction(name: name) != nil) }
+}
+
+@Test func graphicsStayInRangeAndSurviveOldFiles() throws {
+    let odd = Data(#"{"preset":"ultra","glow":99,"frameRate":75,"shadows":-4,"nebula":"much","future":1}"#.utf8)
+    let read = try JSONDecoder().decode(GraphicsSettings.self, from: odd)
+    #expect(read.preset == .ultra && read.glow == 2.5 && read.shadows == 0 && read.nebula == 1 && read.frameRate == 60)
+    for preset in GraphicsSettings.Preset.allCases {
+        let settings = GraphicsSettings(preset)
+        #expect(settings.limited == settings)
+        #expect(try JSONDecoder().decode(GraphicsSettings.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+}
+
+@Test func slowChipsGetASmallerPictureAndSettle() {
+    var pace = GraphicsPace()
+    // 40 ms at full size, much more than there is room for at 60 pictures a second
+    for _ in 0..<600 { _ = pace.note(0.040 * pace.share * pace.share, frameRate: 60, adaptive: true) }
+    #expect(pace.share < 0.6 && pace.milliseconds < 1000.0 / 60)
+    let settled = pace.share
+    var changes = 0
+    for _ in 0..<2000 { if pace.note(0.040 * pace.share * pace.share, frameRate: 60, adaptive: true) { changes += 1 } }
+    #expect(changes < 8, "\(settled) \(pace.share)")
+    var fast = GraphicsPace()
+    for _ in 0..<600 { #expect(!fast.note(0.004, frameRate: 60, adaptive: true)) }
+    #expect(fast.share == 1)
+}
+
+/// Draws real pictures and checks that light, shadow and planets are where they belong.
+@MainActor @Test func theTracedSpaceIsDrawn() throws {
+    guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return }
+    let painter = SpacePainter(try SpacePainter.build(device, format: .bgra8Unorm))
+    let width = 640, height = 360
+    var view = SpaceView()
+    view.time = 20; view.width = Double(width); view.height = Double(height); view.unit = 42.5; view.center = SIMD2(320, 165.6); view.pixels = 1
+    for (index, core) in SpaceCore.allCases.enumerated() {
+        view.balls.append(.init(place: SpaceVector(core.place.x * 1.1, core.place.y * 1.05, core.place.z), radius: SpaceCore.radius, light: core.light, kind: Double(index), lean: core.lean, arc: 1, active: 0, spin: 2 + Double(index)))
+    }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]; descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
+    let target = try #require(device.makeTexture(descriptor: descriptor))
+    for preset in [GraphicsSettings.Preset.low, .medium, .high, .ultra] {
+        let command = try #require(queue.makeCommandBuffer())
+        #expect(painter.paint(view, settings: GraphicsSettings(preset), width: width, height: height, into: command))
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
+        let encoder = try #require(command.makeRenderCommandEncoder(descriptor: pass))
+        painter.finish(encoder, cover: 1); encoder.endEncoding()
+        if target.storageMode == .managed { let copy = try #require(command.makeBlitCommandEncoder()); copy.synchronize(resource: target); copy.endEncoding() }
+        command.commit(); command.waitUntilCompleted()
+        #expect(command.error == nil)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        /// Average red, green and blue around a place.
+        func color(_ x: Int, _ y: Int, _ r: Int = 6) -> SIMD3<Double> {
+            var sum = SIMD3<Double>.zero
+            for row in (y - r)...(y + r) { for column in (x - r)...(x + r) { let i = (row * width + column) * 4; sum += SIMD3(Double(bytes[i + 2]), Double(bytes[i + 1]), Double(bytes[i])) } }
+            return sum / Double((2 * r + 1) * (2 * r + 1))
+        }
+        func place(_ core: SpaceCore) -> (Int, Int) {
+            let seen = view.camera.project(SpaceVector(core.place.x * 1.1, core.place.y * 1.05, core.place.z))!
+            return (Int(320 + seen.x * 42.5), Int(165.6 + seen.y * 42.5))
+        }
+        let middle = color(320, 165), sky = color(30, 30), (mx, my) = place(.memory), memory = color(mx, my), (vx, vy) = place(.voice), voice = color(vx, vy)
+        #expect(middle.x > 200 && middle.y > 150, "\(preset): \(middle)")
+        #expect(sky.x + sky.y + sky.z < 200 && sky.x + sky.y + sky.z > 6, "\(preset): \(sky)")
+        #expect(memory.z > memory.y + 25 && memory.z > 90, "\(preset): \(memory)")
+        #expect(voice.x + voice.y + voice.z > 300, "\(preset): \(voice)")
+        #expect(stride(from: 3, to: bytes.count, by: 4).allSatisfy { bytes[$0] == 255 })
+        print("space \(preset.rawValue): \(String(format: "%.1f", (command.gpuEndTime - command.gpuStartTime) * 1000)) ms on \(device.name); middle \(middle), sky \(sky), memory \(memory), voice \(voice)")
+        for y in 0..<9 { print((0..<16).map { x in let c = color(20 + x * 40, 20 + y * 40, 16); return String(format: "%3.0f", (c.x + c.y + c.z) / 3) }.joined(separator: " ")) }
+    }
 }

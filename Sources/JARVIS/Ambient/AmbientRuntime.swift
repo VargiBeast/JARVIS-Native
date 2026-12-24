@@ -56,6 +56,7 @@ final class AmbientRuntime: ObservableObject {
     @Published var computerPreview = false
     @Published private(set) var approving = false
     @Published var showSettings = false
+    @Published var showGraphics = false
     @Published var floatCards = UserDefaults.standard.bool(forKey: "jarvis.ambient.floatCards") {
         didSet { UserDefaults.standard.set(floatCards, forKey: "jarvis.ambient.floatCards") }
     }

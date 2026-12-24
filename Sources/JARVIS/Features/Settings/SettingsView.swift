@@ -160,6 +160,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func page(_ part: SettingsCategory) -> some View {
         switch part {
+        case .graphics: graphicsPage
         case .interface: interfacePage
         case .sound: soundPage
         case .voice: voicePage
@@ -196,6 +197,15 @@ struct SettingsView: View {
     @ViewBuilder private var soundPage: some View {
         GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
             SoundSettingsView(sounds: runtime.sounds)
+        }
+    }
+
+    @ViewBuilder private var graphicsPage: some View {
+        GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
+            VStack(alignment: .leading, spacing: 16) {
+                Button("Adjust beside the live space") { runtime.showSettings = false; runtime.showGraphics = true }.disabled(!space3D)
+                GraphicsControls(space: runtime.space)
+            }
         }
     }
 
@@ -528,7 +538,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
     var icon: String { SpaceCore(rawValue: rawValue)?.icon ?? "gearshape" }
     var parts: [SettingsCategory] {
         switch self {
-        case .general: [.interface, .ambient, .updates, .diagnostics]
+        case .general: [.graphics, .interface, .ambient, .updates, .diagnostics]
         case .today: [.briefing, .privacy]
         case .memory: [.observer]
         case .devices: [.devices, .phone]
@@ -540,10 +550,11 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
 }
 
 private enum SettingsCategory: String, CaseIterable, Identifiable {
-    case interface, observer, hearing, control, council, voice, sound, provider, performance, briefing, privacy, devices, phone, ambient, updates, diagnostics
+    case graphics, interface, observer, hearing, control, council, voice, sound, provider, performance, briefing, privacy, devices, phone, ambient, updates, diagnostics
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .graphics: "Graphics"
         case .interface: "Appearance"
         case .sound: "Sound"
         case .voice: "Voice & Mic"
@@ -564,6 +575,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
+        case .graphics: "cube.transparent"
         case .interface: "sparkles"
         case .sound: "speaker.wave.2"
         case .voice: "mic"
@@ -584,7 +596,8 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .interface: "Startup animation, particles and visual quality."
+        case .graphics: "Light, shadows, reflections and quality of the 3D space."
+        case .interface: "Startup animation and the 3D space."
         case .sound: "Cinematic startup, feedback and output testing."
         case .voice: "Live conversation, microphone, speech and voice engines."
         case .provider: "Choose local Ollama or configure Gemini."
@@ -604,7 +617,8 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     }
     var keywords: String {
         switch self {
-        case .interface: "orb graphics cinematic animations motion display"
+        case .graphics: "quality ultra custom resolution frame rate fps glow bloom blur stars nebula"
+        case .interface: "orb cinematic animations motion display"
         case .sound: "music volume bass audio speaker wav preview mute click playback"
         case .voice: "continuous transcription listen speak fish kokoro whisper stt tts"
         case .provider: "api key host model local gemini ollama"

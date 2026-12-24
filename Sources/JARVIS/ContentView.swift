@@ -202,8 +202,21 @@ struct ContentView: View {
             if done && !guideSeen { Task { try? await Task.sleep(for: .seconds(2.5)); showGuide = true } }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.settings") { runtime.showSettings = true }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.palette") { palette = true }
+            if done && UserDefaults.standard.bool(forKey: "jarvis.start.graphics") { runtime.showGraphics = true }
             if done, let area = UserDefaults.standard.string(forKey: "jarvis.start.core").flatMap(SpaceCore.init) { go(area) }
         }
+        .overlay {
+            if runtime.showGraphics {
+                GraphicsPanel(space: runtime.space) { runtime.showGraphics = false }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: runtime.showGraphics)
+        // The panel belongs to the space, so the space has to be there.
+        .onChange(of: runtime.showGraphics) { _, shown in if shown { finishStartup(); runtime.space.leave(); section = .space } }
+        .onChange(of: section) { _, now in if now != .space { runtime.showGraphics = false } }
+        .onReceive(runtime.space.$focused) { if $0 != nil { runtime.showGraphics = false } }
         .overlay {
             if palette { CommandPaletteView(items: paletteItems, ask: { runtime.submit($0) }, close: { palette = false }) }
         }
@@ -488,6 +501,8 @@ struct ContentView: View {
             Menu {
                 Button("Settings…", systemImage: "gearshape") { runtime.sounds.play(.navigate); runtime.showSettings = true }
                     .keyboardShortcut(",", modifiers: .command)
+                Button("Graphics…", systemImage: "cube.transparent") { runtime.sounds.play(.navigate); runtime.showGraphics = true }
+                    .disabled(!space3D)
                 Button("What's new", systemImage: "sparkles") { showGuide = true }
                 Section("Now") {
                     if runtime.focus != nil {
@@ -565,6 +580,7 @@ struct ContentView: View {
             PaletteItem(title: "Devices", icon: SpaceCore.devices.icon, keywords: "iphone mac battery cpu calls") { go(.devices) },
             PaletteItem(title: "New conversation", icon: "square.and.pencil", keywords: "chat start") { runtime.switchConversation(nil); section = .space },
             PaletteItem(title: "Settings", icon: "gearshape", keywords: "preferences options innstillinger", keys: "⌘,") { runtime.showSettings = true },
+            PaletteItem(title: "Graphics", icon: "cube.transparent", keywords: "quality ultra shadows reflections light resolution grafikk") { runtime.showGraphics = true },
             PaletteItem(title: runtime.focus == nil ? "Focus for 45 minutes" : "End focus session", icon: "moon", keywords: "guardian concentrate") {
                 if runtime.focus == nil { runtime.focusNow() } else { runtime.submit("stop focus") }
             },

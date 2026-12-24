@@ -10,6 +10,9 @@ final class SpaceModel: ObservableObject {
     @Published private(set) var viewMoved = false
     @Published private(set) var handsOn = false
     @Published private(set) var handProblem: String?
+    @Published var graphics = GraphicsSettings.load() { didSet { if graphics != oldValue { graphics.save() } } }
+    /// What the last picture cost, for the Graphics panel.
+    var graphicsReport = (milliseconds: 0.0, width: 0, height: 0)
 
     private(set) var motion = SpaceMotion()
     private(set) var center = CGPoint.zero
@@ -59,6 +62,8 @@ final class SpaceModel: ObservableObject {
     }
     /// The core's ball: size and offset. Only the intro changes it.
     var ball: (size: Double, x: Double, y: Double) { introducing ? SpaceIntro.ball(movieTime) : (1, 0, 0) }
+    /// The lit surfaces come up while the movie's core settles into place.
+    var solid: Double { introducing ? min(1, max(0, (movieTime - 13.7) / 1.7)) : 1 }
     func beginIntro() { introducing = true; focused = nil; motion.reset() }
     /// Skipping jumps to the moment where the movie lets go, so the end is the same.
     func skipIntro() {

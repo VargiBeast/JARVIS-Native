@@ -105,7 +105,7 @@ public enum SpaceCore: String, CaseIterable, Identifiable, Sendable {
     public static func spread(width: Double, above: Double, below: Double, unit: Double) -> (across: Double, down: Double) {
         guard unit > 0 else { return (1, 1) }
         let edge = max(85, unit * 0.72 + 14)
-        let across = (width / 2 - edge) / unit / 4.64, down = (min(above, below) - 70) / unit / 1.85
+        let across = (width / 2 - edge) / unit / 4.64, down = (min(above, below) - 78) / unit / 1.85
         return (min(1.4, max(0.5, across)), min(1.15, max(0.55, down)))
     }
 }
@@ -218,7 +218,7 @@ public enum SpaceShader {
         float4 rings;    // three angles, brightness
         float4 ball;     // size, offset x, offset y
     };
-    struct Dot { float4 position [[position]]; float size [[point_size]]; float4 tint; float soft; };
+    struct Dot { float4 position [[position]]; float size [[point_size]]; float4 tint; float soft; float far; };
     static uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
     static float rnd(uint x) { return float(hash(x) & 0x00ffffffu) / 16777215.0; }
 
@@ -226,11 +226,11 @@ public enum SpaceShader {
         float3 o = p - float3(s.right.w, s.down.w, s.forward.w);
         float depth = dot(o, s.forward.xyz) + s.lens.z;
         Dot d;
-        d.soft = soft;
-        if (depth < 0.25 || alpha <= 0.001) { d.position = float4(4, 4, 0, 1); d.size = 1; d.tint = float4(0); return d; }
+        d.soft = soft; d.far = depth;
+        if (depth < 0.25 || alpha <= 0.001) { d.position = float4(4.0, 4.0, 0.0, 1.0); d.size = 1.0; d.tint = float4(0.0); return d; }
         float k = s.lens.y / depth;
         float2 px = float2(dot(o, s.right.xyz), dot(o, s.down.xyz)) * k * s.lens.x + s.screen.zw;
-        d.position = float4(px.x / s.screen.x - 1.0, 1.0 - px.y / s.screen.y, 0, 1);
+        d.position = float4(px.x / s.screen.x - 1.0, 1.0 - px.y / s.screen.y, 0.0, 1.0);
         float wanted = size * k;
         // Points smaller than a pixel get dimmer instead of flickering.
         d.size = clamp(wanted, 1.0, 500.0);
@@ -241,7 +241,7 @@ public enum SpaceShader {
 
     vertex Dot spaceCore(uint id [[vertex_id]], constant Space &s [[buffer(0)]]) {
         float t = s.clock.x, amp = s.clock.y, scale = s.clock.z;
-        if (id == 0) {
+        if (id == 0u) {
             float3 glow = mix(float3(1.0, 0.62, 0.26), float3(1.0, 0.32, 0.16), s.lens.w);
             return place(float3(s.ball.yz, 0.0), s.lens.x * (2.6 + amp * 0.5), glow, 0.30 + 0.20 * amp + 0.06 * s.clock.w, 1.0, s);
         }
@@ -305,26 +305,35 @@ public enum SpaceShader {
         float4 area = areas[which * 3u], look = areas[which * 3u + 1u], shape = areas[which * 3u + 2u];
         float t = s.clock.x, scale = s.clock.z;
         float3 color = look.xyz;
-        float active = look.w;
-        if (id == 0u) return place(area.xyz, s.lens.x * shape.x * 4.2, color, 0.26 + 0.10 * active * sin(t * 2.6), 1.0, s);
+        float busy = look.w;
+        if (id == 0u) return place(area.xyz, s.lens.x * shape.x * 4.2, color, 0.26 + 0.10 * busy * sin(t * 2.6), 1.0, s);
         uint seed = id * 5u + uint(abs(shape.w) * 1000.0) * 977u + which * 131u;
         float a = rnd(seed) * 6.2831853, y = rnd(seed + 1u) * 2.0 - 1.0, w = rnd(seed + 2u);
         float ball = shape.y, ringed = float(id) - ball;
         float3 p; float size = scale * (1.4 + 1.5 * w * w), alpha = 0.60;
         if (ringed < 0.0) {
-            float side = sqrt(max(0.0, 1.0 - y * y)), turn = a + t * (0.25 + 0.9 * active);
+            float side = sqrt(max(0.0, 1.0 - y * y)), turn = a + t * (0.25 + 0.9 * busy);
             p = float3(side * cos(turn), y, side * sin(turn)) * shape.x * (0.62 + 0.38 * sqrt(w));
             color = mix(color, float3(1.0), 0.40 * w);
         } else {
             // A closed ring means finished or at rest. While working a part of it travels around.
             float along = ringed / max(1.0, shape.z);
             if (along > 1.0) return place(area.xyz, 0.0, color, 0.0, 0.0, s);
-            float turn = along * 6.2831853 - 1.5707963 + t * 1.4 * active;
+            float turn = along * 6.2831853 - 1.5707963 + t * 1.4 * busy;
             p = float3(cos(turn), sin(turn) * cos(shape.w), sin(turn) * sin(shape.w)) * shape.x * 1.55;
             size = scale * 1.5;
             alpha = along <= area.w ? 0.75 : 0.12;
         }
         return place(area.xyz + p, size, color, alpha, 0.0, s);
+    }
+
+    // The same dots inside the traced picture: real light, hidden by what is in front.
+    fragment float4 spaceDeep(Dot in [[stage_in]], float2 uv [[point_coord]], constant float4 &gain [[buffer(0)]], texture2d<float> scene [[texture(0)]]) {
+        float2 p = uv * 2.0 - 1.0;
+        float d = dot(p, p);
+        if (d > 1.0 || scene.read(uint2(in.position.xy)).w < in.far - 0.02) discard_fragment();
+        float shape = in.soft > 0.5 ? pow(1.0 - d, 3.0) : 1.0 - smoothstep(0.35, 1.0, d);
+        return float4(pow(max(in.tint.rgb, float3(0.0)), float3(2.2)) * in.tint.a * shape * gain.x, 0.0);
     }
 
     fragment float4 spaceLight(Dot in [[stage_in]], float2 uv [[point_coord]]) {

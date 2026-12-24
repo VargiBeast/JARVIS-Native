@@ -28,6 +28,8 @@ picture "flat-deck" -jarvis.guide.v3 YES -jarvis.space3d NO
 for core in today memory devices missions mind voice; do picture "core-$core" -jarvis.guide.v3 YES -jarvis.start.core "$core"; done
 picture guide -jarvis.guide.v3 NO
 picture palette -jarvis.guide.v3 YES -jarvis.start.palette YES
+picture graphics -jarvis.guide.v3 YES -jarvis.start.graphics YES
+for preset in classic low medium ultra; do picture "space-$preset" -jarvis.guide.v3 YES -jarvis.start.graphicsPreset "$preset"; done
 for group in general today memory devices missions mind voice; do picture "settings-$group" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.group "$group"; done
 # The whole startup, from the movie to the interface.
 "$app/Contents/MacOS/JARVIS" -jarvis.cinematicStartup YES -jarvis.guide.v3 YES -jarvis.start.trace YES >"$out/intro.log" 2>&1 &
