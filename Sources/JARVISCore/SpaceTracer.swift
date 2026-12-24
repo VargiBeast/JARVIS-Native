@@ -469,7 +469,9 @@ public enum SpaceTracer {
             bounces--; gone += h.t; floored = h.kind == 5;
             ro = p + h.n * 0.002; rd = back; skip = h.kind == 5 ? -1 : h.which;
         }
-        return float4(min(light, float3(60.0)), depth);
+        // One impossible value would spread through the glow over the whole window.
+        light = float3(light.x >= 0.0 && light.x < 60.0 ? light.x : light.x >= 60.0 ? 60.0 : 0.0, light.y >= 0.0 && light.y < 60.0 ? light.y : light.y >= 60.0 ? 60.0 : 0.0, light.z >= 0.0 && light.z < 60.0 ? light.z : light.z >= 60.0 ? 60.0 : 0.0);
+        return float4(light, depth);
     }
 
     // Dust in the air makes the light itself visible, with dark shafts behind every planet.

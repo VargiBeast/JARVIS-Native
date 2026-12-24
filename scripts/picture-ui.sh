@@ -10,10 +10,15 @@ before="$(crashes)"
 failed=0
 shot() { screencapture -x "$out/$1.png"; echo "=== $1"; "$out/read-ui" "$out/$1.png" | tee "$out/$1.txt"; }
 # The top bar and the message field belong on every main screen. Nothing may cover them.
+lacks() { for words in "assistant" "Ask J" "Chat"; do grep -qi "$words" "$out/$1.txt" || echo "$words"; done; }
 framed() {
-  for words in "assistant" "Ask J" "Chat"; do
-    grep -qi "$words" "$out/$1.txt" || { echo "=== $1 IS MISSING “$words”"; failed=1; }
-  done
+  local gone; gone="$(lacks "$1")"
+  [ -z "$gone" ] && return
+  echo "=== $1 lacks: $(echo $gone). Looking again."
+  "$out/read-ui" "$out/$1.png" light
+  sleep 4; shot "$1-again"
+  gone="$(lacks "$1-again")"
+  if [ -n "$gone" ]; then echo "=== $1 IS MISSING: $(echo $gone)"; "$out/read-ui" "$out/$1-again.png" light; failed=1; fi
 }
 picture() {
   local name="$1"; shift

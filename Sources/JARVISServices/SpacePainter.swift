@@ -64,7 +64,10 @@ public final class SpacePainter {
     private static let deep = MTLPixelFormat.rgba16Float
 
     public nonisolated static func build(_ device: MTLDevice, format: MTLPixelFormat) throws -> Parts {
-        let library = try device.makeLibrary(source: SpaceTracer.source, options: nil), dots = try device.makeLibrary(source: SpaceShader.source, options: nil)
+        // Exact math, so the check for impossible values is not optimized away.
+        let options = MTLCompileOptions()
+        if #available(macOS 15.0, *) { options.mathMode = .safe } else { options.fastMathEnabled = false }
+        let library = try device.makeLibrary(source: SpaceTracer.source, options: options), dots = try device.makeLibrary(source: SpaceShader.source, options: nil)
         func state(_ library: MTLLibrary, _ vertex: String, _ fragment: String, _ format: MTLPixelFormat, blend: MTLBlendFactor?) throws -> MTLRenderPipelineState {
             guard let vertex = library.makeFunction(name: vertex), let fragment = library.makeFunction(name: fragment) else { throw Failed() }
             let descriptor = MTLRenderPipelineDescriptor()
