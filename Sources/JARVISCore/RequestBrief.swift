@@ -33,7 +33,7 @@ public struct RequestBrief: Codable, Equatable, Sendable {
     /// "Draw a conclusion" is not a drawing.
     private static let sayings = #"\b(?:draw|drew|drawing)\s+(?:a\s+|an\s+|the\s+|any\s+|some\s+|your\s+|my\s+)?(?:conclusions?|attention|blank|comparison|parallels?|inspiration|line\s+(?:between|at|somewhere)|cards?|lots|straws|money|cash|power|water|breath|curtains?|crowd|from|up|near|close)\b"#
 
-    private static func has(_ pattern: String, _ text: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+    private static func has(_ pattern: String, _ text: String) -> Bool { TextPattern.captures(pattern, in: text) != nil }
 
     public static func read(_ raw: String, afterDrawing: Bool = false) -> RequestBrief? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)

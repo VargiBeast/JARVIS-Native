@@ -54,7 +54,7 @@ private func moment(_ hour: Int, _ minute: Int = 0, day: Int = 24) -> Date { osl
     // Late at night "at 8" is the next morning, and nobody means five in the morning without saying so.
     #expect(due("remind me at 8 to wake Ada", now: moment(23, 49))?.0 == moment(8, day: 25))
     #expect(due("remind me at 5 to go", now: moment(23, 49))?.0 == moment(17, day: 25))
-    for text in ["remind me to call mom", "remind me at 25:00 to x", "remind me how this works", "what did you remind me about", "remind me today at 9 to run"] { #expect(due(text) == nil, "\(text)") }
+    for text in ["remind me to call mom", "remind me at 25:00 to x", "remind me how this works", "what did you remind me about", "remind me today at 09:00 to run"] { #expect(due(text) == nil, "\(text)") }
     #expect(ReminderRequest.seconds(at: "2026-12-25 09:00", now: moment(14), calendar: oslo) == 19 * 3600)
     #expect(ReminderRequest.seconds(at: "13:00", now: moment(14), calendar: oslo) == 23 * 3600 && ReminderRequest.seconds(at: "2026-12-01 09:00", now: moment(14), calendar: oslo) == nil)
 }

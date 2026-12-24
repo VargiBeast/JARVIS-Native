@@ -200,7 +200,7 @@ public struct WeatherQuery: Equatable, Sendable {
         let text = raw.trimmingCharacters(in: CharacterSet(charactersIn: " .!?\n")), lower = text.lowercased()
         var query = WeatherQuery()
         let ends = #"(?=\s+(?:today|tonight|tomorrow|now|right now|this|next|on|over|please|like|for|in|i dag|i kveld|i morgen|i helg|nå|på|til|neste)\b|[,?!]|$)"#
-        if let regex = try? NSRegularExpression(pattern: #"\b(?:in|for|at|i|på)\s+(\p{L}[\p{L}'’.\- ]{1,40}?)"# + ends, options: [.caseInsensitive]) {
+        if let regex = TextPattern.regex(#"\b(?:in|for|at|i|på)\s+(\p{L}[\p{L}'’.\- ]{1,40}?)"# + ends) {
             var from = 0
             let length = (text as NSString).length
             while from < length, let match = regex.firstMatch(in: text, range: NSRange(location: from, length: length - from)), let range = Range(match.range(at: 1), in: text) {

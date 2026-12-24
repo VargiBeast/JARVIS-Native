@@ -130,6 +130,6 @@ public enum IrreversibleAction {
         #"\bdrop\s+table\b"#
     ].joined(separator: "|")
     public static func matches(_ text: String) -> Bool {
-        SpeechNormalizer.normalize(text).range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        TextPattern.captures(pattern, in: SpeechNormalizer.normalize(text)) != nil
     }
 }

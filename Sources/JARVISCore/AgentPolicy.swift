@@ -25,12 +25,27 @@ public extension AgentTool {
 enum TextPattern {
     /// Capture groups of the first match, or nil. A missing optional group is "".
     static func captures(_ pattern: String, in text: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        guard let regex = Self.regex(pattern),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         return (0..<match.numberOfRanges).map { index in
             Range(match.range(at: index), in: text).map { String(text[$0]) } ?? ""
         }
     }
+    /// Every sentence is checked against the same patterns, so each is built only once.
+    private static let built = Built()
+    private final class Built: @unchecked Sendable {
+        private let lock = NSLock()
+        private var known: [String: NSRegularExpression] = [:]
+        func regex(_ pattern: String) -> NSRegularExpression? {
+            lock.lock(); defer { lock.unlock() }
+            if let found = known[pattern] { return found }
+            let made = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            if known.count >= 300 { known = [:] }
+            known[pattern] = made
+            return made
+        }
+    }
+    static func regex(_ pattern: String) -> NSRegularExpression? { built.regex(pattern) }
     static func seconds(_ amount: String, unit: String) -> Int? {
         guard let n = Int(amount), n > 0 else { return nil }
         let unit = unit.lowercased()
@@ -43,16 +58,16 @@ enum TextPattern {
     /// "Hey Jarvis, could you please open Notes" starts at "open".
     static func withoutAddress(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let range = text.range(of: #"^(?:(?:hey|hi|hei|ok|okay|okei)[, ]+|jarvis[,.!: ]+|please[, ]+|can you |could you |kan du |kunne du |vær så snill(?: og| å)?[, ]+)(?=\S)"#, options: [.regularExpression, .caseInsensitive]) {
-            text = String(text[range.upperBound...])
+        while let match = captures(#"^(?:(?:hey|hi|hei|ok|okay|okei)[, ]+(?!jarvis[.!? ]*$)|jarvis[,.!: ]+|please[, ]+|can you |could you |kan du |kunne du |vær så snill(?: og| å)?[, ]+)(?=\S)"#, in: text) {
+            text = String(text.dropFirst(match[0].count))
         }
         return text
     }
     static func withoutPoliteness(_ raw: String) -> String {
         let marks = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?"))
         var text = withoutAddress(raw).trimmingCharacters(in: marks)
-        while let range = text.range(of: #"(?<=\S)[, ]+(?:please|thanks|thank you|takk|er du snill|vær så snill|jarvis)$"#, options: [.regularExpression, .caseInsensitive]) {
-            text = String(text[..<range.lowerBound]).trimmingCharacters(in: marks)
+        while let match = captures(#"(?<=\S)[, ]+(?:please|thanks|thank you|takk|er du snill|vær så snill|jarvis)$"#, in: text) {
+            text = String(text.dropLast(match[0].count)).trimmingCharacters(in: marks)
         }
         return text
     }
