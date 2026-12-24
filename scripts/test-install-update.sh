@@ -24,7 +24,10 @@ stop; cache="$HOME/Library/Caches/com.jarvis.native/Updates"; rm -rf "$cache"
 said="$(mktemp)"
 "$binary" -jarvis.cinematicStartup NO -jarvis.start.pretendVersion 3.1.0 -jarvis.start.trace YES 2>"$said" &
 for _ in $(seq 1 60); do [ -n "$(ls "$cache" 2>/dev/null)" ] && break; sleep 2; done
-ls -l "$cache"; grep "^update" "$said"; check "a verified update is ready" "$(ls "$cache" 2>/dev/null | grep -c '^JARVIS-3.*zip$')" 1
+ls -l "$cache"; grep "^update" "$said"
+# GitHub limits how often shared test machines may ask. That says nothing about the app, so it is reported and not counted.
+if grep -qE "serviceStatus\((403|429)\)" "$said"; then echo "NOT CHECKED: GitHub refused this machine, so downloading ahead was not tried"
+else check "a verified update is ready" "$(ls "$cache" 2>/dev/null | grep -c '^JARVIS-3.*zip$')" 1; fi
 rm -rf "$cache"
 
 echo "== a normal update, with an old app that will not quit by itself"
