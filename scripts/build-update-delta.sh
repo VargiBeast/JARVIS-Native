@@ -4,21 +4,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Packaging/Info.plist)"
 arch="${JARVIS_TARGET_ARCH:-arm64}"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-base_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-[[ "$base_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No compatible base tag"; exit 0; }
-base="${base_tag#v}"
+all="$(mktemp -d)"
+trap 'rm -rf "$all"' EXIT
+mkdir "$all/new"
+ditto -x -k "dist/JARVIS-$version-$arch.zip" "$all/new"
+
+# Small updates from the newest releases, so skipping a few versions doesn't mean fetching the whole app.
+bases="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | .[0:5] | .[]')"
+
+build_from() (
+set -euo pipefail
+base="${1#v}"
 [[ "$base" != "$version" ]] || exit 0
+work="$all/$base"; mkdir "$work"; ln -s "$all/new" "$work/new"; base_tag="v$base"
 # Check the previous GitHub release asset's own SHA256 before using it.
 old_name="JARVIS-$base-$arch.zip"
 digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$base_tag" --jq ".assets[] | select(.name == \"$old_name\") | .digest")"
-[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No verified base archive; full ZIP available"; exit 0; }
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No verified archive for $base; full ZIP available"; exit 0; }
 gh release download "$base_tag" --repo "$GITHUB_REPOSITORY" --pattern "$old_name" --dir "$work"
 printf '%s  %s\n' "${digest#sha256:}" "$work/$old_name" | shasum -a 256 -c -
-mkdir "$work/old" "$work/new"
+mkdir "$work/old"
 ditto -x -k "$work/$old_name" "$work/old"
-ditto -x -k "dist/JARVIS-$version-$arch.zip" "$work/new"
 codesign --verify --deep --strict "$work/old/JARVIS.app"
 # For signed releases also require the reconstructed notarization ticket and Gatekeeper assessment.
 team="$(codesign -dv --verbose=4 "$work/new/JARVIS.app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
@@ -55,3 +61,9 @@ if [[ "$(stat -f %z "$delta")" -ge "$(stat -f %z "dist/JARVIS-$version-$arch.zip
 fi
 (cd dist && shasum -a 256 "$(basename "$delta")" >> "JARVIS-$version-$arch.sha256")
 echo "Verified incremental asset: $delta"
+rm -rf "$work"
+)
+for tag in $bases; do
+  # A missing shortcut never stops a release. A wrong one is removed.
+  build_from "$tag" || { echo "No small update from $tag"; rm -f "dist/JARVIS-$version-$arch-from-${tag#v}.delta.zip"; }
+done

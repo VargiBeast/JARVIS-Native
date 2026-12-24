@@ -56,6 +56,10 @@ private struct RewindPanel: View {
             Text(runtime.preferences.rewindEnabled ? "Nothing saved yet" : "Rewind is off").font(.headline)
             Text(runtime.preferences.rewindEnabled ? "Moments show up here as you use the Mac." : "Turn on the Observer and Rewind in Settings to be able to look back through your day.")
                 .foregroundStyle(.secondary)
+            if !runtime.preferences.rewindEnabled {
+                Button("Turn on the Observer and Rewind") { runtime.preferences.observerEnabled = true; runtime.preferences.rewindEnabled = true }.buttonStyle(.borderedProminent)
+                Text("The Observer reads the text in the window in front, and Rewind keeps it encrypted on this Mac. Password managers, banking and private browsing are skipped.").font(.callout).foregroundStyle(.secondary)
+            }
         } else {
             HStack {
                 Picker("Day", selection: $day) { ForEach(days, id: \.self) { Text(name($0)).tag($0) } }.labelsHidden().fixedSize()

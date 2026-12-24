@@ -47,6 +47,11 @@ public struct RequestBrief: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// "Update yourself" is about JARVIS, not about other apps.
+    public static func asksForUpdate(_ command: String) -> Bool {
+        has(#"^(?:(?:please|can you|kan du|jarvis)[, ]+)*(?:check for (?:an? )?(?:new )?(?:updates?|version)|(?:update|upgrade) (?:jarvis|yourself|the app|this app)|(?:is there|are there) (?:an? |any )?(?:new )?(?:updates?|version)(?: (?:of|for) (?:jarvis|you))?|oppdater (?:jarvis|deg(?: selv)?|appen)|(?:se|sjekk) etter oppdatering(?:er)?|(?:er|finnes) det (?:en |noen )?(?:ny )?(?:oppdatering(?:er)?|versjon))(?: please)?$"#, command)
+    }
+
     private static func drawing(_ text: String, afterDrawing: Bool) -> RequestBrief? {
         let lower = text.lowercased()
         // Questions about drawing are answered, not drawn. "Can you draw" is a request.

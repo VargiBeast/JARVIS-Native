@@ -311,12 +311,7 @@ final class AmbientRuntime: ObservableObject {
             DiagnosticLog.shared.record(.applicationError, .warning)
             Task { @MainActor in self?.sounds.play(.warning) }
         }.store(in: &subscriptions)
-        updater.$state.map { state -> String? in
-            if case .available(let update) = state { return update.version.description }
-            return nil
-        }.removeDuplicates().compactMap { $0 }.sink { [weak self] _ in
-            Task { @MainActor in self?.sounds.play(.notice) }
-        }.store(in: &subscriptions)
+        updater.onNewVersion = { [weak self] in self?.sounds.play(.notice) }
         appState.$hasPresentedLaunch.removeDuplicates().sink { [weak self] _ in
             Task { @MainActor in self?.refreshSoundscape() }
         }.store(in: &subscriptions)
@@ -453,6 +448,8 @@ final class AmbientRuntime: ObservableObject {
         updateLoginStatus(); reconcileWake(); configureProactive()
         updater.beforeRestart = { [weak self] in
             guard let self else { return }
+            // macOS does not quit an app while a sheet is open.
+            self.showSettings = false; self.showGraphics = false; self.showAwareness = false
             self.stopAll()
             await self.intelligence.flushMemoryWrites()
         }
@@ -763,6 +760,11 @@ final class AmbientRuntime: ObservableObject {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let voiceCommand = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if RequestBrief.asksForUpdate(voiceCommand) {
+            updater.check()
+            personalReply(text, "I'm looking for a new version. You're on \(JARVISIdentity.version).")
+            voice.markProcessingComplete(); return
+        }
         // Inspect or watch work without interrupting the very task being observed.
         if !suspended, let work = PersonalWorkIntent.parse(text) {
             if work == .tasks { showWork(text); voice.markProcessingComplete(); return }

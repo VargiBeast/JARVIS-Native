@@ -4,6 +4,9 @@ import JARVISCore
 /// Presets and sliders for the space. The same controls sit in Settings and beside the live picture.
 struct GraphicsControls: View {
     @ObservedObject var space: SpaceModel
+    /// In Settings the sliders stay folded, since the picture can't be seen from there.
+    var compact = false
+    @State private var open = false
     @AppStorage("jarvis.space3d") private var space3D = true
 
     var body: some View {
@@ -18,39 +21,45 @@ struct GraphicsControls: View {
             }
             if space.graphics.isTraced {
                 report
-                part("Quality") {
-                    slider("Resolution", \.resolution, 0.4...1.5, percent)
-                    slider("Surface detail", \.detail, 1.5...6) { String(format: "%.1f", $0) }
-                    choice("Shadows", \.shadows, ["Off", "Planets", "Everything"])
-                    choice("Reflections", \.reflections, ["Off", "1×", "2×", "3×"])
-                    Picker("Frame rate", selection: value(\.frameRate)) { ForEach(GraphicsSettings.frameRates, id: \.self) { Text("\($0)").tag($0) } }.pickerStyle(.segmented)
-                    Toggle("Smooth edges", isOn: value(\.smoothing))
-                    Toggle("Lower the resolution when it gets slow", isOn: value(\.adaptive))
-                    Toggle("Make room while the AI thinks", isOn: value(\.yields))
-                }
-                part("Light") {
-                    slider("Brightness of all lights", \.light, 0.2...2, percent)
-                    slider("Sun", \.sun, 0...2, percent)
-                    slider("Glow", \.glow, 0...2.5, percent)
-                    slider("Light beams", \.beams, 0...2, percent)
-                    slider("Mirror floor", \.floor, 0...1, percent)
-                }
-                part("Scene") {
-                    slider("Surface depth", \.relief, 0...2, percent)
-                    slider("Particles", \.particles, 0...2, percent)
-                    slider("Stars", \.stars, 0...3, percent)
-                    slider("Nebula", \.nebula, 0...2, percent)
-                }
-                part("Camera") {
-                    slider("Focus blur", \.focus, 0...1.5, percent)
-                    slider("Exposure", \.exposure, 0.4...2, percent)
-                    slider("Contrast", \.contrast, 0.8...1.4, percent)
-                    slider("Color", \.saturation, 0...1.6, percent)
-                    slider("Lens edges", \.lens, 0...1, percent)
-                    slider("Film grain", \.grain, 0...1, percent)
-                }
-                Button("Back to High") { space.graphics = GraphicsSettings(.high) }
+                if compact { DisclosureGroup("All sliders", isExpanded: $open) { sliders.padding(.top, 12) } } else { sliders }
             }
+        }
+    }
+
+    private var sliders: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            part("Quality") {
+                slider("Resolution", \.resolution, 0.4...1.5, percent)
+                slider("Surface detail", \.detail, 1.5...6) { String(format: "%.1f", $0) }
+                choice("Shadows", \.shadows, ["Off", "Planets", "Everything"])
+                choice("Reflections", \.reflections, ["Off", "1×", "2×", "3×"])
+                Picker("Frame rate", selection: value(\.frameRate)) { ForEach(GraphicsSettings.frameRates, id: \.self) { Text("\($0)").tag($0) } }.pickerStyle(.segmented)
+                Toggle("Smooth edges", isOn: value(\.smoothing))
+                Toggle("Lower the resolution when it gets slow", isOn: value(\.adaptive))
+                Toggle("Make room while the AI thinks", isOn: value(\.yields))
+            }
+            part("Light") {
+                slider("Brightness of all lights", \.light, 0.2...2, percent)
+                slider("Sun", \.sun, 0...2, percent)
+                slider("Glow", \.glow, 0...2.5, percent)
+                slider("Light beams", \.beams, 0...2, percent)
+                slider("Mirror floor", \.floor, 0...1, percent)
+            }
+            part("Scene") {
+                slider("Surface depth", \.relief, 0...2, percent)
+                slider("Particles", \.particles, 0...2, percent)
+                slider("Stars", \.stars, 0...3, percent)
+                slider("Nebula", \.nebula, 0...2, percent)
+            }
+            part("Camera") {
+                slider("Focus blur", \.focus, 0...1.5, percent)
+                slider("Exposure", \.exposure, 0.4...2, percent)
+                slider("Contrast", \.contrast, 0.8...1.4, percent)
+                slider("Color", \.saturation, 0...1.6, percent)
+                slider("Lens edges", \.lens, 0...1, percent)
+                slider("Film grain", \.grain, 0...1, percent)
+            }
+            Button("Back to High") { space.graphics = GraphicsSettings(.high) }
         }
     }
 

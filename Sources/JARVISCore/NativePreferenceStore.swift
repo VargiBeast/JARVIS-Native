@@ -47,6 +47,15 @@ public struct NativePreferenceStore {
 
     public var automaticUpdateChecks: Bool { defaults.object(forKey: "jarvis.update.automatic") as? Bool ?? true }
     public func saveAutomaticUpdateChecks(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.automatic") }
+    public var downloadsUpdates: Bool { defaults.object(forKey: "jarvis.update.download") as? Bool ?? true }
+    public func saveDownloadsUpdates(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.download") }
+    public var skippedUpdate: String? { defaults.string(forKey: "jarvis.update.skipped") }
+    public func saveSkippedUpdate(_ version: String?) { defaults.set(version, forKey: "jarvis.update.skipped") }
+    public var announcedUpdate: String? { defaults.string(forKey: "jarvis.update.announced") }
+    public func saveAnnouncedUpdate(_ version: String) { defaults.set(version, forKey: "jarvis.update.announced") }
+    /// The news to show once the new version is running.
+    public var pendingUpdateNotes: [ReleaseNotes] { defaults.data(forKey: "jarvis.update.notes").flatMap { try? JSONDecoder().decode([ReleaseNotes].self, from: $0) } ?? [] }
+    public func savePendingUpdateNotes(_ notes: [ReleaseNotes]) { defaults.set(try? JSONEncoder().encode(notes), forKey: "jarvis.update.notes") }
     public var includePreviewUpdates: Bool { defaults.object(forKey: "jarvis.update.previews") as? Bool ?? false }
     public func saveIncludePreviewUpdates(_ enabled: Bool) { defaults.set(enabled, forKey: "jarvis.update.previews") }
     public var lastUpdateCheck: Date? { defaults.object(forKey: "jarvis.update.lastCheck") as? Date }

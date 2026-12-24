@@ -40,6 +40,8 @@ picture "flat-deck" -jarvis.guide.v3 YES -jarvis.space3d NO
 for core in today memory devices missions mind voice; do picture "core-$core" -jarvis.guide.v3 YES -jarvis.start.core "$core"; done
 picture guide -jarvis.guide.v3 NO
 picture palette -jarvis.guide.v3 YES -jarvis.start.palette YES
+picture update -jarvis.guide.v3 YES -jarvis.start.update YES
+picture update-news -jarvis.guide.v3 YES -jarvis.start.update YES -jarvis.start.pretendVersion 2.0.1
 picture graphics -jarvis.guide.v3 YES -jarvis.start.graphics YES
 for preset in classic low medium ultra; do picture "space-$preset" -jarvis.guide.v3 YES -jarvis.start.graphicsPreset "$preset"; done
 for group in general today memory devices missions mind voice; do picture "settings-$group" -jarvis.guide.v3 YES -jarvis.start.settings YES -jarvis.settings.group "$group"; done

@@ -52,6 +52,8 @@ public struct ReleaseUpdate: Equatable, Sendable {
     public let bytes: Int64
     public let fullArchive: ReleaseArtifact?
     public let delta: ReleaseArtifact?
+    /// What is new in every version since the installed one, newest first.
+    public var notes: [ReleaseNotes] = []
     public var installer: ReleaseArtifact {
         .init(downloadURL: downloadURL, filename: filename, sha256: sha256, bytes: bytes)
     }
@@ -69,6 +71,7 @@ public enum ReleaseUpdateCatalog {
         let tag_name: String
         let draft: Bool
         let prerelease: Bool
+        let body: String?
         let assets: [Asset]
     }
     private struct Asset: Decodable {
@@ -81,11 +84,12 @@ public enum ReleaseUpdateCatalog {
     public static func latest(from data: Data, installed: ReleaseVersion, architecture: ReleaseArchitecture,
                               includePreviews: Bool) throws -> ReleaseUpdate? {
         let releases = try JSONDecoder().decode([Release].self, from: data)
-        var best: ReleaseUpdate?
+        var best: ReleaseUpdate?, notes: [(ReleaseVersion, ReleaseNotes)] = []
         for release in releases {
             guard !release.draft, includePreviews || !release.prerelease,
                   let version = ReleaseVersion(release.tag_name), release.tag_name == "v\(version)",
                   version > installed else { continue }
+            notes.append((version, ReleaseNotes(version: version.description, body: release.body ?? "")))
             let filename = "JARVIS-\(version)-\(architecture.rawValue).dmg"
             let expectedURL = "\(releasesPage.absoluteString)/download/v\(version)/\(filename)"
             func artifact(_ filename: String) -> ReleaseArtifact? {
@@ -118,6 +122,9 @@ public enum ReleaseUpdateCatalog {
                     }
                 } else { best = candidate }
             }
+        }
+        if let newest = best?.version {
+            best?.notes = notes.filter { $0.0 <= newest && !$0.1.lines.isEmpty }.sorted { $0.0 > $1.0 }.prefix(8).map(\.1)
         }
         return best
     }

@@ -198,6 +198,10 @@ struct ContentView: View {
         }
         .onChange(of: runtime.showMissions) { _, shown in if shown { runtime.showMissions = false; finishStartup(); go(.missions) } }
         .onChange(of: runtime.showRewind) { _, shown in if shown { runtime.showRewind = false; finishStartup(); go(.memory) } }
+        .sheet(isPresented: Binding(get: { updater.window && !showStartup && !runtime.showSettings }, set: { updater.window = $0 })) { UpdateSheet(updater: updater) }
+        .sheet(isPresented: Binding(get: { updater.finished?.isEmpty == false && !showStartup }, set: { if !$0 { updater.seen() } })) {
+            UpdatedSheet(notes: updater.finished ?? []) { updater.seen() }
+        }
         .sheet(isPresented: $showGuide, onDismiss: { guideSeen = true }) {
             utilitySheet("New in version 3") { FeatureGuide() } close: { showGuide = false }
         }
@@ -206,6 +210,7 @@ struct ContentView: View {
             if done && !guideSeen { Task { try? await Task.sleep(for: .seconds(2.5)); showGuide = true } }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.settings") { runtime.showSettings = true }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.palette") { palette = true }
+            if done && UserDefaults.standard.bool(forKey: "jarvis.start.update") { updater.check() }
             if done && UserDefaults.standard.bool(forKey: "jarvis.start.graphics") { runtime.showGraphics = true }
             if done, let area = UserDefaults.standard.string(forKey: "jarvis.start.core").flatMap(SpaceCore.init) { go(area) }
         }
@@ -489,10 +494,11 @@ struct ContentView: View {
             Spacer(minLength: 8)
             // Names when there is room, icons when there is not.
             ViewThatFits(in: .horizontal) { sections(names: true); sections(names: false) }
-            if let version = updater.availableVersion {
-                Button { runtime.sounds.play(.navigate); updater.presentUpdateWindow() } label: {
-                    Label("Update \(version)", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(CommandPalette.gold)
-                }.buttonStyle(.plain).help("A verified JARVIS update is available")
+            if let badge = updater.badge {
+                Button { runtime.sounds.play(.navigate); updater.window = true } label: {
+                    Label(badge, systemImage: "arrow.down.circle.fill").font(.callout.weight(.medium).monospacedDigit()).foregroundStyle(CommandPalette.gold)
+                        .padding(.horizontal, 10).padding(.vertical, 5).background(CommandPalette.gold.opacity(0.14), in: Capsule())
+                }.buttonStyle(.plain).fixedSize().help("See what is new and install it")
             }
             Button { palette = true } label: { Image(systemName: "magnifyingglass").frame(width: 27, height: 29) }
                 .buttonStyle(.plain).keyboardShortcut("k", modifiers: .command).help("Find anything (⌘K)").accessibilityLabel("Find anything")
@@ -597,7 +603,7 @@ struct ContentView: View {
             flag("the Observer", "eye", "screen watch", \.observerEnabled),
             flag("the room listener", "ear", "sound hear", \.earsEnabled),
             flag("Ghost Mode", "hand.raised.square", "preview ask", \.ghostMode),
-            PaletteItem(title: "Check for updates", icon: "arrow.triangle.2.circlepath", keywords: "version") { updater.check() }
+            PaletteItem(title: updater.badge ?? "Check for updates", icon: "arrow.triangle.2.circlepath", keywords: "version update new oppdater check for updates") { updater.check() }
         ]
     }
 

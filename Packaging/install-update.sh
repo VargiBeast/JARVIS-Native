@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs outside the application bundle after the old process exits.
+# Whatever happens, the user ends up with a running JARVIS: the new one, or the old one with the reason.
 set -euo pipefail
 [[ $# -eq 4 ]] || exit 2
 target="$1"; stage="$2"; old_pid="$3"; token="$4"
@@ -11,33 +12,52 @@ parent="$(dirname "$target")"
 [[ -d "$target" && ! -L "$target" && -d "$stage" && ! -L "$stage" && -O "$stage" ]] || exit 2
 [[ "$(/usr/bin/stat -f '%Lp' "$stage")" == 700 ]] || exit 2
 exec >>"$stage/install.log" 2>&1
-echo "Waiting for JARVIS to quit..."
-for ((i=0; i<60; i++)); do
-  if ! kill -0 "$old_pid" 2>/dev/null; then break; fi
-  sleep 1
-done
-if kill -0 "$old_pid" 2>/dev/null; then echo "Unable to quit; old app unchanged."; exit 1; fi
-# Refuse a second instance rather than replacing an executable in use.
-if /usr/bin/pgrep -x JARVIS >/dev/null; then echo "Another JARVIS instance is running; old app unchanged."; exit 1; fi
 new="$stage/JARVIS.app"; backup="$stage/backup.app"
-[[ -d "$new" && ! -L "$new" && ! -e "$backup" ]] || exit 2
+wait_quit="${JARVIS_UPDATE_WAIT:-20}"; wait_launch="${JARVIS_UPDATE_LAUNCH_WAIT:-60}"
+
+# The app itself, not its closed-off tool worker.
+running() { /bin/ps -axo pid=,args= | /usr/bin/awk -v path="$target/Contents/MacOS/JARVIS" 'index($0, path) && !index($0, "--forge-worker") && !index($0, "awk") { found = 1 } END { exit !found }'; }
+
+finished=0; reason=damaged
+leave() {
+  local status=$?
+  [[ $finished -eq 1 ]] && return
+  echo "Update stopped: $reason ($status)."
+  if [[ ! -d "$target" && -d "$backup" ]]; then mv "$backup" "$target" || true; fi
+  if [[ -d "$target" ]] && ! running; then /usr/bin/open -n "$target" --args --jarvis-update-failed "$reason" || true; fi
+}
+trap leave EXIT
+
+echo "Waiting for JARVIS to quit."
+reason=quit
+for ((i=0; i<wait_quit; i++)); do kill -0 "$old_pid" 2>/dev/null || break; sleep 1; done
+if kill -0 "$old_pid" 2>/dev/null; then
+  # It already saved everything before starting this helper.
+  kill -TERM "$old_pid" 2>/dev/null || true
+  for ((i=0; i<10; i++)); do kill -0 "$old_pid" 2>/dev/null || break; sleep 1; done
+fi
+if kill -0 "$old_pid" 2>/dev/null; then echo "Unable to quit; old app unchanged."; exit 1; fi
+if running; then reason=running; echo "Another JARVIS is running; old app unchanged."; exit 1; fi
+
+reason=damaged
+[[ -d "$new" && ! -L "$new" && ! -e "$backup" ]] || exit 1
 expected="$(cat "$stage/expected-version")"
-[[ "$expected" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$new/Contents/Info.plist")" == "$expected" ]] || exit 2
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$new/Contents/Info.plist")" == 'com.jarvis.native' ]] || exit 2
+[[ "$expected" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$new/Contents/Info.plist")" == "$expected" ]] || exit 1
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$new/Contents/Info.plist")" == 'com.jarvis.native' ]] || exit 1
 /usr/bin/codesign --verify --deep --strict "$new"
 /usr/bin/xattr -dr com.apple.quarantine "$new" >/dev/null 2>&1 || true
+
 # Both moves are on the same filesystem. Keep the backup until launch receipt.
+reason=replace
 mv "$target" "$backup"
-if ! mv "$new" "$target"; then
-  mv "$backup" "$target"
-  /usr/bin/open "$target" || true
-  exit 1
-fi
+mv "$new" "$target"
 echo "Launching JARVIS $expected."
+reason=launch
 if /usr/bin/open -n "$target" --args --jarvis-update-token "$token"; then
-  for ((i=0; i<60; i++)); do
+  for ((i=0; i<wait_launch; i++)); do
     if [[ -f "$stage/launch-ok" && "$(cat "$stage/launch-ok")" == OK ]]; then
+      finished=1
       # Only remove our private staging directory once the app reports launch.
       rm -rf "$stage"
       exit 0
@@ -45,16 +65,13 @@ if /usr/bin/open -n "$target" --args --jarvis-update-token "$token"; then
     sleep 1
   done
 fi
-echo "Launch wasn't confirmed. Keeping the old application."
-if /usr/bin/pgrep -x JARVIS >/dev/null; then
-  echo "A JARVIS process is still running. Backup retained at $backup; do not replace a live app."
+if running; then
+  # It runs but is slow to say so. A live app is never swapped out.
+  finished=1
+  echo "Launch wasn't confirmed, but JARVIS is running. Backup kept at $backup."
   exit 1
 fi
+echo "The new version didn't start. Putting the old one back."
 mv "$target" "$stage/failed.app"
-if ! mv "$backup" "$target"; then
-  echo "Restore failed. Your original app is at $backup."
-  exit 1
-fi
-/usr/bin/open "$target" || true
-echo "Rolled back to the original app."
+mv "$backup" "$target"
 exit 1

@@ -182,6 +182,39 @@ public enum NativeUpdateInstaller {
         }
     }
 
+    /// Leftovers from updates that were interrupted. Only old folders with this updater's own names are touched.
+    public static func cleanLeftovers(beside bundle: URL = Bundle.main.bundleURL, now: Date = .now) {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        guard acceptsDestination(bundle, home: home) else { return }
+        let parent = bundle.deletingLastPathComponent()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix(".jarvis-update-") {
+            let stage = parent.appendingPathComponent(name)
+            guard UUID(uuidString: String(name.dropFirst(".jarvis-update-".count))) != nil,
+                  let facts = try? FileManager.default.attributesOfItem(atPath: stage.path), facts[.type] as? FileAttributeType == .typeDirectory,
+                  (facts[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(), let changed = facts[.modificationDate] as? Date, now.timeIntervalSince(changed) > 86_400,
+                  !FileManager.default.fileExists(atPath: stage.appendingPathComponent("mount").path) else { continue }
+            try? FileManager.default.removeItem(at: stage)
+        }
+    }
+
+    /// Copies this app to Applications, where it can update itself. An older copy there goes to the Trash.
+    public static func moveToApplications(from source: URL = Bundle.main.bundleURL) throws -> URL {
+        let manager = FileManager.default
+        let shared = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        let folder = manager.isWritableFile(atPath: shared.path) ? shared : manager.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("JARVIS.app")
+        guard target.path != source.path else { return target }
+        let fresh = folder.appendingPathComponent(".JARVIS-" + UUID().uuidString + ".app")
+        do {
+            _ = try run("/usr/bin/ditto", [source.path, fresh.path])
+            _ = try verifyBundle(fresh, version: JARVISIdentity.version)
+            if manager.fileExists(atPath: target.path) { try manager.trashItem(at: target, resultingItemURL: nil) }
+            try manager.moveItem(at: fresh, to: target)
+        } catch { try? manager.removeItem(at: fresh); throw error }
+        return target
+    }
+
     /// The replacement process writes a receipt after the application runtime
     /// starts; the helper keeps the old app until it sees this receipt.
     @discardableResult

@@ -84,6 +84,7 @@ private struct SpaceSurface: NSViewRepresentable {
         let yielding = model.graphics.isTraced && model.graphics.yields && busy
         view.preferredFramesPerSecond = calm ? 20 : yielding ? 30 : model.graphics.isTraced ? model.graphics.frameRate : 60
         renderer.yielding = yielding; renderer.frameRate = view.preferredFramesPerSecond
+        renderer.fullRate = view.preferredFramesPerSecond
         view.isPaused = still || paused || !renderer.ready
         if still { view.needsDisplay = true }
     }
@@ -102,6 +103,8 @@ private struct SpaceSurface: NSViewRepresentable {
         var showsAreas = true
         var yielding = false
         var frameRate = 60
+        /// The chosen rate. With nobody at the Mac the space moves slowly enough for half of it.
+        var fullRate = 60
         private var warmth = 0.0
         private var painter: SpacePainter?
         private var pace = GraphicsPace()
@@ -179,6 +182,12 @@ private struct SpaceSurface: NSViewRepresentable {
             guard ready, view.bounds.width > 1, view.bounds.height > 1, let queue, let command = queue.makeCommandBuffer() else { return }
             let scale = Double(view.drawableSize.width / view.bounds.width), now = ProcessInfo.processInfo.systemUptime
             frame += 1
+            if frame % 30 == 0, !still {
+                let away = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 20
+                let calm = away && !model.busy && !model.introducing && model.level < 0.02
+                let wanted = calm ? min(30, fullRate) : fullRate
+                if view.preferredFramesPerSecond != wanted { view.preferredFramesPerSecond = wanted }
+            }
             arrived = still ? 1 : min(1, arrived + (painter != nil && model.graphics.isTraced ? min(0.1, now - lastDraw) / 0.9 : 0)); lastDraw = now
             if !model.graphics.isTraced { arrived = 0 }
             var cover = arrived * model.solid

@@ -205,7 +205,7 @@ struct SettingsView: View {
         GlassPanel(cornerRadius: 16, padding: 18, glowIntensity: 0.5) {
             VStack(alignment: .leading, spacing: 16) {
                 Button("Adjust beside the live space") { runtime.showSettings = false; runtime.showGraphics = true }.disabled(!space3D)
-                GraphicsControls(space: runtime.space)
+                GraphicsControls(space: runtime.space, compact: true)
             }
         }
     }
@@ -542,7 +542,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
     var icon: String { SpaceCore(rawValue: rawValue)?.icon ?? "gearshape" }
     var parts: [SettingsCategory] {
         switch self {
-        case .general: [.graphics, .interface, .ambient, .updates, .diagnostics]
+        case .general: [.updates, .graphics, .interface, .ambient, .diagnostics]
         case .today: [.briefing, .privacy]
         case .memory: [.observer]
         case .devices: [.devices, .phone]
