@@ -113,6 +113,16 @@ public enum ObserverPolicy {
 public enum AgentGate {
     private static let publicButtons = ["send", "post", "publish", "submit", "pay", "buy", "order", "confirm", "accept", "agree", "sign", "transfer", "delete",
                                         "publiser", "bekreft", "betal", "kjøp", "bestill", "godta", "signer", "overfør", "slett", "legg ut"]
+    /// After personal data was read, an address the user did not give may be a way to send it out.
+    public static func mayLeak(_ step: AgentStep, request: String, readPersonal: Bool) -> Bool {
+        guard readPersonal, step.tool == .webRead || step.tool == .browser else { return false }
+        let target = (step.arguments["target"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Plain search words build a normal search. Only addresses can point anywhere.
+        guard !target.contains(" "), target.contains("/") || target.contains("?"), !request.contains(target),
+              let url = BrowserTarget.url(for: target) else { return false }
+        return !(url.query ?? "").isEmpty || url.path.count > 60 || (url.host?.count ?? 0) > 60
+    }
+
     public static func needsApproval(_ step: AgentStep, request: String, screen: ScreenContext?) -> Bool {
         if step.irreversible { return true }
         switch step.tool {
@@ -156,6 +166,8 @@ public struct AgentRunState: Codable, Equatable, Sendable {
     public var log: [String]
     public var answers: [String]
     public var results: [String]
+    /// Set once personal results were given to the model.
+    public var readPersonal: Bool?
     public var undo: [AgentStep]
     public var seen: [String: Int]
     public var finishing: Bool
@@ -275,7 +287,11 @@ public struct AgentRunState: Codable, Equatable, Sendable {
                 progress(state)
                 return false
             }
-            if !approval, await needsApproval(step) { state.status = .needsApproval; progress(state); return false }
+            let leak = AgentGate.mayLeak(step, request: state.request, readPersonal: state.readPersonal == true)
+            if !approval {
+                let ask = await needsApproval(step)
+                if ask || leak { state.status = .needsApproval; progress(state); return false }
+            }
             approval = false
             let signature = step.tool.rawValue + step.arguments.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined()
             state.seen[signature, default: 0] += 1
@@ -286,6 +302,7 @@ public struct AgentRunState: Codable, Equatable, Sendable {
             if Task.isCancelled { _ = ended(&state, .cancelled, "Cancelled."); return false }
             state.queue.removeFirst()
             let share = !step.tool.isPersonal || mayShare(step.tool)
+            if step.tool.isPersonal && share { state.readPersonal = true }
             state.log.append(AgentStepText.describe(step) + (outcome.succeeded ? "" : " (failed)"))
             if step.tool.isAnswer { state.answers.append(outcome.message) }
             state.results.append("\(step.tool.rawValue): \(outcome.succeeded ? "ok" : "FAILED") " + (share ? String(outcome.message.prefix(step.tool == .webRead ? 8000 : 3800)) :
